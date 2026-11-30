@@ -248,7 +248,14 @@ def init_adengine(app, db, admin_required, frontend_url=""):
         if surface not in SURFACES or src not in SOURCES:
             return redirect(_frontend_url or "/", code=302)
         try:
-            target = _safe_target(_destination(src, ad_id))
+            target = ""
+            if src == "boost" and request.args.get("to") == "map":
+                try:
+                    import net365_adlocation as _loc
+                    target = _loc.boost_directions(ad_id)          # opens the customer's own maps app
+                except Exception:
+                    target = ""
+            target = _safe_target(target or _destination(src, ad_id))
         except Exception:
             target = _frontend_url or "/"
         record_event(surface, src, ad_id, "click", reference=request.args.get("ref"))

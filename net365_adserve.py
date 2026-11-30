@@ -608,7 +608,7 @@ def serve_email(promo, ctx):
         b = cand["row"]
         ac = _ac()
         _tick()
-        return {"id": b["id"], "title": b["title"], "body": b["body"], "cta_text": b.get("cta_text") or "Learn more",
+        return {"id": b["id"], "title": b["title"], "body": b["body"] + ac._email_address_line(b), "cta_text": b.get("cta_text") or "Learn more",
                 "cta_url": ac._tracked("email", b["id"], ref, "boost") or b["cta_url"], "source": "boost", "_boost": True}
     except Exception:
         logger.warning("adserve: serve_email failed", exc_info=True)

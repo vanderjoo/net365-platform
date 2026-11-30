@@ -19,72 +19,37 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# ============ SQLITE DATABASE LOCATION ============
+# SQLite database file path.
+# IMPORTANT: DATABASE_URL is reserved for PostgreSQL/Neon connection strings.
+# This module currently uses sqlite3, so never pass DATABASE_URL to sqlite3.connect().
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
+_sqlite_path = (
+    os.getenv("SQLITE_DATABASE_PATH")
+    or os.getenv("NET365_SQLITE_PATH")
+    or os.path.join(BASE_DIR, "reloadly.db")
+)
+DATABASE = os.path.abspath(os.path.expanduser(_sqlite_path))
 
-def _resolve_database_path():
-    """Resolve a local SQLite file path without treating remote DB URLs as filenames.
+# Ensure the parent directory exists (for example, Railway volume mount /data).
+_db_parent = os.path.dirname(DATABASE)
+if _db_parent:
+    os.makedirs(_db_parent, exist_ok=True)
 
-    Explicit local-path variables take precedence. DATABASE_URL is retained for
-    backward compatibility only when it contains a filesystem path (not a
-    PostgreSQL, MySQL, Turso/libSQL, or other remote URL).
-    """
-    configured = (
-        os.getenv("NET365_DATABASE_PATH")
-        or os.getenv("DATABASE_PATH")
-        or os.getenv("SQLITE_DATABASE_PATH")
-        or os.getenv("DATABASE_URL")
-    )
-    if configured:
-        value = configured.strip()
-        lowered = value.lower()
-        if lowered.startswith(("postgres://", "postgresql://", "mysql://", "mariadb://", "libsql://", "https://", "http://")):
-            raise RuntimeError(
-                "This database.py build uses SQLite. DATABASE_URL contains a remote database URL. "
-                "Set NET365_DATABASE_PATH or DATABASE_PATH to a local SQLite file path, "
-                "or deploy the matching remote-database adapter."
-            )
-        return os.path.abspath(os.path.expanduser(value))
-
-    # Prefer the conventional persistent mount when it is present; otherwise
-    # retain the historical project-local development database location.
-    for mount in ("/mnt/data", "/data"):
-        if os.path.isdir(mount) and os.access(mount, os.W_OK):
-            return os.path.join(mount, "net365.db")
-    return os.path.join(BASE_DIR, "reloadly.db")
-
-
-DATABASE = _resolve_database_path()
+# Database lock timeout (in seconds)
 DB_TIMEOUT = 30
 
 
-def _ensure_database_directory():
-    """Create only the parent directory; never create, replace, or delete a DB file."""
-    db_path = os.path.abspath(os.path.expanduser(os.fspath(DATABASE)))
-    parent = os.path.dirname(db_path)
-    if parent:
-        os.makedirs(parent, mode=0o750, exist_ok=True)
-        if not os.path.isdir(parent):
-            raise OSError(f"SQLite database directory is not a directory: {parent}")
-        if not os.access(parent, os.W_OK | os.X_OK):
-            raise PermissionError(f"SQLite database directory is not writable: {parent}")
-    return db_path
-
-
 def get_db():
-    """Open the configured SQLite database, preserving existing database contents."""
+    """Get database connection with timeout"""
     try:
-        db_path = _ensure_database_directory()
-        conn = sqlite3.connect(db_path, timeout=DB_TIMEOUT)
+        conn = sqlite3.connect(DATABASE, timeout=DB_TIMEOUT)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA busy_timeout=30000")
         return conn
     except Exception as e:
-        logger.exception("Unable to open Net365 SQLite database at %s: %s", DATABASE, e)
+        print(f"ERROR: {e}")
         raise
 
 
@@ -3332,16 +3297,6 @@ def get_db_connection():
             "reloadly.db",
         )
 
-    # Resolve/validate the parent directory for every connection path. This
-    # prevents startup failures when a configured persistent-volume directory
-    # has not yet been created, while leaving any existing DB file untouched.
-    db_file = os.path.abspath(os.path.expanduser(os.fspath(db_file)))
-    db_parent = os.path.dirname(db_file)
-    if db_parent:
-        os.makedirs(db_parent, mode=0o750, exist_ok=True)
-        if not os.access(db_parent, os.W_OK | os.X_OK):
-            raise PermissionError(f"SQLite database directory is not writable: {db_parent}")
-
     conn = sqlite3.connect(
         db_file,
         timeout=30.0,
@@ -3724,6 +3679,12 @@ def mark_fulfilled(reference: str, result: Dict) -> bool:
     )
     conn.commit()
     _insights_emit(_prev, "fulfilled", "fulfilled")
+    try:  # ad credits: never allowed to affect the payment
+        from net365_adcredits import award_for_reference as _award_credits
+        _award = _award_credits(reference)
+        logger.info("ad credits for %s: %s", reference, _award)
+    except Exception:
+        logger.warning("ad credits hook failed for %s", reference, exc_info=True)
     return True
 
 

@@ -1,7 +1,9 @@
 """Net365 provider routing policy.
 
 Decides which processor (VTpass or Reloadly) Net365 tries first for each service, learns from
-outcomes, and lets an admin override the order. Customers never see any of this: no provider name
+outcomes, and lets an admin override the order. Each processor also has a real ON/OFF switch: an OFF
+processor is never tried, not even as the standby. (The "vtpass" slot stands for the whole Nigerian
+supplier router, VTpass and Monnify; it stays alive while either of them is ON.) Customers never see any of this: no provider name
 is shown on any customer screen, receipt or bot message.
 
 Default policy
@@ -52,7 +54,8 @@ SENSE_COOLDOWN_SECONDS = 10 * 60  # then wait this long before trying it first a
 
 _db = None
 _lock = threading.Lock()
-_cache = {"t": 0.0, "modes": {}, "flags": {}}
+_cache = {"t": 0.0, "modes": {}, "flags": {}, "off": set()}
+_slot_hook = {"fn": None}     # lets the provider router say whether the "vtpass" slot still has a supplier switched on
 
 
 def _now():
@@ -77,6 +80,11 @@ def _ensure_schema():
             note TEXT NOT NULL DEFAULT '',
             updated_at TEXT NOT NULL,
             updated_by TEXT)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS provider_switch (
+            provider TEXT PRIMARY KEY,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT NOT NULL,
+            updated_by TEXT)""")
         conn.execute("""CREATE TABLE IF NOT EXISTS provider_outcomes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             provider TEXT NOT NULL,
@@ -94,7 +102,7 @@ def _load():
     """Admin modes and flags, cached for a few seconds so every purchase does not hit the database."""
     if time.time() - _cache["t"] < 5:
         return _cache["modes"], _cache["flags"]
-    modes, flags = {}, {}
+    modes, flags, off = {}, {}, set()
     try:
         conn = _conn()
         try:
@@ -102,16 +110,55 @@ def _load():
                 modes[r["service"]] = r["mode"]
             for r in conn.execute("SELECT provider, down, note FROM provider_flags").fetchall():
                 flags[r["provider"]] = {"down": bool(r["down"]), "note": r["note"] or ""}
+            for r in conn.execute("SELECT provider, enabled FROM provider_switch").fetchall():
+                if not r["enabled"]:
+                    off.add(r["provider"])
         finally:
             conn.close()
     except Exception:
         logger.exception("routing: could not load policy; using defaults")
-    _cache.update(t=time.time(), modes=modes, flags=flags)
+    _cache.update(t=time.time(), modes=modes, flags=flags, off=off)
     return modes, flags
 
 
 def _invalidate():
     _cache["t"] = 0.0
+
+
+def set_slot_hook(fn):
+    """fn(provider) -> bool. Called for slots that stand for several suppliers (the "vtpass" slot = VTpass and/or Monnify)."""
+    _slot_hook["fn"] = fn
+
+
+def switched_on(provider):
+    """The admin's ON/OFF switch for a processor (default ON). OFF means never tried, even as standby."""
+    _load()
+    if provider in _cache["off"]:
+        return False
+    fn = _slot_hook["fn"]
+    if fn:
+        try:
+            return bool(fn(provider))
+        except Exception:
+            return True
+    return True
+
+
+def set_switch(provider, enabled, who="admin"):
+    provider = str(provider or "").lower()
+    if provider not in PROVIDERS:
+        return False
+    conn = _conn()
+    try:
+        conn.execute("INSERT INTO provider_switch (provider, enabled, updated_at, updated_by) VALUES (?,?,?,?) "
+                     "ON CONFLICT(provider) DO UPDATE SET enabled=excluded.enabled, updated_at=excluded.updated_at, updated_by=excluded.updated_by",
+                     (provider, 1 if enabled else 0, _now(), str(who)[:80]))
+        conn.commit()
+    finally:
+        conn.close()
+    _invalidate()
+    logger.warning(f"ROUTING: processor {provider} switched {'ON' if enabled else 'OFF'} by {who}")
+    return True
 
 
 def record(provider, service, ok, reference=None):
@@ -178,10 +225,13 @@ def is_down(provider, service):
 
 
 def order(service):
-    """Providers to try for this service, best first. Never empty."""
+    """Providers to try for this service, best first. Switched-OFF processors are left out entirely, so the list is empty
+    only when the admin has switched every capable processor off."""
     service = str(service or "").lower()
     base = list(DEFAULT_ORDER.get(service, ("vtpass", "reloadly")))
-    capable = [p for p in base if service in CAPABLE.get(p, ())] or base
+    capable = [p for p in (([p for p in base if service in CAPABLE.get(p, ())] or base)) if switched_on(p)]
+    if not capable:
+        return []
     modes, _ = _load()
     mode = modes.get(service, "default")
     if mode in PROVIDERS and mode in capable:
@@ -196,6 +246,25 @@ def order(service):
     healthy = [p for p in ranked if not is_down(p, service)]
     down = [p for p in ranked if p not in healthy]
     return healthy + down
+
+
+def set_mode(service, mode, who="admin"):
+    """Save the order mode for a service (used by the unified processor screen). Returns True when saved."""
+    service, mode = str(service or "").lower(), str(mode or "").lower()
+    if service not in SERVICES or mode not in MODES:
+        return False
+    if mode in PROVIDERS and service not in CAPABLE[mode]:
+        return False
+    conn = _conn()
+    try:
+        conn.execute("INSERT INTO provider_routing (service, mode, updated_at, updated_by) VALUES (?,?,?,?) "
+                     "ON CONFLICT(service) DO UPDATE SET mode=excluded.mode, updated_at=excluded.updated_at, updated_by=excluded.updated_by",
+                     (service, mode, _now(), str(who)[:80]))
+        conn.commit()
+    finally:
+        conn.close()
+    _invalidate()
+    return True
 
 
 def init_routing(app, db, admin_required):
@@ -229,7 +298,7 @@ def init_routing(app, db, admin_required):
                 row["providers"][p] = st
             out.append(row)
         prov = {p: {"down": bool((flags.get(p) or {}).get("down")), "note": (flags.get(p) or {}).get("note", ""),
-                    "overall": stats(p)} for p in PROVIDERS}
+                    "switched_on": switched_on(p), "overall": stats(p)} for p in PROVIDERS}
         return jsonify(success=True, services=out, providers=prov, modes=list(MODES))
 
     @app.post("/api/admin/routing")

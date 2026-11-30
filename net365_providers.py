@@ -529,6 +529,383 @@ class FlutterwaveAdapter(Adapter):
         return outcome(PENDING, f"http_{http_status}", "unrecognised answer: treated as pending", ref, fault=True, raw=j)
 
 
+class MonnifyBillsAdapter(Adapter):
+    """Monnify Bills Payment as a full supplier, like VTpass: airtime, data bundles, cable TV, education pins and electricity.
+    Flow from their docs: validate-customer (smartcards, meters, JAMB profiles) -> vend (our reference) -> requery by reference.
+    vendStatus SUCCESS / FAILED / IN_PROGRESS. IN_PROGRESS and anything unclear is PENDING, so the router never fails over
+    and never refunds while the answer is unknown.
+
+    Switches:
+        MONNIFY_BILLS_ENABLED=true   makes the supplier available (also needs the Monnify keys). Off by default.
+        Admin > Provider Routing > "Service suppliers" chooses, per service, VTpass or Monnify (airtime can also be Auto).
+        MONNIFY_PRODUCTS             optional JSON overrides {"airtime:mtn":"11","electricity:ikeja:prepaid":"123"}
+        MONNIFY_WALLET_ACCOUNT       wallet account number, to show the balance in Admin
+    Billers and products are found from Monnify's lists by name and cached for an hour. Plan codes shown to customers are
+    Monnify's own product codes, so a service uses ONE supplier at a time (the router never mixes catalogues)."""
+    name = "monnify"
+    services = ("airtime", "data", "tv", "education", "electricity")
+    NETS = {"mtn": r"mtn", "airtel": r"airtel", "glo": r"\bglo", "9mobile": r"9mobile|etisalat"}
+    TV = {"dstv": r"dstv", "gotv": r"gotv", "startimes": r"startime", "showmax": r"showmax"}
+    EDU = {"waec": r"waec", "waec-registration": r"waec", "jamb": r"jamb"}
+    USER_HINTS = ("invalid", "not found", "incorrect", "does not exist", "minimum", "maximum", "not valid", "wrong")
+
+    def __init__(self):
+        self._cache = {}
+
+    @staticmethod
+    def _m():
+        import net365_monnify as m
+        return m
+
+    def configured(self):
+        try:
+            return self._m().bills_enabled()
+        except Exception:
+            return False
+
+    def supports(self, service, network):
+        if service in ("airtime", "data"):
+            return network in self.NETS
+        if service == "tv":
+            return network in self.TV
+        if service == "education":
+            return network in self.EDU
+        return service == "electricity"
+
+    def make_request_id(self, reference):
+        return "BP-" + re.sub(r"[^A-Za-z0-9_-]", "", str(reference))[:58]
+
+    def balance(self):
+        try:
+            return self._m().bills_balance()
+        except Exception:
+            return None
+
+    # ---- catalogue (cached)
+    def _cached(self, key, fn, ttl=3600):
+        """Cache for an hour. If Monnify errors (their sandbox sometimes answers 504), keep serving the last good list and do not
+        ask again for 45 seconds, so a flaky catalogue never slows every page or empties the screens."""
+        now = time.time()
+        hit = self._cache.get(key)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+        bad = self._cache.get("!" + key)
+        if bad and now - bad < 45:
+            if hit:
+                return hit[1]
+            raise RuntimeError("monnify catalogue temporarily unavailable")
+        try:
+            val = fn()
+        except Exception:
+            self._cache["!" + key] = now
+            if hit:
+                return hit[1]
+            raise
+        self._cache.pop("!" + key, None)
+        self._cache[key] = (now, val)
+        return val
+
+    def _all_billers(self):
+        return self._cached("billers", lambda: self._m().bills_billers(None))
+
+    def _products(self, biller_code):
+        return self._cached("p:" + str(biller_code), lambda: self._m().bills_products(biller_code))
+
+    def _products_for(self, pattern):
+        """Every product of every biller whose code or name matches the pattern."""
+        rx = re.compile(pattern, re.I)
+        rows, seen = [], set()
+        for b in self._all_billers():
+            code = re.sub(r"^biller-", "", str(b.get("code") or ""), flags=re.I)
+            if rx.search(code) or rx.search(str(b.get("name") or "")):
+                for p in self._products(b["code"]):
+                    if str(p.get("code")) not in seen:
+                        seen.add(str(p.get("code")))
+                        rows.append(p)
+        return rows
+
+    @staticmethod
+    def _cats(p):
+        return {str(c.get("code", "")).upper() for c in (p.get("categories") or [])}
+
+    @staticmethod
+    def _override(key):
+        try:
+            return (json.loads(os.getenv("MONNIFY_PRODUCTS", "") or "{}") or {}).get(key)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _priced(rows):
+        out = []
+        for p in rows:
+            try:
+                price = float(p.get("price"))
+            except (TypeError, ValueError):
+                continue
+            if price > 0:
+                out.append({"code": str(p["code"]), "name": str(p.get("name", "")), "price": price})
+        return sorted(out, key=lambda x: (x["price"], x["name"]))
+
+    # ---- what customers are offered (same shapes as VTpass: [{code, name, price}])
+    def plans(self, network):
+        rx = self.NETS.get(network)
+        if not rx:
+            return []
+        return self._priced([p for p in self._products_for(rx) if any("DATA" in c for c in self._cats(p))])
+
+    def catalog(self, product):
+        if product in self.TV:
+            return self._priced([p for p in self._products_for(self.TV[product])])
+        if product in self.EDU:
+            rows = self._products_for(self.EDU[product])
+            reg = product == "waec-registration"
+            if product != "jamb":
+                rows = [p for p in rows if ("regist" in str(p.get("name", "")).lower()) == reg]
+            return self._priced(rows)
+        return []
+
+    # Monnify's electricity product codes look like product-<disco>-pre / -post (their sandbox examples: product-ikedc-pre,
+    # product-aedc-post). Used only when the biller list cannot be loaded; a wrong guess is caught by the meter validation.
+    DISCO_STEM = {"ikeja": "ikedc", "eko": "ekedc", "abuja": "aedc", "ibadan": "ibedc", "enugu": "eedc", "benin": "bedc",
+                  "aba": "apl", "jos": "jedc", "kaduna": "kaedco", "kano": "kedco", "portharcourt": "phedc", "yola": "yedc"}
+
+    def _static_discos(self):
+        return [{"key": k, "label": VTpassAdapter.DISCO_LABEL.get(k, k.title())} for k in self.DISCO_STEM]
+
+    def list_discos(self):
+        try:
+            billers = self._all_billers()
+        except Exception as e:
+            log.warning("monnify biller list unavailable (%s): offering the standard electricity companies", str(e)[:100])
+            return self._static_discos()
+        out = {}
+        for b in billers:
+            nm = str(b.get("name") or b.get("code") or "")
+            key = disco_for(nm)
+            cats = {str(c.get("code", "")).upper() for c in (b.get("categories") or [])}
+            if key and (any(w in c for c in cats for w in ("ELECTRIC", "POWER")) or re.search(r"electric|edc|power|disco", nm, re.I)):
+                out.setdefault(key, {"key": key, "label": nm})
+        return list(out.values()) or self._static_discos()
+
+    def _meter_product(self, disco, meter_type):
+        post = str(meter_type).lower().startswith("post")
+        mt, suffix = ("postpaid", "post") if post else ("prepaid", "pre")
+        ov = self._override(f"electricity:{disco}:{mt}")
+        if ov:
+            return {"code": str(ov), "priceType": "OPEN", "_override": True}
+        try:
+            billers = self._all_billers()
+        except Exception:
+            billers = []
+        for b in billers:
+            if disco_for(b.get("name") or b.get("code")) == disco:
+                prods = self._products(b["code"])
+                hit = [p for p in prods if mt in str(p.get("name", "")).lower()
+                       or re.search(r"[-_]%s$" % suffix, str(p.get("code", "")).lower())]
+                if hit:
+                    return hit[0]
+                if len(prods) == 1:
+                    return prods[0]
+        stem = self.DISCO_STEM.get(disco)
+        if stem:                                      # catalogue unavailable or silent: fall back to the documented code pattern
+            return {"code": f"product-{stem}-{suffix}", "priceType": "OPEN", "_override": True}
+        return None
+
+    def _find_product(self, service, kw):
+        """The Monnify product (dict with at least 'code') for an open-price order (airtime / electricity), or None."""
+        if service == "airtime":
+            net = kw.get("network", "")
+            ov = self._override(f"airtime:{net}")
+            if ov:
+                return {"code": str(ov), "priceType": "OPEN", "_override": True}
+            for p in self._products_for(self.NETS.get(net, r"$^")):
+                if "AIRTIME" in self._cats(p) and str(p.get("priceType", "")).upper() == "OPEN":
+                    return p
+            return None
+        return self._meter_product(kw.get("disco", ""), kw.get("meter_type", "prepaid"))
+
+    @staticmethod
+    def _amount_problem(p, amount):
+        if p.get("_override"):
+            return ""
+        try:
+            if str(p.get("priceType", "")).upper() == "FIXED" and p.get("price") is not None and abs(float(p["price"]) - amount) > 0.01:
+                return f"this product costs exactly {p['price']}"
+            if p.get("minAmount") is not None and amount < float(p["minAmount"]):
+                return f"minimum is {p['minAmount']}"
+            if p.get("maxAmount") is not None and amount > float(p["maxAmount"]):
+                return f"maximum is {p['maxAmount']}"
+        except (TypeError, ValueError):
+            pass
+        return ""
+
+    # ---- verifying customers before they pay
+    def _validate(self, code, customer):
+        """-> (ok, body, message, unavailable). No money moves here."""
+        try:
+            st, j = self._m().bills_validate(code, customer)
+        except Exception:
+            return False, {}, "Could not reach the verification service. Please try again.", True
+        rb = (j or {}).get("responseBody") if isinstance((j or {}).get("responseBody"), dict) else {}
+        if not ((j or {}).get("requestSuccessful") and rb):
+            return False, {}, str((j or {}).get("responseMessage") or "Could not verify this number.")[:160], st in (401, 403) or st >= 500
+        return True, rb, "", False
+
+    def verify(self, product, billers_code, variation_code=""):
+        code = str(variation_code or "")
+        if not code:
+            rows = self.catalog(product)
+            code = rows[0]["code"] if rows else ""
+        if not code:
+            return {"ok": False, "unavailable": True, "message": "Could not verify this number right now."}
+        ok, rb, msg, unavailable = self._validate(code, str(billers_code))
+        if not ok:
+            return {"ok": False, "unavailable": unavailable, "message": msg}
+        name = str(rb.get("customerName") or "").strip()
+        if not name:
+            return {"ok": False, "message": "Could not verify this number."}
+        return {"ok": True, "name": name, "status": "", "due_date": "", "bouquet": "", "renewal_amount": None, "balance": None, "message": ""}
+
+    def verify_meter(self, disco, meter, meter_type="prepaid"):
+        try:
+            prod = self._meter_product(disco, meter_type)
+        except Exception:
+            return {"ok": False, "unavailable": True, "message": "Could not reach the verification service. Please try again."}
+        if not prod:
+            return {"ok": False, "message": "This electricity company is not available right now."}
+        ok, rb, msg, unavailable = self._validate(prod["code"], str(meter))
+        if not ok:
+            return {"ok": False, "unavailable": unavailable, "message": msg}
+        return {"ok": True, "name": str(rb.get("customerName") or "").strip(), "address": "", "min_amount": None, "message": ""}
+
+    # ---- buying
+    def buy(self, service, request_id, **kw):
+        m = self._m()
+        try:
+            amount = round(float(kw.get("amount")), 2)
+        except (TypeError, ValueError):
+            return outcome(FAILED, "bad_amount", "invalid amount")
+        net = kw.get("network", "")
+        if service in ("airtime", "data"):
+            customer = str(kw.get("phone") or "").strip()
+        elif service == "electricity":
+            customer = str(kw.get("account") or "").strip()
+        else:
+            customer = str(kw.get("account") or kw.get("phone") or "").strip()
+        if amount <= 0 or not customer:
+            return outcome(FAILED, "bad_order", "amount or customer number missing")
+        try:
+            if service in ("data", "tv", "education"):
+                if service == "education" and int(kw.get("quantity") or 1) > 1:
+                    return outcome(FAILED, "quantity", "Monnify sells one PIN per order")
+                code = str(kw.get("variation_code") or "")
+                plans = self.plans(net) if service == "data" else self.catalog(net)
+                plan = next((p for p in plans if p["code"] == code), None)
+                if not plan:
+                    return outcome(FAILED, "no_plan", "plan not found at Monnify")
+                prod = {"code": code, "priceType": "FIXED", "price": plan["price"]}
+            else:
+                prod = self._find_product(service, kw)
+        except Exception as e:                       # nothing has been sent to Monnify's vend: a definite failure
+            log.warning("monnify catalogue lookup failed: %s", str(e)[:160])
+            return outcome(FAILED, "catalog_error", "could not load Monnify products", fault=True)
+        if not prod or not prod.get("code"):
+            return outcome(FAILED, "no_product", "no matching Monnify product")
+        bad = self._amount_problem(prod, amount)
+        if bad:
+            return outcome(FAILED, "amount_rejected", bad)
+        code = str(prod["code"])
+
+        vref = None
+        if service in ("tv", "electricity") or (service == "education" and net == "jamb"):
+            ok, rb, msg, unavailable = self._validate(code, customer)       # validation only: no money has moved
+            if not ok:
+                return outcome(FAILED, "validate_failed", msg, fault=unavailable)
+            instr = rb.get("vendInstruction") if isinstance(rb.get("vendInstruction"), dict) else {}
+            if instr.get("requireValidationRef"):
+                vref = rb.get("validationReference") or instr.get("validationReference")
+                if not vref:
+                    return outcome(FAILED, "no_validation_ref", "Monnify asked for a validation reference but sent none", fault=True)
+
+        body = {"amount": amount, "customerId": customer, "productCode": code, "reference": request_id}
+        if vref:
+            body["validationReference"] = vref
+        if service not in ("airtime", "data") and kw.get("phone"):
+            body["phoneNumber"] = kw["phone"]
+        try:
+            st, j = m.bills_vend(body)
+        except requests.RequestException as e:
+            return _http_error_outcome(e)
+        except RuntimeError:                         # could not even log in: the order was never sent
+            return outcome(FAILED, "auth", "could not sign in to Monnify", fault=True)
+        return self._parse(j if isinstance(j, dict) else {}, st, service)
+
+    def requery(self, request_id):
+        try:
+            st, j = self._m().bills_requery(request_id)
+        except requests.RequestException as e:
+            return outcome(PENDING, "no_response", f"requery failed: {type(e).__name__}")
+        except Exception:
+            return outcome(PENDING, "unreadable", "requery unreadable")
+        return self._parse(j if isinstance(j, dict) else {}, st, "", requery=True)
+
+    @staticmethod
+    def _delivery(rb):
+        """Electricity token / exam PIN if Monnify returns one. The docs sample shows none, so look for any token-like field."""
+        low = {str(k).lower(): v for k, v in rb.items() if isinstance(v, (str, int)) and v}
+        if low.get("serial") and low.get("pin"):
+            return ("Serial: %s  PIN: %s" % (low["serial"], low["pin"]))[:280]
+
+        def walk(o, depth=0):
+            if depth > 3:
+                return ""
+            if isinstance(o, dict):
+                for k, v in o.items():
+                    lk = str(k).lower()
+                    if v and isinstance(v, (str, int)) and ("token" in lk or lk in ("pin", "purchasedcode", "rechargepin", "voucher")):
+                        return str(v)
+                for v in o.values():
+                    r = walk(v, depth + 1)
+                    if r:
+                        return r
+            elif isinstance(o, list):
+                for v in o:
+                    r = walk(v, depth + 1)
+                    if r:
+                        return r
+            return ""
+        return re.sub(r"^\s*(token|pin)\s*:?\s*", "", walk(rb), flags=re.I).strip()[:280]
+
+    def _parse(self, j, http_status, service="", requery=False):
+        rb = j.get("responseBody") if isinstance(j.get("responseBody"), dict) else {}
+        vs = str(rb.get("vendStatus") or "").upper()
+        ref = rb.get("transactionReference") or ""
+        msg = str(rb.get("description") or j.get("responseMessage") or "")
+        if vs == "SUCCESS":
+            token = self._delivery(rb)
+            if service in ("electricity", "education") and not token:
+                log.warning("monnify %s vend succeeded but no token/PIN field found; response keys: %s", service, sorted(rb.keys()))
+            return outcome(SUCCESS, "SUCCESS", msg or "delivered", ref, token, raw=j)
+        if vs in ("FAILED", "FAILURE", "REVERSED", "REJECTED"):
+            user_side = any(h in msg.lower() for h in self.USER_HINTS)
+            return outcome(FAILED, vs, msg or "failed", ref, fault=not user_side, raw=j)
+        if vs:                                       # IN_PROGRESS, PENDING, anything not final
+            return outcome(PENDING, vs, msg or "processing", ref, raw=j)
+        # no vendStatus: judge by the HTTP answer
+        if http_status in (401, 403):
+            return outcome(FAILED, f"http_{http_status}", "Monnify rejected our credentials or access", fault=True, raw=j)
+        if requery:
+            return outcome(PENDING, f"http_{http_status}", "Monnify has no final answer yet", raw=j)
+        if j.get("requestSuccessful") is False and 400 <= http_status < 500:
+            low = msg.lower()
+            if "duplicate" in low or "already" in low or ("exist" in low and "reference" in low):
+                return outcome(PENDING, f"http_{http_status}", "reference already used at Monnify: checking", raw=j)
+            return outcome(FAILED, f"http_{http_status}", msg or "Monnify refused the order",
+                           fault=("balance" in low or "insufficient" in low), raw=j)
+        return outcome(PENDING, f"http_{http_status}", "unrecognised answer: treated as pending", fault=True, raw=j)
+
+
 class StubAdapter(Adapter):
     """A slot for a provider whose API details we do not have yet (Interswitch, Onafriq...). Never configured, never routed."""
     def __init__(self, name):
@@ -537,29 +914,311 @@ class StubAdapter(Adapter):
 
 def _registry():
     if "adapters" not in _d:
-        _d["adapters"] = {a.name: a for a in (VTpassAdapter(), FlutterwaveAdapter(), StubAdapter("interswitch"), StubAdapter("onafriq"))}
+        _d["adapters"] = {a.name: a for a in (VTpassAdapter(), FlutterwaveAdapter(), MonnifyBillsAdapter(), StubAdapter("interswitch"), StubAdapter("onafriq"))}
     return _d["adapters"]
+
+
+# ------------------------------------------------------------------------------------------- which processor serves which service
+# One place decides this for every channel (website, mobile, Telegram, WhatsApp). Per service the admin picks a MODE:
+#     default        the built-in order (VTpass first; airtime tries Reloadly first)
+#     auto           best effort: the healthiest working processor, falling back automatically
+#     <processor>    vtpass / monnify / reloadly / any processor added later: that one first
+# A processor switched OFF, not set up, paused by its breaker or with an empty catalogue is skipped, so a service never goes dark
+# just because the chosen processor is unavailable. Plan codes belong to one processor (VTpass "mtn-100mb-1000" is not Monnify
+# "19523"), so data / TV / education / electricity show and buy through ONE processor at a time; airtime has no codes, so the
+# router may rank several and fail over after a definite failure.
+TV_PRODUCTS = ("dstv", "gotv", "startimes", "showmax")
+EDU_PRODUCTS = ("waec", "waec-registration", "jamb")
+INSURANCE_PRODUCTS = ("ui-insure",)
+SUPPLIER_SERVICES = ("airtime", "data", "tv", "education", "electricity")
+CODE_BOUND = ("data", "tv", "education", "electricity")
+SUPPLIERS = ("vtpass", "monnify")                       # kept for older callers; new processors need no change here
+PREFERRED = ("vtpass", "monnify")                       # default preference among the Nigerian processors; others follow in registry order
+SERVICE_LABEL = {"airtime": "Airtime", "data": "Data bundles", "tv": "Cable TV", "education": "Exam pins (WAEC / JAMB)", "electricity": "Electricity"}
+PROCESSOR_LABEL = {"vtpass": "VTpass", "monnify": "Monnify", "reloadly": "Reloadly", "flutterwave": "Flutterwave bills",
+                   "interswitch": "Interswitch", "onafriq": "Onafriq"}
+
+
+def _routing():
+    try:
+        import net365_routing as r
+        return r
+    except Exception:
+        return None
+
+
+def service_of(product):
+    p = str(product or "").lower()
+    if p in TV_PRODUCTS:
+        return "tv"
+    if p in EDU_PRODUCTS:
+        return "education"
+    if p in INSURANCE_PRODUCTS:
+        return "insurance"
+    return ""
+
+
+def adapter_serves(a, service):
+    """Can this adapter sell this service, including showing its own catalogue where the service needs one?"""
+    if not a or isinstance(a, StubAdapter):
+        return False
+    if service == "airtime":
+        return "airtime" in a.services
+    if service == "data":
+        return hasattr(a, "plans")
+    if service in ("tv", "education"):
+        return hasattr(a, "catalog")
+    if service == "electricity":
+        return hasattr(a, "verify_meter")
+    if service == "insurance":
+        return a.name == "vtpass"
+    return False
+
+
+def _processor_names():
+    reg = _registry()
+    return [n for n in PREFERRED if n in reg] + [n for n in reg if n not in PREFERRED]
+
+
+def mode_options(service):
+    """Modes the admin may pick for this service: default, auto, and every processor able to serve it."""
+    out = ["default", "auto"]
+    out += [n for n in _processor_names() if adapter_serves(_registry().get(n), service)]
+    rt = _routing()
+    if rt and service in getattr(rt, "CAPABLE", {}).get("reloadly", ()):
+        out.append("reloadly")
+    return out
+
+
+def supplier_for(service):
+    """The mode the admin saved for this service ('default' when nothing is saved or the saved mode no longer exists)."""
+    if service not in SUPPLIER_SERVICES:
+        return "default"
+    try:
+        _ensure_schema()
+        c = _conn()
+        try:
+            r = c.execute("SELECT supplier FROM service_supplier WHERE service = ?", (service,)).fetchone()
+        finally:
+            c.close()
+    except Exception:
+        return "default"
+    mode = r["supplier"] if r else "default"
+    return mode if mode in mode_options(service) else "default"
+
+
+# Which processors recently came back empty-handed for a service (e.g. a catalogue that errored). They go to the back of the line
+# for a minute and a half, so one flaky processor does not take a whole service down while another one works.
+_degraded = {}
+
+
+def _is_degraded(name, service):
+    t = _degraded.get((name, service))
+    return bool(t and time.time() - t < 90)
+
+
+def _mark_degraded(name, service, bad):
+    if bad:
+        _degraded[(name, service)] = time.time()
+    else:
+        _degraded.pop((name, service), None)
+
+
+def router_candidates(service):
+    """Processors that can serve this service right now: switched on, set up, breaker closed. Healthy first, in default order."""
+    good, slow = [], []
+    for n in _processor_names():
+        a = _registry().get(n)
+        if adapter_serves(a, service) and provider_ready(n):
+            (slow if _is_degraded(n, service) else good).append(n)
+    return good + slow
+
+
+def active_supplier(service):
+    """The processor whose catalogue customers see, and who sells, for a code-bound service (best effort: never a dead one if
+    another works). For airtime it is only the preferred one."""
+    if service == "insurance" or service not in SUPPLIER_SERVICES:
+        return "vtpass"
+    mode = supplier_for(service)
+    cands = router_candidates(service)
+    good = [c for c in cands if not _is_degraded(c, service)]
+    if mode in good:
+        return mode
+    if good:
+        return good[0]
+    if mode in cands:
+        return mode
+    if cands:
+        return cands[0]
+    return mode if mode in _registry() else "vtpass"          # nothing works: report the choice so the gate says off / soon
+
+
+def effective_order(service):
+    """Processors in the order they will be tried, for the admin screen."""
+    rt = _routing()
+    cands = router_candidates(service)
+    mode = supplier_for(service)
+    if service in CODE_BOUND:
+        first = active_supplier(service)
+        slot = [first] if first in cands else []
+    else:
+        slot = ([mode] if mode in cands else []) + [c for c in cands if c != mode]
+    if not rt:
+        return slot
+    out = []
+    for p in rt.order(service):
+        out.extend(slot if p == "vtpass" else [p])
+    return out
+
+
+def set_supplier(service, mode, who="admin"):
+    """-> (ok, message). Saves the mode and keeps the old Reloadly-vs-router routing in step with it."""
+    if service not in SUPPLIER_SERVICES or mode not in mode_options(service):
+        return False, "unknown service or mode"
+    a = _registry().get(mode)
+    if a is not None and not a.configured():
+        return False, (f"{PROCESSOR_LABEL.get(mode, mode)} is not set up on the server yet "
+                       + ("(MONNIFY_BILLS_ENABLED=true and the Monnify keys)." if mode == "monnify" else "(its keys)."))
+    _ensure_schema()
+    c = _conn()
+    try:
+        c.execute("INSERT INTO service_supplier (service, supplier, updated_at) VALUES (?,?,?) "
+                  "ON CONFLICT(service) DO UPDATE SET supplier = excluded.supplier, updated_at = excluded.updated_at",
+                  (service, mode, _s(_now())))
+        c.commit()
+    finally:
+        c.close()
+    rt = _routing()
+    if rt:                                    # the Reloadly-first / router-first decision lives in net365_routing
+        try:
+            rt.set_mode(service, {"default": "default", "auto": "auto", "reloadly": "reloadly"}.get(mode, "vtpass"), who)
+        except Exception as e:
+            log.warning("could not sync routing mode: %s", e)
+    _plan_cache.clear()
+    _cat_cache.clear()
+    log.warning("PROCESSORS: %s mode set to %s by %s", service, mode, who)
+    return True, "ok"
+
+
+def provider_switch(name):
+    """Is this provider switched ON in admin (ignores keys and the breaker)? Fails open."""
+    try:
+        _ensure_schema()
+        return bool(_setting(name)[0])
+    except Exception:
+        return True
+
+
+def svc_switch_on(service):
+    """Is the processor that currently serves this service switched ON in admin? (keys, breaker and the router flag ignored.)"""
+    return provider_switch(active_supplier(service))
+
+
+def svc_ready(service):
+    """Can customers be offered this service right now through some working processor?"""
+    if not enabled():
+        return False
+    return bool(router_candidates(service)) if service in SUPPLIER_SERVICES else provider_ready("vtpass")
+
+
+def _adapter_for(service):
+    a = _registry().get("vtpass" if service == "insurance" else active_supplier(service))
+    return a if a and a.configured() else None
+
+
+def _reloadly_state():
+    rt = _routing()
+    if not rt:
+        return None
+    return {"id": "reloadly", "label": "Reloadly", "kind": "live",
+            "configured": bool(os.getenv("RELOADLY_CLIENT_ID") and os.getenv("RELOADLY_CLIENT_SECRET")),
+            "switched_on": rt.switched_on("reloadly"), "paused": False, "balance": None,
+            "services": sorted(rt.CAPABLE.get("reloadly", ())), "stats": rt.stats("reloadly")}
+
+
+def processors_overview():
+    """Every processor with its switch, and per service the mode, what is actually serving and the options."""
+    procs = []
+    rl = _reloadly_state()
+    if rl:
+        procs.append(rl)
+    for n in _processor_names():
+        a = _registry()[n]
+        planned = isinstance(a, StubAdapter)
+        row = {"id": n, "label": PROCESSOR_LABEL.get(n, n.title()), "kind": "planned" if planned else "live",
+               "configured": False if planned else bool(a.configured()),
+               "switched_on": False if planned else provider_switch(n),
+               "paused": False if planned else _breaker_open(n),
+               "services": [] if planned else [s for s in SUPPLIER_SERVICES + ("insurance",) if adapter_serves(a, s)],
+               "balance": None}
+        if not planned and row["configured"]:
+            try:
+                row["balance"] = a.balance()
+            except Exception:
+                pass
+        procs.append(row)
+    services = []
+    for svc in SUPPLIER_SERVICES:
+        services.append({"service": svc, "label": SERVICE_LABEL[svc], "mode": supplier_for(svc), "effective": effective_order(svc),
+                         "options": [{"value": m, "label": {"default": "Default", "auto": "Auto (best effort)"}.get(m, PROCESSOR_LABEL.get(m, m.title())),
+                                      "available": m in ("default", "auto") or m == "reloadly" or bool((_registry().get(m) and _registry()[m].configured()))}
+                                     for m in mode_options(svc)]})
+    return procs, services
+
+
+def set_processor_switch(pid, enabled_, who="admin", force=False):
+    """-> (ok, message, needs_force). Refuses to leave a service with no processor unless force is set."""
+    procs, _ = processors_overview()
+    row = next((p for p in procs if p["id"] == pid), None)
+    if not row or row["kind"] != "live":
+        return False, "unknown or not-yet-integrated processor", False
+    if not enabled_ and not force:
+        stranded = []
+        for svc in row["services"]:
+            if svc == "insurance":
+                continue
+            others = [p for p in procs if p["id"] != pid and p["kind"] == "live" and p["configured"] and p["switched_on"] and svc in p["services"]]
+            if not others and row["switched_on"]:
+                stranded.append(SERVICE_LABEL.get(svc, svc))
+        if stranded:
+            return False, f"Switching {row['label']} off would leave no processor for: {', '.join(stranded)}.", True
+    if pid == "reloadly":
+        rt = _routing()
+        if not rt or not rt.set_switch("reloadly", enabled_, who):
+            return False, "Reloadly switch is unavailable (is net365_routing.py on the server?)", False
+    else:
+        _save_setting(pid, enabled_)
+    _plan_cache.clear()
+    _cat_cache.clear()
+    log.warning("PROCESSORS: %s switched %s by %s", pid, "ON" if enabled_ else "OFF", who)
+    return True, "ok", False
 
 
 # ------------------------------------------------------------------------------------------- data plan catalogue
 _plan_cache = {}
+_cat_cache = {}
 
 
 def data_plans(network, max_age=3600):
-    """Cached plan list for a network from the first configured provider that has one (1 hour). [] when unavailable."""
-    hit = _plan_cache.get(network)
+    """Cached plan list for a network from the data supplier chosen in admin (1 hour). [] when unavailable."""
+    a = _adapter_for("data")
+    if not a or not hasattr(a, "plans") or not a.supports("data", network):
+        return []
+    key = (a.name, network)
+    hit = _plan_cache.get(key)
     if hit and time.time() - hit[0] < max_age:
         return hit[1]
-    for a in _registry().values():
-        if a.configured() and hasattr(a, "plans") and a.supports("data", network):
-            try:
-                plans = a.plans(network)
-            except Exception as e:
-                log.warning("plan list from %s failed: %s", a.name, e)
-                continue
-            if plans:
-                _plan_cache[network] = (time.time(), plans)
-                return plans
+    try:
+        plans = a.plans(network)
+    except Exception as e:
+        log.warning("plan list from %s failed: %s", a.name, e)
+        plans = []
+    if plans:
+        _plan_cache[key] = (time.time(), plans)
+        _mark_degraded(a.name, "data", False)
+        return plans
+    if not hit:
+        _mark_degraded(a.name, "data", True)     # nothing to show: let another processor take over for a while
     return hit[1] if hit else []          # a stale list beats no list
 
 
@@ -570,23 +1229,27 @@ def find_plan(network, code):
     return None
 
 
-_cat_cache = {}
-
-
 def service_catalog(product, max_age=1800):
-    """Cached TV/education plan list for one product ([] when unavailable; a stale list beats none)."""
-    hit = _cat_cache.get(product)
+    """Cached TV/education/insurance plan list for one product from its chosen supplier ([] when unavailable; stale beats none)."""
+    a = _adapter_for(service_of(product))
+    if not a or not hasattr(a, "catalog"):
+        return []
+    key = (a.name, product)
+    hit = _cat_cache.get(key)
     if hit and time.time() - hit[0] < max_age:
         return hit[1]
-    a = _registry().get("vtpass")
-    if a and a.configured():
-        try:
-            rows = a.catalog(product)
-            if rows:
-                _cat_cache[product] = (time.time(), rows)
-                return rows
-        except Exception as e:
-            log.warning("catalogue %s failed: %s", product, e)
+    try:
+        rows = a.catalog(product)
+    except Exception as e:
+        log.warning("catalogue %s from %s failed: %s", product, a.name, e)
+        rows = []
+    svc = service_of(product)
+    if rows:
+        _cat_cache[key] = (time.time(), rows)
+        _mark_degraded(a.name, svc, False)
+        return rows
+    if not hit:
+        _mark_degraded(a.name, svc, True)
     return hit[1] if hit else []
 
 
@@ -598,26 +1261,41 @@ def find_service_plan(product, code):
 
 
 def verify_account(product, billers_code, variation_code=""):
-    a = _registry().get("vtpass")
-    if not a or not a.configured():
+    a = _adapter_for(service_of(product))
+    if not a or not hasattr(a, "verify"):
         return {"ok": False, "unavailable": True, "message": "Service not available right now."}
     return a.verify(product, billers_code, variation_code)
 
 
 def list_discos():
-    """Electricity companies VTpass can pay: [{key, label}]. Empty when VTpass is not configured."""
-    a = _registry().get("vtpass")
-    if not a or not a.configured():
+    """Electricity companies the chosen supplier can pay: [{key, label}]. Empty when it is not configured."""
+    a = _adapter_for("electricity")
+    if not a:
         return []
-    m = a._disco_map()
-    return [{"key": k, "label": a.DISCO_LABEL.get(k, k.replace("-", " ").title())} for k in m]
+    if a.name == "vtpass":
+        m = a._disco_map()
+        return [{"key": k, "label": a.DISCO_LABEL.get(k, k.replace("-", " ").title())} for k in m]
+    try:
+        return a.list_discos()
+    except Exception as e:
+        log.warning("electricity list from %s failed: %s", a.name, e)
+        return []
 
 
 def verify_meter(disco, meter, meter_type="prepaid"):
-    a = _registry().get("vtpass")
-    if not a or not a.configured():
+    a = _adapter_for("electricity")
+    if not a:
         return {"ok": False, "unavailable": True, "message": "Service not available right now."}
     return a.verify_meter(disco, meter, meter_type)
+
+
+def vtpass_switch_on():
+    """Admin master switch for everything sold through VTpass (Admin > Provider Routing). Default ON; fails open."""
+    try:
+        _ensure_schema()
+        return bool(_setting("vtpass")[0])
+    except Exception:
+        return True
 
 
 def provider_ready(name):
@@ -648,6 +1326,7 @@ def _ensure_schema():
                 network TEXT, amount REAL, phone_tail TEXT, request_id TEXT, provider_ref TEXT, status TEXT NOT NULL,
                 code TEXT, message TEXT, token TEXT, latency_ms INTEGER, fault INTEGER DEFAULT 0, needs_action INTEGER DEFAULT 0,
                 handled INTEGER DEFAULT 0, polls INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT)""")
+            c.execute("CREATE TABLE IF NOT EXISTS service_supplier (service TEXT PRIMARY KEY, supplier TEXT NOT NULL, updated_at TEXT)")
             c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_pa_ref_provider ON provider_attempts(reference, provider)")
             c.execute("CREATE INDEX IF NOT EXISTS ix_pa_status ON provider_attempts(status, updated_at)")
             c.execute("""CREATE TABLE IF NOT EXISTS provider_settings (
@@ -656,6 +1335,19 @@ def _ensure_schema():
             _schema_done = True
         finally:
             c.close()
+
+
+def _save_setting(name, on):
+    _ensure_schema()
+    _, prio = _setting(name)
+    c = _conn()
+    try:
+        c.execute("INSERT INTO provider_settings (provider, enabled, priority, updated_at) VALUES (?,?,?,?) "
+                  "ON CONFLICT(provider) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at",
+                  (name, 1 if on else 0, prio, _s(_now())))
+        c.commit()
+    finally:
+        c.close()
 
 
 def _setting(name):
@@ -817,9 +1509,15 @@ def route_purchase(reference, service, network="", phone="", amount=0, account="
         if service in ("airtime", "data") and not kw["phone"]:
             return {"status": "failed", "provider": "", "tried": [], "fallback_ok": True, "message": "not a Nigerian mobile number"}
 
-        for row in rank(service, network, disco):
+        sup = active_supplier(service) if service in CODE_BOUND else supplier_for(service)
+        rows = rank(service, network, disco)
+        if service == "airtime" and sup in _registry():     # airtime has no plan codes: prefer the admin's pick, keep the others as failover
+            rows.sort(key=lambda r: r["provider"] != sup)
+        for row in rows:
             if not row["eligible"] or row["provider"] in done or (only and row["provider"] != only):
                 continue
+            if service in CODE_BOUND and adapter_serves(_registry().get(row["provider"]), service) and row["provider"] != sup:
+                continue            # plan / product codes belong to one processor: never send one processor's codes to another
             ad = row["_a"]
             att_id, rid = _claim(reference, ad, service, network or disco, amount, kw["phone"] or account)
             if att_id is None:           # another worker is already buying this reference: do not touch it
@@ -1052,13 +1750,18 @@ def init_providers(app, db_module, admin_required, on_resolved=None):
         _ensure_schema()
     except Exception as e:
         log.warning("provider tables not ready: %s", e)
+    try:       # the "vtpass" slot in net365_routing means "the Nigerian processor router": alive while VTpass or Monnify is ON
+        import net365_routing as _rt
+        _rt.set_slot_hook(lambda p: (provider_switch("vtpass") or provider_switch("monnify")) if p == "vtpass" else True)
+    except Exception as e:
+        log.info("routing hook not installed: %s", e)
 
     @pv_bp.route("/api/data/plans", methods=["GET"])
     def data_plans_route():
         net = request.args.get("network", "").lower()
         if net not in ("mtn", "airtel", "glo", "9mobile"):
             return jsonify({"error": "network must be mtn, airtel, glo or 9mobile"}), 400
-        plans = data_plans(net) if enabled() else []
+        plans = data_plans(net) if svc_ready("data") else []
         return jsonify({"network": net, "plans": plans, "available": bool(plans)})
 
     @pv_bp.route("/webhooks/vtpass", methods=["POST"])
@@ -1118,6 +1821,34 @@ def init_providers(app, db_module, admin_required, on_resolved=None):
         finally:
             c.close()
         return jsonify({"router_enabled": enabled(), "needs_action": n, "providers": out})
+
+    def _who():
+        try:
+            from flask import g
+            u = getattr(g, "current_user", None) or {}
+            return str(u.get("email") or getattr(g, "current_user_id", "") or "admin")[:80]
+        except Exception:
+            return "admin"
+
+    @pv_bp.route("/api/admin/processors", methods=["GET"])
+    @admin_required
+    def processors_get():
+        procs, services = processors_overview()
+        return jsonify({"success": True, "processors": procs, "services": services})
+
+    @pv_bp.route("/api/admin/processors/switch", methods=["POST"])
+    @admin_required
+    def processors_switch():
+        j = request.get_json(silent=True) or {}
+        ok, msg, needs_force = set_processor_switch(str(j.get("processor", "")).lower(), bool(j.get("enabled")), _who(), bool(j.get("force")))
+        return jsonify({"success": ok, "error": None if ok else msg, "needs_force": needs_force}), (200 if ok else (409 if needs_force else 400))
+
+    @pv_bp.route("/api/admin/processors/mode", methods=["POST"])
+    @admin_required
+    def processors_mode():
+        j = request.get_json(silent=True) or {}
+        ok, msg = set_supplier(str(j.get("service", "")).lower(), str(j.get("mode", "")).lower(), _who())
+        return jsonify({"success": ok, "error": None if ok else msg}), (200 if ok else 400)
 
     @pv_bp.route("/api/admin/providers/preview", methods=["GET"])
     @admin_required

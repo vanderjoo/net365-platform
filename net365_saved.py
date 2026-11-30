@@ -76,6 +76,14 @@ def _ensure():
             c.execute(sql)
         except Exception:
             log.exception("saved schema step failed")
+    # Recipients & renewals columns (added later; each guarded so an existing database upgrades in place)
+    for col, ddl in (("favorite", "INTEGER NOT NULL DEFAULT 0"), ("product", "TEXT"), ("meter_type", "TEXT"),
+                     ("renew_amount", "REAL"), ("renew_every", "TEXT"), ("renew_day", "INTEGER"),
+                     ("remind_days", "INTEGER DEFAULT 2"), ("renew_next", "TEXT"), ("last_reminded", "TEXT")):
+        try:
+            c.execute(f"ALTER TABLE saved_beneficiaries ADD COLUMN {col} {ddl}")
+        except Exception:
+            pass   # already there
     try:
         c.commit()
     except Exception:
@@ -131,18 +139,47 @@ def _link_user(wa):
 # --------------------------------------------------------------------------- saved numbers
 def _view(r):
     return {"id": r["id"], "kind": r["kind"], "label": r["label"], "masked": r["target_mask"],
-            "operator_name": r["operator_name"], "biller_name": r["biller_name"]}
+            "operator_name": r["operator_name"], "biller_name": r["biller_name"], "favorite": bool(r.get("favorite"))}
+
+
+HUB_KINDS = ("data", "tv", "education", "electricity")
+
+
+def _target_for(tx_type, payload):
+    """(kind, target) a completed purchase should be remembered under, or (None, '') if it cannot be."""
+    if tx_type == "topup":
+        return "airtime", _national(_plain(payload.get("phone")))
+    if tx_type == "utility":
+        return "utility", str(payload.get("subscriber_account") or "").strip()
+    if tx_type == "data":
+        return "data", _national(_plain(payload.get("phone")))
+    if tx_type in ("tv", "education", "electricity"):
+        return tx_type, re.sub(r"\s+", "", str(_plain(payload.get("subscriber_account")) or "")).strip()
+    return None, ""
+
+
+def _next_due(every, day, today=None):
+    """Next renewal date (ISO) for 'monthly' on day 1-28 or 'weekly' on weekday 0-6 (Mon=0), strictly after `today`."""
+    from datetime import date, timedelta
+    t = today or date.today()
+    if every == "weekly":
+        d = t + timedelta(days=1)
+        while d.weekday() != int(day or 0):
+            d += timedelta(days=1)
+        return d.isoformat()
+    day = max(1, min(28, int(day or 1)))
+    y, m = t.year, t.month
+    cand = date(y, m, day)
+    if cand <= t:
+        m, y = (1, y + 1) if m == 12 else (m + 1, y)
+        cand = date(y, m, day)
+    return cand.isoformat()
 
 
 def already_saved(user_id, tx_type, payload):
     _ensure()
-    if tx_type == "topup":
-        kind, target = "airtime", _national(_plain(payload.get("phone")))
-    elif tx_type == "utility":
-        kind, target = "utility", str(payload.get("subscriber_account") or "").strip()
-    else:
-        return True
-    if not target:
+    kind, target = _target_for(tx_type, payload)
+    if not kind or not target:
         return True
     row = _conn().execute("SELECT id FROM saved_beneficiaries WHERE user_id=? AND kind=? AND target_hash=?",
                           (user_id, kind, _hash(kind, target))).fetchone()
@@ -356,6 +393,81 @@ def start_engagement_loop():
              os.getenv("ENGAGE_CHANNELS", "telegram"))
 
 
+# --------------------------------------------------------------------------- renewal reminders
+# A reminder, never an automatic charge: the customer taps to pay with the method they choose. Auto-charging would need a
+# licensed partner's recurring-payment product and the customer's explicit mandate, so it is deliberately not done here.
+def renewals_run_once():
+    if not _on("RENEWALS_ENABLED", "true"):
+        return 0
+    _ensure()
+    from datetime import date, timedelta
+    today = date.today()
+    c = _conn()
+    rows = c.execute("SELECT * FROM saved_beneficiaries WHERE renew_every IS NOT NULL AND renew_every != '' AND renew_next IS NOT NULL "
+                     "AND renew_next <= ? LIMIT 200", ((today + timedelta(days=7)).isoformat(),)).fetchall()
+    sent = 0
+    for r in rows:
+        r = dict(r)
+        try:
+            due = date.fromisoformat(r["renew_next"])
+        except Exception:
+            continue
+        if today < due - timedelta(days=int(r.get("remind_days") or 0)):
+            continue
+        if r.get("last_reminded") == r["renew_next"]:
+            continue
+        # claim first so two processes never remind twice for the same due date
+        cur = c.execute("UPDATE saved_beneficiaries SET last_reminded=? WHERE id=? AND COALESCE(last_reminded,'')!=?",
+                        (r["renew_next"], r["id"], r["renew_next"]))
+        c.commit()
+        if cur.rowcount == 0:
+            continue
+        uid = r["user_id"]
+        amt = f" (₦{float(r['renew_amount']):,.0f})" if r.get("renew_amount") else ""
+        when = "today" if due <= today else ("tomorrow" if (due - today).days == 1 else f"on {due.strftime('%d %b')}")
+        title = f"Renewal due {when}: {r['label']}"
+        body = f"Your {r['kind']} for {r['label']}{amt} is due {when}. Open Net365 to pay in a few taps."
+        try:
+            _d["db"].create_notification(uid, title, body, "info")
+        except Exception:
+            log.debug("renewal notification failed", exc_info=True)
+        try:
+            link = W.chat_link_for_user(uid)
+            if link:
+                W._post_to_bot({"wa": link["wa_number"], "kind": "engage", "title": f"⏰ {title}", "body": body,
+                                "buttons": [{"id": f"SV_{r['id']}", "title": "Pay now"}]})
+        except Exception:
+            log.debug("renewal chat reminder failed", exc_info=True)
+        c.execute("UPDATE saved_beneficiaries SET renew_next=? WHERE id=?", (_next_due(r["renew_every"], r["renew_day"], due), r["id"]))
+        c.commit()
+        sent += 1
+    if sent:
+        log.info("Renewals: %s reminder(s) sent", sent)
+    return sent
+
+
+_renew_started = False
+
+
+def start_renewal_loop():
+    global _renew_started
+    if _renew_started or not _on("RENEWALS_ENABLED", "true"):
+        return
+    _renew_started = True
+
+    def loop():
+        time.sleep(90)
+        while True:
+            try:
+                renewals_run_once()
+            except Exception:
+                log.exception("renewal loop")
+            time.sleep(3600)
+
+    threading.Thread(target=loop, daemon=True, name="renewal-reminders").start()
+    log.info("Renewal reminders enabled (hourly check)")
+
+
 # --------------------------------------------------------------------------- routes
 def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, server_fee_for,
                finalize, limit_check, utility_down):
@@ -376,7 +488,7 @@ def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, se
         if not uid:
             return jsonify({"success": True, "linked": False, "items": [], "card": None, "card_enabled": card_enabled()})
         rows = _conn().execute("SELECT * FROM saved_beneficiaries WHERE user_id=? "
-                               "ORDER BY COALESCE(last_used_at, created_at) DESC LIMIT 10", (uid,)).fetchall()
+                               "ORDER BY favorite DESC, COALESCE(last_used_at, created_at) DESC LIMIT 10", (uid,)).fetchall()
         card = card_for_user(uid) if card_enabled() else None
         return jsonify({"success": True, "linked": True, "items": [_view(dict(r)) for r in rows],
                         "card": ({"last4": card["last4"], "brand": card["brand"]} if card else None),
@@ -395,32 +507,30 @@ def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, se
             return jsonify({"success": False, "error": "not_found"}), 404
         p = _payload(tx)
         n = _conn().execute("SELECT COUNT(*) FROM saved_beneficiaries WHERE user_id=?", (uid,)).fetchone()[0]
-        if tx.get("tx_type") == "topup":
-            kind, target = "airtime", _national(_plain(p.get("phone")))
-            mask = W._mask_phone(target)
-            label = f"{p.get('operator_name') or 'Airtime'} {mask}".strip()
-            extra = (str(p.get("operator_id") or ""), p.get("operator_name"), None, None)
-        elif tx.get("tx_type") == "utility":
-            kind, target = "utility", str(p.get("subscriber_account") or "").strip()
-            mask = W._mask_account(target)
-            label = f"{p.get('biller_name') or 'Bill'} {mask}".strip()
-            extra = (None, None, str(p.get("biller_id") or ""), p.get("biller_name"))
-        else:
+        kind, target = _target_for(tx.get("tx_type"), p)
+        if not kind:
             return jsonify({"success": False, "error": "unsupported"}), 400
         if not target:
             return jsonify({"success": False, "error": "no_target"}), 400
+        mask = W._mask_phone(target) if kind in ("airtime", "data") else W._mask_account(target)
+        name = p.get("operator_name") or p.get("biller_name") or p.get("network") or kind.title()
+        label = f"{name} {mask}".strip()
+        extra = (str(p.get("operator_id") or ""), p.get("operator_name") if kind == "airtime" else None,
+                 str(p.get("biller_id") or ""), p.get("biller_name"))
+        product = str(p.get("product") or p.get("disco") or p.get("network") or "")[:30]
+        meter_type = str(p.get("meter_type") or "")[:10]
         h = _hash(kind, target)
         ex = _conn().execute("SELECT id, label FROM saved_beneficiaries WHERE user_id=? AND kind=? AND target_hash=?",
                              (uid, kind, h)).fetchone()
         if ex:
             return jsonify({"success": True, "id": ex[0], "label": ex[1], "already": True})
-        if n >= int(os.getenv("SAVED_MAX_PER_USER", "10")):
-            return jsonify({"success": False, "code": "LIMIT", "error": "You have 10 saved items. Remove one first."}), 400
+        if n >= int(os.getenv("SAVED_MAX_PER_USER", "20")):
+            return jsonify({"success": False, "code": "LIMIT", "error": "Your saved list is full. Remove one first."}), 400
         c = _conn()
         cur = c.execute(
             "INSERT INTO saved_beneficiaries (user_id, kind, label, target_enc, target_hash, target_mask, "
-            "operator_id, operator_name, biller_id, biller_name, last_used_at) VALUES (?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
-            (uid, kind, label[:40], encrypt(target), h, mask, *extra))
+            "operator_id, operator_name, biller_id, biller_name, last_used_at, product, meter_type) VALUES (?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,?,?)",
+            (uid, kind, label[:40], encrypt(target), h, mask, *extra, product, meter_type))
         c.commit()
         return jsonify({"success": True, "id": cur.lastrowid, "label": label[:40], "already": False})
 
@@ -467,6 +577,10 @@ def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, se
         out = {"success": True, "kind": r["kind"], "label": r["label"]}
         if r["kind"] == "airtime":
             out.update(national=target, operator_id=r["operator_id"], operator_name=r["operator_name"])
+        elif r["kind"] == "data":
+            out.update(national=target, product=r.get("product"), biller_name=r["biller_name"])
+        elif r["kind"] in ("tv", "education", "electricity"):
+            out.update(account=target, product=r.get("product"), meter_type=r.get("meter_type"), biller_name=r["biller_name"])
         else:
             out.update(account=target, biller_id=r["biller_id"], biller_name=r["biller_name"])
         return jsonify(out)
@@ -574,5 +688,120 @@ def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, se
         # Charged but delivery is delayed: the customer is told, and the sweeper retries (never charged twice)
         return jsonify({"success": True, "status": "processing", "reference": reference, "amount": total}), 202
 
+
+    # ---- website / mobile / utilities page: the signed-in customer's own recipients and renewals ------------
+    def _full(r):
+        r = dict(r)
+        try:
+            target = _plain(decrypt(r["target_enc"]))
+        except Exception:
+            target = ""
+        out = _view(r)
+        out.update(target=target, product=r.get("product"), meter_type=r.get("meter_type"), renew_amount=r.get("renew_amount"),
+                   renew_every=r.get("renew_every") or "", renew_day=r.get("renew_day"), remind_days=r.get("remind_days") or 2,
+                   renew_next=r.get("renew_next"), last_used_at=r.get("last_used_at"))
+        return out
+
+    @sv_bp.route("/api/saved/recipients", methods=["GET"])
+    @login_required
+    def web_list():
+        _ensure()
+        rows = _conn().execute("SELECT * FROM saved_beneficiaries WHERE user_id=? "
+                               "ORDER BY favorite DESC, COALESCE(last_used_at, created_at) DESC LIMIT 100", (g.current_user_id,)).fetchall()
+        return jsonify({"success": True, "items": [_full(r) for r in rows], "max": int(os.getenv("SAVED_MAX_PER_USER", "20"))})
+
+    @sv_bp.route("/api/saved/recipients", methods=["POST"])
+    @login_required
+    def web_add():
+        """Save from a fulfilled purchase ({reference}) or by hand ({kind, target, label, product?, meter_type?})."""
+        _ensure()
+        uid, d = g.current_user_id, (request.get_json(silent=True) or {})
+        n = _conn().execute("SELECT COUNT(*) FROM saved_beneficiaries WHERE user_id=?", (uid,)).fetchone()[0]
+        if n >= int(os.getenv("SAVED_MAX_PER_USER", "20")):
+            return jsonify({"success": False, "error": f"You have {n} saved recipients. Remove one first."}), 400
+        product = meter_type = ""
+        operator_id = operator_name = biller_id = biller_name = None
+        if d.get("reference"):
+            tx = db.get_transaction(str(d["reference"]))
+            if not tx or tx.get("user_id") != uid or tx.get("status") != "fulfilled":
+                return jsonify({"success": False, "error": "Transaction not found"}), 404
+            p = _payload(tx)
+            kind, target = _target_for(tx.get("tx_type"), p)
+            name = p.get("operator_name") or p.get("biller_name") or p.get("network") or (kind or "").title()
+            operator_id, operator_name = str(p.get("operator_id") or ""), (p.get("operator_name") if kind == "airtime" else None)
+            biller_id, biller_name = str(p.get("biller_id") or ""), p.get("biller_name")
+            product, meter_type = str(p.get("product") or p.get("disco") or p.get("network") or "")[:30], str(p.get("meter_type") or "")[:10]
+        else:
+            kind = str(d.get("kind") or "").lower()
+            if kind not in ("airtime", "data", "tv", "electricity", "education"):
+                return jsonify({"success": False, "error": "Unknown type"}), 400
+            raw = str(d.get("target") or "")
+            target = _national(raw) if kind in ("airtime", "data") else re.sub(r"\s+", "", raw)
+            name = str(d.get("name") or kind.title())[:30]
+            product, meter_type = str(d.get("product") or "")[:30], str(d.get("meter_type") or "")[:10]
+            biller_name = name
+        if not kind or not target or (kind in ("airtime", "data") and len(target) != 10):
+            return jsonify({"success": False, "error": "That number does not look right."}), 400
+        mask = W._mask_phone(target) if kind in ("airtime", "data") else W._mask_account(target)
+        label = re.sub(r"[^\w .'\-]", "", str(d.get("label") or ""))[:30].strip() or f"{name} {mask}".strip()[:40]
+        h = _hash(kind, target)
+        ex = _conn().execute("SELECT id FROM saved_beneficiaries WHERE user_id=? AND kind=? AND target_hash=?", (uid, kind, h)).fetchone()
+        if ex:
+            return jsonify({"success": True, "id": ex[0], "already": True})
+        c = _conn()
+        cur = c.execute(
+            "INSERT INTO saved_beneficiaries (user_id, kind, label, target_enc, target_hash, target_mask, operator_id, operator_name, "
+            "biller_id, biller_name, last_used_at, product, meter_type) VALUES (?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,?,?)",
+            (uid, kind, label, encrypt(target), h, mask, operator_id, operator_name, biller_id, biller_name, product, meter_type))
+        c.commit()
+        return jsonify({"success": True, "id": cur.lastrowid, "label": label, "already": False})
+
+    @sv_bp.route("/api/saved/recipients/<int:rid>", methods=["POST"])
+    @login_required
+    def web_update(rid):
+        """Rename, favourite, or set a renewal reminder: {label?, favorite?, renew_every: 'monthly'|'weekly'|'', renew_day, renew_amount, remind_days}."""
+        _ensure()
+        uid, d = g.current_user_id, (request.get_json(silent=True) or {})
+        sets, vals = [], []
+        if "label" in d:
+            label = re.sub(r"[^\w .'\-]", "", str(d.get("label") or ""))[:30].strip()
+            if not label:
+                return jsonify({"success": False, "error": "Give it a name."}), 400
+            sets.append("label=?"); vals.append(label)
+        if "favorite" in d:
+            sets.append("favorite=?"); vals.append(1 if d.get("favorite") else 0)
+        if "renew_every" in d:
+            every = str(d.get("renew_every") or "")
+            if every not in ("", "monthly", "weekly"):
+                return jsonify({"success": False, "error": "Choose monthly or weekly."}), 400
+            if every:
+                try:
+                    day = int(d.get("renew_day"))
+                    amt = float(d.get("renew_amount") or 0)
+                    rem = max(0, min(7, int(d.get("remind_days") if d.get("remind_days") is not None else 2)))
+                except (TypeError, ValueError):
+                    return jsonify({"success": False, "error": "Check the day and amount."}), 400
+                if (every == "monthly" and not 1 <= day <= 28) or (every == "weekly" and not 0 <= day <= 6) or amt < 0:
+                    return jsonify({"success": False, "error": "Check the day and amount."}), 400
+                sets += ["renew_every=?", "renew_day=?", "renew_amount=?", "remind_days=?", "renew_next=?", "last_reminded=NULL"]
+                vals += [every, day, amt or None, rem, _next_due(every, day, None)]
+            else:
+                sets += ["renew_every=NULL", "renew_next=NULL"]
+        if not sets:
+            return jsonify({"success": False, "error": "Nothing to change."}), 400
+        c = _conn()
+        cur = c.execute(f"UPDATE saved_beneficiaries SET {', '.join(sets)} WHERE id=? AND user_id=?", (*vals, rid, uid))
+        c.commit()
+        return jsonify({"success": cur.rowcount > 0})
+
+    @sv_bp.route("/api/saved/recipients/<int:rid>", methods=["DELETE"])
+    @login_required
+    def web_delete(rid):
+        c = _conn()
+        cur = c.execute("DELETE FROM saved_beneficiaries WHERE id=? AND user_id=?", (rid, g.current_user_id))
+        c.commit()
+        return jsonify({"success": cur.rowcount > 0})
+
+    start_renewal_loop()
     app.register_blueprint(sv_bp)
     start_engagement_loop()

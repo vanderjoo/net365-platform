@@ -361,10 +361,37 @@ def meter(force=False):
     liability = in_wallets + int(reserved or 0)
     headroom = pool - liability
     mult = 0.0 if headroom <= 0 else min(1.0, headroom / max(1.0, 0.25 * pool))
+    capacity = daily * horizon
+    top = []
+    if backlog:
+        try:
+            c = _conn()
+            try:
+                top = [{"id": r["id"], "title": str(r["title"] or "")[:60], "unsold": int(r["u"])} for r in c.execute(
+                    "SELECT id, title, (impressions_purchased - impressions_delivered) AS u FROM receipt_promos "
+                    "WHERE source='sponsored' AND status='approved' AND impressions_purchased > impressions_delivered "
+                    "ORDER BY u DESC LIMIT 5").fetchall()]
+            finally:
+                c.close()
+        except Exception:
+            top = []
+    if mult >= 1.0:
+        why = ""
+    elif capacity > 0 and float(backlog or 0) >= capacity:
+        why = (f"Paying advertisers have already bought {int(backlog):,} views that have not been shown yet. Net365 can only show about "
+               f"{int(capacity):,} views in {int(horizon)} days ({daily:.0f} a day), so nothing is left for credits. "
+               f"Earning resumes when those campaigns are delivered, paused or removed, or traffic grows.")
+    elif headroom <= 0:
+        why = (f"Views already promised ({int(liability):,}: {int(in_wallets):,} in customer balances and {int(reserved or 0):,} in Boost ads) "
+               f"have reached the pool ({int(pool):,}). Earning resumes as views are used or expire, or traffic grows.")
+    else:
+        why = (f"Promised views are using most of the pool ({int(liability):,} of {int(pool):,}), so new payments earn at a reduced rate "
+               f"until views are used.")
     out = {"daily_views_forecast": round(daily, 1), "using_cold_start": bool(cold), "fulfilled_14d": n,
            "paid_backlog_views": int(backlog or 0), "pool_views": int(pool), "in_wallets": int(in_wallets),
            "reserved_in_boost_ads": int(reserved or 0), "outstanding_views": int(liability),
-           "headroom_views": int(headroom), "multiplier": round(mult, 3)}
+           "headroom_views": int(headroom), "multiplier": round(mult, 3),
+           "capacity_views": int(capacity), "limit_reason": why, "backlog_top": top}
     _cache.update(meter=out, meter_t=time.time())
     return out
 
@@ -383,6 +410,26 @@ def eligible_user(user_id):
     return True
 
 
+def success_summary(reference, user_id):
+    """For the payment-success page: views this payment earned and what the customer can use now. Never raises; None = show nothing."""
+    try:
+        if not enabled() or not reference or not user_id:
+            return None
+        c = _conn()
+        try:
+            earned = c.execute("SELECT COALESCE(SUM(views),0) FROM ad_credit_ledger WHERE user_id=? AND kind='earn' AND reference=?",
+                               (int(user_id), reference)).fetchone()[0]
+        finally:
+            c.close()
+        if int(earned) < 1:
+            return None
+        b = balance(int(user_id))
+        return {"earned": int(earned), "available": int(b.get("available", 0)), "hold_hours": _i("hold_hours", 48)}
+    except Exception:
+        logger.warning("adcredits: success_summary failed", exc_info=True)
+        return None
+
+
 def award_for_reference(reference):
     """Called when a transaction is marked fulfilled. Idempotent. Never raises."""
     out = {"awarded": False, "views": 0, "reason": None}
@@ -392,8 +439,12 @@ def award_for_reference(reference):
             return out
         c = _conn()
         try:
-            tx = c.execute("SELECT user_id, tx_type, amount, currency, status FROM transactions WHERE reference = ?",
-                           (reference,)).fetchone()
+            try:
+                tx = c.execute("SELECT user_id, tx_type, amount, currency, status, payload, reloadly_result FROM transactions "
+                               "WHERE reference = ?", (reference,)).fetchone()
+            except Exception:  # older schema without these columns
+                tx = c.execute("SELECT user_id, tx_type, amount, currency, status, NULL AS payload, NULL AS reloadly_result "
+                               "FROM transactions WHERE reference = ?", (reference,)).fetchone()
         finally:
             c.close()
         if not tx or tx["status"] != "fulfilled" or not tx["user_id"]:
@@ -414,16 +465,35 @@ def award_for_reference(reference):
         if not eligible_user(uid):
             out["reason"] = "not_in_rollout"
             return out
-        pct = _earn_pct().get(service, 0.0)
-        fee = amount * _f("fee_estimate_pct", 2.5) / (100.0 + _f("fee_estimate_pct", 2.5))
-        base = fee * pct / 100.0 / max(0.1, _f("view_value_ngn", 1))
         mult = meter()["multiplier"]
-        views = int(base * mult)
-        if views < 1 and base > 0 and mult >= 0.5:
-            views = 1
-        if views < 1:
-            out["reason"] = "meter_limit" if mult < 0.5 else "too_small"
-            return out
+        info = None
+        rates_on = False
+        try:
+            import net365_adrates as _ar
+            rates_on = _ar.active()
+        except Exception:
+            rates_on = False
+        if rates_on:
+            base, why = _ar.compute_for_tx(reference, tx, service, holder := {})
+            info = holder.get("info")
+            base = min(base, float(_ar.settings().get("tx_view_cap") or 200))
+            views = int(base * mult)
+            if views < 1 and base > 0 and mult >= 0.5 and int(_ar.settings().get("min_one_view") or 0):
+                views = 1
+            if views < 1:
+                out["reason"] = why if why != "ok" else ("meter_limit" if mult < 0.5 else "too_small")
+                _ar.log_decision(reference, uid, info, 0, out["reason"])
+                return out
+        else:
+            pct = _earn_pct().get(service, 0.0)
+            fee = amount * _f("fee_estimate_pct", 2.5) / (100.0 + _f("fee_estimate_pct", 2.5))
+            base = fee * pct / 100.0 / max(0.1, _f("view_value_ngn", 1))
+            views = int(base * mult)
+            if views < 1 and base > 0 and mult >= 0.5:
+                views = 1
+            if views < 1:
+                out["reason"] = "meter_limit" if mult < 0.5 else "too_small"
+                return out
         today = _now().strftime("%Y-%m-%d")
         c = _conn()
         try:
@@ -442,6 +512,11 @@ def award_for_reference(reference):
             _commit(c)
             if cur.rowcount:
                 out.update(awarded=True, views=views, reason="ok")
+                if info:
+                    try:
+                        _ar.log_decision(reference, uid, info, views, "ok")
+                    except Exception:
+                        logger.warning("adrates: log failed", exc_info=True)
             else:
                 out["reason"] = "already_awarded"
         finally:
@@ -531,6 +606,13 @@ def create_boost(user_id, data):
     else:
         if str(settings().get("boost_allow_national")) != "1":
             return False, "Please choose the city your ad is for.", None
+    try:
+        import net365_adlocation as _loc
+        ok_l, err_l, loc = _loc.location_for_boost(user_id, data, city)
+    except ImportError:
+        ok_l, err_l, loc = True, "", {"business_type": "online", "address": None, "lat": None, "lng": None}
+    if not ok_l:
+        return False, err_l, None
     status = "pending"
     if settings().get("boost_approval") == "auto":
         status = "approved"
@@ -549,8 +631,9 @@ def create_boost(user_id, data):
         now = _iso()
         cur = c.execute(
             "INSERT INTO boost_ads (user_id, business_name, title, body, cta_text, cta_url, city, views_total, status, "
-            "compliance_ack_at, arcon_cert, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (user_id, name, title, body, cta_text or "Learn more", cta_url, city, views, status, now, cert or None, now))
+            "compliance_ack_at, arcon_cert, created_at, business_type, address, lat, lng) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (user_id, name, title, body, cta_text or "Learn more", cta_url, city, views, status, now, cert or None, now,
+             loc["business_type"], loc["address"], loc["lat"], loc["lng"]))
         bid = cur.lastrowid
         c.execute("INSERT INTO ad_credit_ledger (user_id, kind, views, reference, note, created_at) VALUES (?,?,?,?,?,?)",
                   (user_id, "spend", -views, f"boost:{bid}", f"Boost ad #{bid}", now))
@@ -621,6 +704,12 @@ def viewer_city(user_id=None, ip=None):
         c = _conn()
         try:
             if user_id:
+                try:
+                    r = c.execute("SELECT city FROM user_city WHERE user_id = ?", (user_id,)).fetchone()
+                    if r and r[0]:
+                        return str(r[0])                         # the customer's own choice beats the IP guess
+                except Exception:
+                    pass
                 r = c.execute("SELECT city FROM visitor_logs WHERE user_id = ? AND city IS NOT NULL AND city != '' "
                               "ORDER BY id DESC LIMIT 1", (user_id,)).fetchone()
                 if r and r[0]:
@@ -739,11 +828,26 @@ def pick_boost(surface, ctx):
     return None
 
 
+def _location_for_ad(b, surface, reference):
+    """Address, pin and a tracked Directions link for a shop's Boost ad (None for online sellers)."""
+    try:
+        import net365_adlocation as _loc
+        loc = _loc.public_location(b)
+        if not loc:
+            return None
+        link = _tracked(surface, b["id"], reference, "boost")
+        loc["directions"] = (link + ("&" if "?" in link else "?") + "to=map") if link else loc["directions"]
+        return loc
+    except Exception:
+        return None
+
+
 def _boost_as_success_ad(b, reference):
     return {"id": -int(b["id"]), "headline": b["title"], "subheadline": b.get("business_name") or "",
             "body": b["body"], "cta_text": b.get("cta_text") or "Learn more",
             "cta_url": _tracked("success", b["id"], reference, "boost") or b["cta_url"],
-            "cta_action": "", "advertiser_name": b.get("business_name") or "", "sponsored": False, "boost": True}
+            "cta_action": "", "advertiser_name": b.get("business_name") or "", "sponsored": False, "boost": True,
+            "location": _location_for_ad(b, "success", reference)}
 
 
 def _paid_for_success(level, ctx):
@@ -818,6 +922,17 @@ def fill_success_slots(ads, ctx):
     return ads
 
 
+def _email_address_line(b):
+    try:
+        import net365_adlocation as _loc
+        loc = _loc.public_location(b)
+        if loc and loc["address"]:
+            return "\n📍 " + loc["address"] + (", " + loc["city"] if loc["city"] else "")
+    except Exception:
+        pass
+    return ""
+
+
 def email_promo(promo, ctx):
     """For receipt emails: a Boost ad replaces an empty or house promo. Paid campaigns keep first claim."""
     try:
@@ -834,7 +949,7 @@ def email_promo(promo, ctx):
         b = pick_boost("email", ctx)
         if not b:
             return promo
-        return {"id": b["id"], "title": b["title"], "body": b["body"], "cta_text": b.get("cta_text") or "Learn more",
+        return {"id": b["id"], "title": b["title"], "body": b["body"] + _email_address_line(b), "cta_text": b.get("cta_text") or "Learn more",
                 "cta_url": _tracked("email", b["id"], ctx.get("reference"), "boost") or b["cta_url"],
                 "source": "boost", "_boost": True}
     except Exception:
@@ -864,8 +979,14 @@ def totals():
 
 # ------------------------------------------------------------------ routes
 def _public_boost(b):
-    return {k: b[k] for k in ("id", "business_name", "title", "body", "cta_text", "cta_url", "city", "views_total",
-                              "views_used", "status", "reject_reason", "created_at")}
+    out = {k: b[k] for k in ("id", "business_name", "title", "body", "cta_text", "cta_url", "city", "views_total",
+                             "views_used", "status", "reject_reason", "created_at")}
+    for k in ("business_type", "address", "lat", "lng"):
+        try:
+            out[k] = b[k]
+        except (KeyError, IndexError):
+            out[k] = None
+    return out
 
 
 def init_adcredits(app, db, admin_required, login_required):
@@ -877,6 +998,20 @@ def init_adcredits(app, db, admin_required, login_required):
     except Exception:
         logger.exception("adcredits: schema setup failed; credits disabled")
         return
+    try:
+        from net365_adrates import init_adrates
+        init_adrates(app, admin_required)
+    except ImportError:
+        logger.info("adrates module not installed; legacy earning only")
+    except Exception:
+        logger.exception("adrates: init failed; legacy earning only")
+    try:
+        from net365_adlocation import init_adlocation
+        init_adlocation(app, login_required)
+    except ImportError:
+        logger.info("adlocation module not installed; no location features")
+    except Exception:
+        logger.exception("adlocation: init failed; location features off")
     try:
         from net365_adserve import init_adserve
         init_adserve(app, admin_required)

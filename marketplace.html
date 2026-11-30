@@ -285,6 +285,17 @@ td.y{color:var(--st-live);font-weight:800;} td.n{color:var(--text-tertiary);}
   .form-row{grid-template-columns:1fr;} .tabs{top:70px;} .est{grid-template-columns:1fr 1fr 1fr;}
   .camp-grid{grid-template-columns:1fr;justify-items:start;}
 }
+/* ---------- BOOST / AD VIEWS ---------- */
+.credit-chip{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:12px;border:1px solid var(--border-strong);background:var(--nx-fire-soft);color:var(--text-primary);font-weight:800;font-size:13px;cursor:pointer;white-space:nowrap;}
+.credit-chip i{color:var(--nx-orange);}
+.credit-chip small{font-weight:600;color:var(--text-secondary);}
+.bal-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:20px;}
+.check-row{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--text-secondary);line-height:1.5;margin:6px 0 16px;}
+.check-row input{margin-top:3px;width:auto;}
+.notice{padding:14px 16px;border-radius:14px;border:1px solid var(--border-strong);background:var(--nx-fire-soft);font-size:13px;line-height:1.55;margin-bottom:18px;}
+.ledger{width:100%;font-size:13px;}
+.ledger td{padding:9px 6px;}
+.boost-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important;}}
 </style>
 </head>
@@ -296,6 +307,7 @@ td.y{color:var(--st-live);font-weight:800;} td.n{color:var(--text-tertiary);}
     <a href="#overview" class="logo" data-go="overview"><i class="fas fa-store-alt"></i> <span>Net365 Ad Marketplace</span></a>
   </div>
   <div class="nav-right">
+    <button class="credit-chip" id="creditChip" type="button" onclick="goTab('boost')" title="Ad views you have earned by using Net365"><i class="fas fa-coins"></i> <span id="creditChipText">Ad views</span></button>
     <button class="theme-toggle" id="themeBtn" onclick="toggleTheme()" aria-label="Toggle light or dark theme"><i class="fas fa-moon" id="themeIcon"></i></button>
     <a href="/admin" class="btn btn-ghost"><i class="fas fa-shield-halved"></i> Admin</a>
     <button class="btn btn-primary-bg" onclick="goTab('create')"><i class="fas fa-rocket"></i> Launch Campaign</button>
@@ -331,6 +343,7 @@ td.y{color:var(--st-live);font-weight:800;} td.n{color:var(--text-tertiary);}
     <button class="tab" role="tab" data-tab="plans"><i class="fas fa-layer-group"></i> Plans</button>
     <button class="tab" role="tab" data-tab="create"><i class="fas fa-wand-magic-sparkles"></i> Campaign studio</button>
     <button class="tab" role="tab" data-tab="campaigns"><i class="fas fa-chart-line"></i> My campaigns <span class="count" id="tabCount">0</span></button>
+    <button class="tab" role="tab" data-tab="boost"><i class="fas fa-coins"></i> Boost <span class="count" id="boostTabCount">0</span></button>
   </div>
 
   <!-- ===================== OVERVIEW ===================== -->
@@ -505,6 +518,93 @@ td.y{color:var(--st-live);font-weight:800;} td.n{color:var(--text-tertiary);}
     <div class="section-head"><div><h2>All campaigns</h2></div></div>
     <div id="myReceiptAdsList"><div class="skel" style="height:90px"></div></div>
   </section>
+
+  <!-- ===================== BOOST (ad views earned by using Net365) ===================== -->
+  <section class="panel" id="panel-boost" role="tabpanel">
+    <div class="section-head">
+      <div><h2>Boost your business with ad views</h2><p>Every time you pay for airtime, data, electricity or TV on Net365 you earn ad views. Spend them here to show your business to other Net365 customers.</p></div>
+    </div>
+    <div class="notice" id="boostNotice" style="display:none"></div>
+    <div class="bal-grid" id="balGrid"></div>
+
+    <div class="card" id="locCard" style="margin-bottom:18px">
+      <h3><i class="fas fa-location-dot"></i> Near you and your business</h3>
+      <p class="sub">Two optional things that make Boost ads more useful. Net365 never tracks anyone's position.</p>
+      <div class="form-row">
+        <div class="form-group"><label for="myCity">Your city (customers: see local ads)</label><select id="myCity"></select><small id="myCityNote"></small></div>
+        <div class="form-group" style="align-self:end"><button class="btn btn-ghost" onclick="saveMyCity()">Save my city</button> <button class="btn btn-ghost" onclick="clearMyCity()">Clear</button></div>
+      </div>
+      <hr style="border:0;border-top:1px solid var(--line,#e5e7eb);margin:14px 0">
+      <div class="form-row">
+        <div class="form-group"><label for="locType">How do customers buy from you?</label>
+          <select id="locType" onchange="onLocType()"><option value="online">Online or delivery only</option><option value="shop">From a shop</option><option value="both">Both</option></select></div>
+        <div class="form-group" id="locAddrWrap" style="display:none"><label for="locAddr">Shop address</label><input type="text" id="locAddr" maxlength="120" placeholder="e.g. 12 Ariaria Market Road" /></div>
+      </div>
+      <div id="locShop" style="display:none">
+        <div class="form-row">
+          <div class="form-group"><label for="locCity">Shop city</label><select id="locCity"></select></div>
+          <div class="form-group"><label>Pin on the map (optional)</label><div style="display:flex;gap:8px;flex-wrap:wrap"><input type="text" id="locLat" placeholder="Latitude" style="flex:1;min-width:110px" /><input type="text" id="locLng" placeholder="Longitude" style="flex:1;min-width:110px" /></div></div>
+        </div>
+        <div id="locMap" style="height:260px;border-radius:12px;overflow:hidden;background:#e5e7eb;margin-bottom:6px"></div>
+        <small id="locMapMsg">Tap the map to drop your pin, or drag it. Customers can then tap Directions to find you.</small>
+        <div style="margin:8px 0"><button class="btn btn-ghost" onclick="useMyPosition()"><i class="fas fa-crosshairs"></i> I am at my shop now: use my position</button></div>
+        <small>Your address and pin are shown to customers inside your own Boost ads. Remove them any time.</small>
+      </div>
+      <div style="margin-top:10px"><button class="btn btn-primary-bg" onclick="saveLocation()"><i class="fas fa-floppy-disk"></i> Save business location</button> <button class="btn btn-ghost" onclick="clearLocation()">Remove</button> <span id="locMsg" style="font-size:13px;margin-left:8px"></span></div>
+    </div>
+
+    <div class="studio">
+      <div class="card" id="boostForm">
+        <h3>Create a Boost ad</h3>
+        <p class="sub">Small, local and free to start. Every ad is reviewed before it goes live.</p>
+        <div class="form-row">
+          <div class="form-group"><label for="bxName">Business name</label><input type="text" id="bxName" maxlength="60" placeholder="e.g. Mama Put Kitchen" /></div>
+          <div class="form-group"><label for="bxCity">Where do your customers live?</label><select id="bxCity"></select></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label for="bxTitle">Ad title</label><input type="text" id="bxTitle" maxlength="80" placeholder="e.g. Fresh Jollof Delivery" /></div>
+          <div class="form-group"><label for="bxCta">Button text</label><input type="text" id="bxCta" maxlength="24" placeholder="e.g. Order now" /></div>
+        </div>
+        <div class="form-group"><label for="bxBody">Message</label><textarea id="bxBody" maxlength="240" placeholder="Say what you sell and why to choose you (20 to 240 characters)"></textarea><small id="bxCount">0 / 240 characters</small></div>
+        <div class="form-group"><label for="bxUrl">Link (WhatsApp, website or page)</label><input type="text" id="bxUrl" placeholder="https://wa.me/234..." /><small>Must start with https://</small></div>
+        <div class="form-row">
+          <div class="form-group"><label for="bxViews">Views to spend</label><input type="number" id="bxViews" min="1" step="1" placeholder="e.g. 50" /><small id="bxViewsHint"></small></div>
+          <div class="form-group"><label for="bxCert">Advertising approval number (optional)</label><input type="text" id="bxCert" maxlength="60" placeholder="If you have one" /></div>
+        </div>
+        <label class="check-row" id="bxUseLocRow" style="display:none"><input type="checkbox" id="bxUseLoc" checked /> <span>Show my shop address and a Directions link in this ad.</span></label>
+        <label class="check-row"><input type="checkbox" id="bxAck" /> <span>I confirm this ad is truthful, is for a legal product or service, and follows Nigerian advertising rules. I understand ad views are promotional: they have no cash value, cannot be transferred or exchanged for money, and expire if unused.</span></label>
+        <button class="btn btn-primary-bg" id="bxSubmit" onclick="submitBoost()"><i class="fas fa-bolt"></i> Submit Boost ad</button>
+      </div>
+
+      <aside class="preview-wrap" aria-label="Boost preview">
+        <div class="phone-bg">
+          <div class="receipt">
+            <div class="rh"><span>NET365</span><span class="ok">● SUCCESSFUL</span></div>
+            <div style="margin:10px 0 6px;font-weight:800;font-size:15px;letter-spacing:-.02em;">₦1,000 Airtime</div>
+            <div class="line"><span>Reference</span><b>NV-8K2Q4M</b></div>
+            <div class="adbox"><span class="adtag">Ad</span>
+              <div class="adt" id="bxPvTitle"></div><div class="adb" id="bxPvBody"></div><span class="adcta" id="bxPvCta"></span>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>How it works</h3>
+          <ul class="checks">
+            <li class="ok"><i class="fas fa-circle-check"></i><span>New views are held for <b id="holdHrs">48</b> hours, then you can spend them.</span></li>
+            <li class="ok"><i class="fas fa-circle-check"></i><span>One view = your ad shown once on a payment success page or receipt email.</span></li>
+            <li class="ok"><i class="fas fa-circle-check"></i><span>Unused views come back if you cancel or the ad is not approved.</span></li>
+            <li class="ok"><i class="fas fa-circle-check"></i><span>Views expire after <b id="expDays">90</b> days.</span></li>
+          </ul>
+        </div>
+      </aside>
+    </div>
+
+    <div class="section-head" style="margin-top:28px"><div><h2>Your Boost ads</h2></div></div>
+    <div id="boostList"><div class="skel" style="height:80px"></div></div>
+
+    <div class="section-head" style="margin-top:28px"><div><h2>Recent activity</h2><p>Views you earned and spent.</p></div></div>
+    <div class="card"><div class="table-wrap"><table class="ledger" id="ledgerTable"></table></div></div>
+  </section>
 </div>
 
 <div id="toastContainer"></div>
@@ -589,13 +689,14 @@ function toggleTheme() {
 /* =========================================================
    TABS
    ========================================================= */
-const TABS = ['overview', 'plans', 'create', 'campaigns'];
+const TABS = ['overview', 'plans', 'create', 'campaigns', 'boost'];
 function goTab(name, push = true) {
   if (!TABS.includes(name)) name = 'overview';
   document.querySelectorAll('.tab').forEach(b => { const on = b.dataset.tab === name; b.classList.toggle('active', on); b.setAttribute('aria-selected', on); });
   document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + name));
   if (push) { try { history.replaceState(null, '', '#' + name); } catch (e) {} }
   if (name === 'overview') { renderCpm(); }
+  if (name === 'boost') { loadCredits(); }
   window.scrollTo({ top: Math.min(window.scrollY, 360) < 120 ? 0 : 330, behavior: 'smooth' });
 }
 document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => goTab(b.dataset.tab)));
@@ -1000,6 +1101,184 @@ async function submitReceiptAdCampaign() {
 }
 
 /* =========================================================
+   BOOST: ad views earned by using Net365
+   ========================================================= */
+let credits = null;
+const BOOST_STATUS = { pending:['In review','var(--st-pending)'], approved:['Live','var(--st-live)'], paused:['Paused','var(--st-paused)'],
+  completed:['Completed','var(--st-done)'], rejected:['Not approved','var(--st-rejected)'], cancelled:['Cancelled','var(--st-paused)'] };
+function fmtDate(s) { try { return new Date(s).toLocaleDateString(undefined, { day:'numeric', month:'short', year:'numeric' }); } catch (e) { return ''; } }
+async function loadCredits() {
+  try {
+    const res = await fetch('/api/adcredits/me');
+    if (res.status === 401) { credits = null; $('creditChipText').innerHTML = 'Sign in to see ad views'; $('boostList').innerHTML = '<div class="empty"><i class="fas fa-user-lock"></i><h4>Sign in to use Boost</h4>Your ad views are tied to your Net365 account.</div>'; $('balGrid').innerHTML = ''; return; }
+    const data = await res.json();
+    if (data && data.success) { credits = data; }
+  } catch (e) { /* leave the page usable */ }
+  renderCredits();
+}
+function renderCredits() {
+  if (!credits) return;
+  const b = credits.balance, cfg = credits.config || {};
+  $('creditChipText').innerHTML = `Ad views: <b>${fmt(b.available)}</b>` + (b.held ? ` <small>+${fmt(b.held)} on hold</small>` : '');
+  $('boostTabCount').textContent = (credits.boosts || []).filter(x => ['pending', 'approved', 'paused'].includes(x.status)).length;
+  $('holdHrs').textContent = cfg.hold_hours || 48; $('expDays').textContent = cfg.expiry_days || 90;
+  const n = $('boostNotice');
+  if (!credits.enabled) { n.style.display = ''; n.innerHTML = '<b>Boost is not open yet.</b> Ad views will start building as soon as it is switched on.'; }
+  else if (b.debt) { n.style.display = ''; n.innerHTML = `<b>Heads up:</b> a refunded payment cancelled views you had already spent. ${fmt(b.debt)} views will be deducted from your next earnings.`; }
+  else n.style.display = 'none';
+  const exp = b.next_expiry ? `Next views expire ${fmtDate(b.next_expiry)}` : 'No expiry pending';
+  $('balGrid').innerHTML = [
+    { i:'fa-coins', n:b.available, lab:'Available ad views', note:exp },
+    { i:'fa-hourglass-half', n:b.held, lab:'On hold', note:`Ready ${cfg.hold_hours || 48} hours after each payment` },
+    { i:'fa-bolt', n:b.spent, lab:'Spent on Boost ads', note:'Lifetime' },
+    { i:'fa-gift', n:b.earned, lab:'Earned in total', note:'From your Net365 payments' }
+  ].map(x => `<div class="card kpi"><div class="ico"><i class="fas ${x.i}"></i></div><div class="num">${fmt(x.n)}</div><div class="lab">${x.lab}</div><div class="note">${esc(x.note)}</div></div>`).join('');
+  const sel = $('bxCity'), keep = sel.value;
+  const opts = (cfg.cities && cfg.cities.length) ? cfg.cities : [];
+  sel.innerHTML = (opts.length ? '<option value="">Choose a city</option>' + opts.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('') : '<option value="">Type your city below</option>')
+    + (cfg.allow_national ? '<option value="">Nationwide</option>' : '');
+  if (!opts.length) { sel.outerHTML = `<input type="text" id="bxCity" maxlength="40" placeholder="e.g. Aba" value="${esc(keep)}" />`; $('bxCity').addEventListener('input', updateBoostPreview); }
+  else if (keep) sel.value = keep;
+  $('bxViewsHint').textContent = `Between ${fmt(cfg.min_views)} and ${fmt(Math.min(cfg.max_views, b.available))} (you have ${fmt(b.available)}).`;
+  $('bxViews').min = cfg.min_views; $('bxViews').max = Math.max(cfg.min_views, Math.min(cfg.max_views, b.available));
+  renderBoostList(); renderLedger();
+}
+function renderBoostList() {
+  const list = credits.boosts || [];
+  if (!list.length) { $('boostList').innerHTML = '<div class="empty"><i class="fas fa-bullhorn"></i><h4>No Boost ads yet</h4>Create your first one above.</div>'; return; }
+  $('boostList').innerHTML = list.map(x => {
+    const [lab, col] = BOOST_STATUS[x.status] || [x.status, 'var(--st-paused)'];
+    const pct = x.views_total ? Math.min(100, Math.round(100 * x.views_used / x.views_total)) : 0;
+    const acts = [];
+    if (x.status === 'approved') acts.push(['pause', 'Pause', 'fa-pause']);
+    if (x.status === 'paused') acts.push(['resume', 'Resume', 'fa-play']);
+    if (['pending', 'approved', 'paused'].includes(x.status)) acts.push(['cancel', 'Cancel and get unused views back', 'fa-rotate-left']);
+    return `<div class="card camp"><div class="camp-top"><strong>${esc(x.title)}</strong><div class="badges"><span class="pill" style="background:var(--s-premium);color:#fff">Boost</span><span class="pill" style="background:${col};color:#fff">${esc(lab)}</span></div></div>
+      <div class="camp-grid"><div class="mini-ring">${ringSvg(pct, 74, 9, col)}<b>${pct}%</b></div>
+      <div class="camp-stats"><div><span>Views shown</span><b>${fmt(x.views_used)} / ${fmt(x.views_total)}</b></div><div><span>Where</span><b>${esc(x.city || 'Nationwide')}</b></div><div><span>Business</span><b>${esc(x.business_name || '')}</b></div>${x.address ? `<div><span>Shop</span><b>${esc(x.address)}</b></div>` : ''}</div></div>
+      ${x.status === 'rejected' && x.reject_reason ? `<div class="reason">Reason: ${esc(x.reject_reason)}. Your views were returned.</div>` : ''}
+      <div class="boost-actions">${acts.map(a => `<button class="btn btn-ghost" style="font-size:12px;padding:8px 14px" onclick="boostAction(${Number(x.id)}, '${a[0]}')"><i class="fas ${a[2]}"></i> ${a[1]}</button>`).join('')}</div></div>`;
+  }).join('');
+}
+function renderLedger() {
+  const rows = credits.ledger || [];
+  const label = { earn:'Earned', spend:'Spent on Boost ad', release:'Returned', reverse:'Cancelled (refund)' };
+  $('ledgerTable').innerHTML = rows.length ? '<thead><tr><th>Date</th><th>What</th><th style="text-align:right">Views</th></tr></thead><tbody>' + rows.map(r =>
+    `<tr><td>${fmtDate(r.created_at)}</td><td>${esc(label[r.kind] || r.kind)}${r.note ? ' · ' + esc(r.note) : ''}</td><td style="text-align:right;font-weight:800;color:${r.views < 0 ? 'var(--st-rejected)' : 'var(--st-live)'}">${r.views > 0 ? '+' : ''}${fmt(r.views)}</td></tr>`).join('') + '</tbody>'
+    : '<tbody><tr><td class="n">Nothing yet. Views appear here after your first payment on Net365.</td></tr></tbody>';
+}
+function updateBoostPreview() {
+  const t = $('bxTitle').value.trim(), b = $('bxBody').value.trim(), c = $('bxCta').value.trim();
+  $('bxPvTitle').innerHTML = t ? esc(t) : '<span class="ghost">Your ad title</span>';
+  $('bxPvBody').innerHTML = b ? esc(b) : '<span class="ghost">Your message appears here.</span>';
+  $('bxPvCta').textContent = c || 'Learn more';
+  $('bxCount').textContent = `${$('bxBody').value.length} / 240 characters`;
+}
+async function submitBoost() {
+  const payload = { business_name: $('bxName').value.trim(), city: ($('bxCity').value || '').trim(), title: $('bxTitle').value.trim(), cta_text: $('bxCta').value.trim(),
+    body: $('bxBody').value.trim(), cta_url: $('bxUrl').value.trim(), views: parseInt($('bxViews').value, 10), arcon_cert: $('bxCert').value.trim(), compliance_ack: $('bxAck').checked, use_saved_location: !!($('bxUseLoc') && $('bxUseLoc').checked && locSaved && locSaved.business_type !== 'online') };
+  if (!payload.business_name || !payload.title || !payload.body || !payload.cta_url) { showToast('Please fill in the business name, title, message and link.', 'warning'); return; }
+  if (!payload.views) { showToast('Enter how many views to spend.', 'warning'); return; }
+  if (!payload.compliance_ack) { showToast('Please tick the confirmation box.', 'warning'); return; }
+  const btn = $('bxSubmit'); btn.disabled = true;
+  try {
+    const res = await fetch('/api/adcredits/boost', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const data = await res.json();
+    if (data.success) {
+      showToast(data.message || 'Boost ad submitted.', 'success');
+      ['bxName','bxTitle','bxCta','bxBody','bxUrl','bxViews','bxCert'].forEach(id => { $(id).value = ''; }); $('bxAck').checked = false; updateBoostPreview();
+      await loadCredits();
+    } else showToast(data.error || 'Could not submit the ad.', 'error');
+  } catch (e) { showToast('Network error. Please try again.', 'error'); }
+  btn.disabled = false;
+}
+async function boostAction(id, action) {
+  if (action === 'cancel' && !confirm('Cancel this ad? Unused views will come back to your balance.')) return;
+  try {
+    const res = await fetch(`/api/adcredits/boost/${id}/${action}`, { method: 'POST' }); const data = await res.json();
+    if (data.success) { showToast('Done.', 'info'); loadCredits(); } else showToast(data.error || 'Could not do that.', 'error');
+  } catch (e) { showToast('Network error. Please try again.', 'error'); }
+}
+['bxTitle','bxBody','bxCta'].forEach(id => $(id).addEventListener('input', updateBoostPreview));
+
+/* =========================================================
+   LOCATION: your city (customers) and your shop (businesses)
+   ========================================================= */
+let locSaved = null, locMap = null, locMarker = null;
+function fillCitySelect(id, cities, keep) {
+  const sel = $(id); if (!sel) return;
+  sel.innerHTML = '<option value="">Choose a city</option>' + cities.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  if (keep) { if (!cities.includes(keep)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(keep)}">${esc(keep)}</option>`); sel.value = keep; }
+}
+async function loadLocation() {
+  try {
+    const [cr, mr, lr] = await Promise.all([fetch('/api/cities'), fetch('/api/me/city'), fetch('/api/sme/location')]);
+    const cities = (await cr.json()).cities || [];
+    const mine = mr.ok ? await mr.json() : {}; const loc = lr.ok ? (await lr.json()).location : null;
+    locSaved = loc;
+    fillCitySelect('myCity', cities, mine.city || '');
+    $('myCityNote').textContent = mine.city ? 'Saved. You can change or clear it any time.' : (mine.guess ? `We guess ${mine.guess} from your connection. Pick your city to be sure.` : '');
+    fillCitySelect('locCity', cities, (loc && loc.city) || '');
+    if (loc) { $('locType').value = loc.business_type || 'online'; $('locAddr').value = loc.address || ''; $('locLat').value = loc.lat == null ? '' : loc.lat; $('locLng').value = loc.lng == null ? '' : loc.lng; }
+    onLocType();
+  } catch (e) { /* not signed in: the card simply stays empty */ }
+}
+function onLocType() {
+  const t = $('locType').value, shop = t !== 'online';
+  $('locAddrWrap').style.display = shop ? '' : 'none'; $('locShop').style.display = shop ? '' : 'none';
+  $('bxUseLocRow').style.display = (locSaved && locSaved.business_type !== 'online') ? '' : 'none';
+  if (shop) leafletReady(initLocMap);
+}
+function leafletReady(cb) {
+  if (window.L) return cb();
+  if (window._leafletLoading) { window._leafletLoading.push(cb); return; }
+  window._leafletLoading = [cb];
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
+  const sc = document.createElement('script'); sc.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+  sc.onload = () => { (window._leafletLoading || []).forEach(f => f()); window._leafletLoading = null; };
+  sc.onerror = () => { $('locMapMsg').textContent = 'The map could not load. You can still type the address, and the coordinates if you know them.'; window._leafletLoading = null; };
+  document.head.appendChild(sc);
+}
+function setPin(lat, lng, pan) {
+  $('locLat').value = (+lat).toFixed(6); $('locLng').value = (+lng).toFixed(6);
+  if (!locMap) return;
+  if (locMarker) locMarker.setLatLng([lat, lng]);
+  else { locMarker = L.marker([lat, lng], { draggable: true }).addTo(locMap); locMarker.on('dragend', () => { const p = locMarker.getLatLng(); setPin(p.lat, p.lng, false); }); }
+  if (pan) locMap.setView([lat, lng], 16);
+}
+function initLocMap() {
+  if (locMap || !window.L) return;
+  const lat = parseFloat($('locLat').value), lng = parseFloat($('locLng').value), has = !isNaN(lat) && !isNaN(lng);
+  locMap = L.map('locMap').setView(has ? [lat, lng] : [9.08, 8.68], has ? 16 : 6);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(locMap);
+  locMap.on('click', e => setPin(e.latlng.lat, e.latlng.lng, false));
+  if (has) setPin(lat, lng, false);
+  setTimeout(() => locMap.invalidateSize(), 200);
+}
+function useMyPosition() {
+  if (!navigator.geolocation) { showToast('This device cannot share a position. Tap the map instead.', 'warning'); return; }
+  navigator.geolocation.getCurrentPosition(p => { leafletReady(() => { initLocMap(); setPin(p.coords.latitude, p.coords.longitude, true); }); },
+    () => showToast('Position not shared. Tap the map to place your pin instead.', 'info'), { enableHighAccuracy: true, timeout: 10000 });
+}
+async function saveLocation() {
+  const body = { business_type: $('locType').value, address: $('locAddr').value.trim(), city: $('locCity').value, lat: $('locLat').value.trim(), lng: $('locLng').value.trim(), business_name: ($('bxName').value || '').trim() };
+  const res = await fetch('/api/sme/location', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await res.json().catch(() => ({}));
+  $('locMsg').textContent = d.success ? 'Saved. Your Boost ads can now show your shop.' : (d.error || 'Could not save.');
+  if (d.success) { locSaved = d.location; onLocType(); }
+}
+async function clearLocation() {
+  await fetch('/api/sme/location/clear', { method: 'POST' }); locSaved = null;
+  ['locAddr', 'locLat', 'locLng'].forEach(id => $(id).value = ''); $('locType').value = 'online'; if (locMarker && locMap) { locMap.removeLayer(locMarker); locMarker = null; }
+  onLocType(); $('locMsg').textContent = 'Removed.';
+}
+async function saveMyCity() {
+  const res = await fetch('/api/me/city', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ city: $('myCity').value }) });
+  const d = await res.json().catch(() => ({})); $('myCityNote').textContent = d.success ? 'Saved.' : (d.error || 'Could not save.');
+}
+async function clearMyCity() { await fetch('/api/me/city', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ city: '' }) }); $('myCity').value = ''; $('myCityNote').textContent = 'Cleared.'; }
+
+/* =========================================================
    WIRE-UP
    ========================================================= */
 ['adBudget', 'adClicks'].forEach(id => $(id).addEventListener('input', updateAdPriceEstimate));
@@ -1010,65 +1289,9 @@ renderClaims(); renderPlans(); renderSlot(); onAdTierChange(); renderInsights();
 goTab((location.hash || '').slice(1) || 'overview', false);
 loadReceiptAdPricing();
 loadMyReceiptAds();
-</script>
-<script id="net365-sidebar">
-/* Net365 sidebar: the same navigation as the home page, on every page that loads this script. */
-(function(){
-  if (window.__nxSide) return; window.__nxSide = 1;
-  var path = location.pathname.replace(/\/+$/, '') || '/';
-  var ITEMS = [
-    ['/', 'fa-home', 'Home'], ['/?go=transactions', 'fa-exchange-alt', 'Transactions'], ['/?go=wallet', 'fa-wallet', 'Wallet'], ['/scheduler', 'fa-calendar-check', 'Scheduled Payments'],
-    ['/?go=rewards', 'fa-star', 'Rewards'], ['/?go=contacts', 'fa-address-book', 'Contacts'], ['/utilities', 'fa-bolt', 'Utilities'], ['/business', 'fa-briefcase', 'Business'],
-    ['/?go=bulk', 'fa-upload', 'Bulk Recharge'], ['/?go=referrals', 'fa-users', 'Referrals'], ['/?go=settings', 'fa-cog', 'Settings'], ['/?go=help', 'fa-question-circle', 'Help Center'],
-    ['/services', 'fa-toolbox', 'Services'], ['/bots?src=sidebar', 'fa-comments', 'Chat Bots', 'New']
-  ];
-  function active(h){ var b = h.split('?')[0]; if (b === '/') return false; if (b === '/business') return path === '/business' || path === '/marketplace'; return b === path; }
-  var css = document.createElement('style');
-  css.textContent = [
-    'body.nx-side-on{padding-left:236px}',
-    '.nx-side{position:fixed;left:0;top:0;bottom:0;width:236px;z-index:90;padding:20px 12px;overflow-y:auto;border-right:1px solid rgba(140,160,210,.14);background:#090e1b;color:#c6d0e3;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:14px}',
-    'body:not(.dark-mode) .nx-side{background:#ffffff;border-right-color:rgba(15,23,42,.09);color:#2f3b52;box-shadow:6px 0 30px rgba(15,23,42,.04)}',
-    '.nx-side *{box-sizing:border-box}',
-    '.nx-logo{display:flex;align-items:center;gap:10px;padding:4px 8px 18px;text-decoration:none;color:inherit;font-weight:800;font-size:19px;letter-spacing:-.03em}',
-    '.nx-logo img{height:38px;width:auto;display:block;object-fit:contain}',
-    '.nx-mark{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#ff3b30,#ff6a1a 55%,#ffb547);display:none;place-items:center;color:#fff;font-size:15px}',
-    '.nx-item{display:flex;align-items:center;gap:12px;padding:10px 12px;margin:1px 0;border-radius:12px;text-decoration:none;color:#8f9cb6;font-weight:500;transition:background .2s,color .2s}',
-    'body:not(.dark-mode) .nx-item{color:#5f6c84}',
-    '.nx-item i{width:18px;text-align:center;font-size:14px}',
-    '.nx-item:hover{background:rgba(143,156,182,.12);color:#f3f6fc}body:not(.dark-mode) .nx-item:hover{background:rgba(15,23,42,.05);color:#0b1020}',
-    '.nx-item.on{color:#f3f6fc;background:linear-gradient(90deg,rgba(255,106,26,.2),transparent);box-shadow:inset 2px 0 0 #ff6a1a}body:not(.dark-mode) .nx-item.on{color:#0b1020}',
-    '.nx-item.on i{color:#ff6a1a}',
-    '.nx-item em{margin-left:auto;font-style:normal;font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;background:linear-gradient(135deg,#ff3b30,#ff6a1a);color:#fff}',
-    '.nx-invite{margin:18px 2px 0;padding:14px;border-radius:16px;border:1px solid rgba(140,160,210,.14);background:rgba(24,32,56,.5);cursor:pointer;position:relative;overflow:hidden}',
-    'body:not(.dark-mode) .nx-invite{background:#f3f5f9;border-color:rgba(15,23,42,.09)}',
-    '.nx-invite h4{font-size:14px;margin:0 0 4px;color:inherit}.nx-invite p{font-size:12px;margin:0 0 10px;opacity:.75}',
-    '.nx-invite button{border:0;border-radius:9px;padding:7px 12px;background:linear-gradient(135deg,#ff3b30,#ff6a1a 55%,#ffb547);color:#fff;font-weight:600;font-size:12px;cursor:pointer}',
-    '.nx-invite .g{position:absolute;right:8px;bottom:2px;font-size:32px;opacity:.5}',
-    '.nx-fab{display:none;position:fixed;left:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:91;width:48px;height:48px;border-radius:50%;border:0;background:linear-gradient(135deg,#ff3b30,#ff6a1a 55%,#ffb547);color:#fff;font-size:18px;box-shadow:0 10px 28px rgba(255,106,26,.45);cursor:pointer}',
-    '.nx-back{display:none}',
-    '@media (max-width:900px){body.nx-side-on{padding-left:0}.nx-side{transform:translateX(-104%);transition:transform .3s ease;width:274px;box-shadow:24px 0 60px rgba(0,0,0,.45)}.nx-side.open{transform:none}.nx-fab{display:block}.nx-back.on{display:block;position:fixed;inset:0;z-index:89;background:rgba(3,5,12,.6)}}',
-    '@media (prefers-reduced-motion:reduce){.nx-side{transition:none}}'
-  ].join('\n');
-  document.head.appendChild(css);
-  function build(){
-    var s = document.createElement('aside'); s.className = 'nx-side'; s.id = 'nxSide'; s.setAttribute('aria-label', 'Main navigation');
-    var h = '<a href="/" class="nx-logo" aria-label="Net365 home"><img src="/static/logo.png" alt="Net365" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'"><span class="nx-mark"><i class="fas fa-bolt"></i></span></a>';
-    ITEMS.forEach(function(it){ h += '<a href="' + it[0] + '" class="nx-item' + (active(it[0]) ? ' on' : '') + '"' + (active(it[0]) ? ' aria-current="page"' : '') + '><i class="fas ' + it[1] + '"></i><span>' + it[2] + '</span>' + (it[3] ? '<em>' + it[3] + '</em>' : '') + '</a>'; });
-    h += '<div class="nx-invite" onclick="location.href=\'/?go=referrals\'"><h4>Invite &amp; Earn</h4><p>Invite friends and earn rewards as they recharge.</p><button type="button" onclick="event.stopPropagation();location.href=\'/?go=referrals\'">Invite now</button><div class="g">🎁</div></div>';
-    s.innerHTML = h;
-    var back = document.createElement('div'); back.className = 'nx-back'; back.id = 'nxBack';
-    var fab = document.createElement('button'); fab.className = 'nx-fab'; fab.type = 'button'; fab.setAttribute('aria-label', 'Open menu'); fab.innerHTML = '<i class="fas fa-bars"></i>';
-    function tog(){ var o = !s.classList.contains('open'); s.classList.toggle('open', o); back.classList.toggle('on', o); }
-    fab.addEventListener('click', tog); back.addEventListener('click', tog);
-    document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && s.classList.contains('open')) tog(); });
-    document.body.appendChild(s); document.body.appendChild(back); document.body.appendChild(fab); document.body.classList.add('nx-side-on');
-  }
-  if (document.body) build(); else document.addEventListener('DOMContentLoaded', build);
-
-/* remember which page the customer started from, so the payment success page can send them back there */
-(function(){ function mark(){ try { var p = location.pathname.replace(/\/+$/, '') || '/'; localStorage.setItem('n365_return', JSON.stringify({ to: p, t: Date.now() })); } catch (e) {} }
-  window.addEventListener('beforeunload', mark); window.addEventListener('pagehide', mark); })();
-})();
+updateBoostPreview();
+loadCredits();
+loadLocation();
 </script>
 </body>
 </html>

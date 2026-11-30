@@ -1852,6 +1852,64 @@ def miniapp_page():
     return resp
 
 
+@wa_bp.route("/api/whatsapp/profile", methods=["POST"])
+@bot_required
+def wa_profile():
+    """What the chat shows under 'My profile'. Masked contact details only; never a PIN, token or full email."""
+    wa = _wa(_body())
+    if not wa:
+        return jsonify({"success": False, "error": "bad_number"}), 400
+    link = _get_link(wa)
+    if not link:
+        return jsonify({"success": False, "error": "not_linked"}), 404
+    out = {"success": True, "guest": bool(link.get("is_guest")), "channel": chat_source_for_link(link),
+           "frozen": bool(link.get("frozen")), "name": "", "email_masked": "", "phone": "", "joined": "", "points": None, "level": "", "streak": None}
+    try:
+        if link.get("is_guest"):
+            out["email_masked"] = _mask_email(str(link.get("receipt_email") or ""))
+        else:
+            u = _db.get_user(link["user_id"]) or {}
+            out["name"] = str(u.get("full_name") or u.get("name") or "").strip()
+            out["email_masked"] = _mask_email(str(u.get("email") or ""))
+            out["joined"] = str(u.get("created_at") or "")[:10]
+            try:
+                import net365_identity as ident
+                ep = ident.effective_phone(link["user_id"])
+                if ep:
+                    out["phone"] = ep["national"]
+                    out["phone_verified"] = bool(ep.get("verified"))
+            except Exception:
+                pass
+            try:
+                import net365_rewards as rw
+                sm = rw.summary(int(link["user_id"]))
+                out["points"], out["level"], out["streak"] = sm.get("total"), f"{sm.get('level_emoji', '')} {sm.get('level_title', '')}".strip(), sm.get("streak")
+            except Exception:
+                pass
+            try:
+                import net365_paypref as pp
+                out["last_payment"] = pp.preferred(link["user_id"])
+            except Exception:
+                pass
+    except Exception:
+        logger.warning("profile lookup failed", exc_info=True)
+    return jsonify(out)
+
+
+@wa_bp.route("/api/whatsapp/pay-pref", methods=["POST"])
+@bot_required
+def wa_pay_pref():
+    """The method this customer paid with last (any channel), plus the admin's gateway order and switches."""
+    wa = _wa(_body())
+    link = _get_link(wa) if wa else None
+    try:
+        import net365_paypref as pp
+        return jsonify({"success": True, "method": pp.preferred(link["user_id"]) if link and not link.get("is_guest") else "",
+                        "order": pp.order(), "off": pp.off_list()})
+    except Exception:
+        return jsonify({"success": True, "method": "", "order": [], "off": []})
+
+
 @wa_bp.route("/app/api/me", methods=["POST"])
 def miniapp_me():
     import requests as _rq

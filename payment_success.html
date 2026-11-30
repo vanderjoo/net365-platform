@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Payment Successful · Net365</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+<style>
+  :root {
+    --bg: #07111f;
+    --panel: #0d1829;
+    --text: #f5f7fb;
+    --muted: #94a3b8;
+    --green: #22c55e;
+    --line: rgba(148,163,184,.15);
+  }
+  * { margin:0; padding:0; box-sizing:border-box; font-family:'Segoe UI',system-ui,sans-serif; }
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(900px 500px at 80% -10%, rgba(255,109,0,.14), transparent 60%),
+      radial-gradient(700px 500px at 0% 30%, rgba(53,217,255,.10), transparent 60%),
+      linear-gradient(160deg,#05080f,#0a1423 60%,#05080f);
+    color: var(--text);
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 16px;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+  .page {
+    width: 100%;
+    max-width: 720px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  /* ── Success banner ────────────────────────────── */
+  .success-banner {
+    background: linear-gradient(135deg,#0e2a1a,#14532d 60%,#0e2a1a);
+    border: 1px solid rgba(34,197,94,.3);
+    border-radius: 22px;
+    padding: 24px 20px;
+    text-align: center;
+    box-shadow: 0 20px 60px rgba(0,0,0,.35), 0 0 0 1px rgba(255,255,255,.03) inset;
+    animation: pop .5s cubic-bezier(.2,.9,.3,1.2);
+  }
+  @keyframes pop { from { transform:scale(.94); opacity:0; } to { transform:scale(1); opacity:1; } }
+  .check {
+    width: 60px; height: 60px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #4ade80, #16a34a);
+    display: grid; place-items: center;
+    margin: 0 auto 12px;
+    font-size: 30px; color: #fff;
+    box-shadow: 0 12px 40px rgba(34,197,94,.45), 0 0 0 8px rgba(34,197,94,.08);
+    animation: pulseGlow 2s ease-in-out infinite;
+  }
+  @keyframes pulseGlow {
+    0%,100% { box-shadow: 0 12px 40px rgba(34,197,94,.45), 0 0 0 8px rgba(34,197,94,.08); }
+    50%     { box-shadow: 0 12px 40px rgba(34,197,94,.65), 0 0 0 14px rgba(34,197,94,.04); }
+  }
+  .success-banner h1 { font-size: 21px; margin-bottom: 5px; letter-spacing: -.02em; }
+  .success-banner p { color: #bbf7d0; font-size: 13.5px; }
+  .success-banner .ref {
+    display: inline-block;
+    margin-top: 10px;
+    padding: 5px 13px;
+    border-radius: 999px;
+    background: rgba(0,0,0,.25);
+    font-family: ui-monospace, 'Courier New', monospace;
+    font-size: 11.5px;
+    color: #d1fae5;
+    word-break: break-all;
+  }
+
+  /* ── Receipt summary ──────────────────────────── */
+  .summary {
+    background: rgba(15,23,42,.72);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 18px 20px;
+    backdrop-filter: blur(14px);
+  }
+  .summary h2 {
+    font-size: 12px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: .12em;
+    color: var(--muted); margin-bottom: 12px;
+  }
+  .summary-row {
+    display: flex; justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 13.5px;
+  }
+  .summary-row:last-child { border-bottom: none; font-weight: 700; font-size: 15px; }
+  .summary-row .label { color: var(--muted); }
+  .summary-row .value { color: #fff; font-weight: 600; text-align: right; word-break: break-word; }
+
+  /* ── Hero ad (primary slot) ──────────────────── */
+  .ad-card {
+    background: var(--ad-bg, #0b1735);
+    border: 1px solid rgba(255,255,255,.08);
+    border-radius: 22px;
+    overflow: hidden;
+    position: relative;
+    box-shadow: 0 20px 60px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.04) inset;
+    animation: fadeUp .6s .15s both;
+  }
+  @keyframes fadeUp { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:translateY(0); } }
+  .ad-card .sponsored-tag {
+    position: absolute; top: 14px; left: 14px;
+    background: rgba(0,0,0,.45);
+    backdrop-filter: blur(8px);
+    padding: 4px 11px;
+    border-radius: 999px;
+    font-size: 10px; font-weight: 800;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: #cbd5e1;
+    z-index: 2;
+  }
+  .ad-hero {
+    width: 100%;
+    aspect-ratio: 16/8;
+    background: linear-gradient(135deg, rgba(0,0,0,.4), rgba(0,0,0,.05));
+    background-size: cover;
+    background-position: center;
+    position: relative;
+  }
+  .ad-hero::after {
+    content: "";
+    position: absolute; inset: 0;
+    background: linear-gradient(180deg, transparent 45%, var(--ad-bg, #0b1735) 100%);
+  }
+  .ad-content { padding: 0 22px 22px; margin-top: -20px; position: relative; z-index: 1; }
+  .ad-logo {
+    width: 52px; height: 52px;
+    border-radius: 14px;
+    background: var(--ad-accent, #4f8cff);
+    display: grid; place-items: center;
+    font-size: 22px; color: #fff;
+    margin-bottom: 12px;
+    box-shadow: 0 10px 26px rgba(0,0,0,.35);
+    overflow: hidden;
+  }
+  .ad-logo img { width: 100%; height: 100%; object-fit: cover; }
+  .ad-headline {
+    font-size: 22px;
+    line-height: 1.15;
+    font-weight: 800;
+    letter-spacing: -.03em;
+    margin-bottom: 8px;
+    color: var(--ad-text, #fff);
+  }
+  .ad-sub {
+    font-size: 14.5px;
+    color: var(--ad-text, #fff);
+    opacity: .82;
+    line-height: 1.5;
+    margin-bottom: 8px;
+  }
+  .ad-body {
+    font-size: 13.5px;
+    color: var(--ad-text, #fff);
+    opacity: .72;
+    line-height: 1.6;
+    margin-bottom: 16px;
+  }
+  .ad-ctas { display: flex; flex-wrap: wrap; gap: 10px; }
+  .ad-cta {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 12px 22px;
+    border-radius: 14px;
+    background: var(--ad-accent, #4f8cff);
+    color: #fff;
+    font-weight: 700;
+    text-decoration: none;
+    font-size: 13.5px;
+    border: none; cursor: pointer;
+    box-shadow: 0 10px 26px rgba(0,0,0,.3);
+    transition: transform .2s, box-shadow .2s;
+  }
+  .ad-cta:hover { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(0,0,0,.4); }
+  .ad-cta.secondary {
+    background: rgba(255,255,255,.08);
+    color: var(--ad-text, #fff);
+    border: 1px solid rgba(255,255,255,.14);
+    box-shadow: none;
+  }
+  .ad-cta.secondary:hover { background: rgba(255,255,255,.14); }
+
+  /* ── Divider "WHILE YOU'RE HERE" ─────────────── */
+  .moment-divider {
+    display: flex; align-items: center; gap: 12px;
+    padding: 4px 0;
+  }
+  .moment-divider::before,
+  .moment-divider::after {
+    content: ''; flex: 1; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(148,163,184,.24), transparent);
+  }
+  .moment-divider-label {
+    font-size: 9.5px; font-weight: 900;
+    letter-spacing: .20em;
+    color: var(--muted);
+    opacity: .85;
+  }
+
+  /* ── Secondary compact card ─────────────────── */
+  .ad-compact {
+    display: flex; align-items: center; gap: 12px;
+    padding: 13px 15px;
+    border-radius: 16px;
+    background: rgba(255,255,255,.045);
+    border: 1px solid rgba(255,255,255,.08);
+    text-decoration: none;
+    color: inherit;
+    transition: background .18s ease, border-color .18s ease, transform .12s ease;
+    animation: fadeUp .5s .25s both;
+  }
+  .ad-compact:hover,
+  .ad-compact:active {
+    background: rgba(255,255,255,.075);
+    border-color: rgba(255,255,255,.16);
+    transform: translateY(-1px);
+  }
+  .ad-compact-logo {
+    width: 40px; height: 40px;
+    border-radius: 12px;
+    background: var(--ad-accent, #4f8cff);
+    display: grid; place-items: center;
+    overflow: hidden;
+    flex-shrink: 0;
+    color: #fff;
+    font-size: 16px;
+  }
+  .ad-compact-logo img { width: 100%; height: 100%; object-fit: cover; }
+  .ad-compact-body { flex: 1; min-width: 0; }
+  .ad-compact-title {
+    font-size: 13.5px; font-weight: 700; color: #f5f7fb;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .ad-compact-sub {
+    font-size: 11.5px; color: var(--muted); margin-top: 2px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .ad-compact-arrow { color: #64748b; font-size: 12px; flex-shrink: 0; }
+
+  /* ── Tertiary chip ──────────────────────────── */
+  .ad-chip {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px;
+    padding: 11px 15px;
+    border-radius: 12px;
+    background: rgba(255,255,255,.03);
+    border: 1px solid rgba(255,255,255,.06);
+    font-size: 12.5px;
+    color: #cbd5e1;
+    text-decoration: none;
+    transition: background .18s ease;
+    animation: fadeUp .5s .35s both;
+  }
+  .ad-chip:hover, .ad-chip:active { background: rgba(255,255,255,.06); }
+  .ad-chip span { flex: 1; min-width: 0;
+                  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ad-chip i { color: #64748b; font-size: 11px; flex-shrink: 0; }
+
+  /* ── Footer actions ──────────────────────────── */
+  .footer-actions {
+    display: flex; gap: 10px; flex-wrap: wrap;
+    justify-content: center;
+    margin-top: 4px;
+  }
+  .btn-ghost {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 11px 20px;
+    border-radius: 14px;
+    background: rgba(255,255,255,.04);
+    border: 1px solid var(--line);
+    color: #cbd5e1;
+    text-decoration: none;
+    font-weight: 600; font-size: 12.5px;
+    cursor: pointer; transition: all .2s;
+  }
+  .btn-ghost:hover { background: rgba(255,255,255,.08); color: #fff; }
+  .btn-primary {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 11px 22px;
+    border-radius: 14px;
+    background: linear-gradient(135deg,#e53935,#ff6d00);
+    color: #fff; text-decoration: none;
+    font-weight: 700; font-size: 12.5px;
+    border: none; cursor: pointer;
+    box-shadow: 0 12px 28px rgba(229,57,53,.3);
+    transition: transform .2s;
+  }
+  .btn-primary:hover { transform: translateY(-2px); }
+
+  /* ── Confetti (CSS) ──────────────────────────── */
+  .confetti { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 0; }
+  .confetti span {
+    position: absolute; top: -20px;
+    width: 8px; height: 14px;
+    opacity: .9;
+    animation: fall linear forwards;
+  }
+  @keyframes fall {
+    to { transform: translateY(105vh) rotate(720deg); opacity: 0; }
+  }
+
+  /* ── Responsive tweaks ──────────────────────── */
+  @media (max-width: 480px) {
+    .page { gap: 12px; }
+    .success-banner { padding: 20px 16px; }
+    .check { width: 52px; height: 52px; font-size: 26px; }
+    .success-banner h1 { font-size: 19px; }
+    .summary { padding: 16px; }
+    .ad-hero { aspect-ratio: 16/10; }
+    .ad-headline { font-size: 19px; }
+    .ad-content { padding: 0 18px 18px; }
+    .ad-logo { width: 46px; height: 46px; font-size: 20px; }
+    .footer-actions { flex-direction: column; }
+    .footer-actions .btn-primary,
+    .footer-actions .btn-ghost { width: 100%; justify-content: center; }
+  }
+
+  /* Very small phones — drop tertiary visual weight */
+  @media (max-width: 380px) {
+    .ad-chip {
+      background: transparent;
+      border: none;
+      padding: 8px 4px;
+    }
+    .ad-body { font-size: 12.5px; line-height: 1.5; }
+  }
+
+  /* ── Mode switch ─────────────────────────────── */
+  .mode-switch { display:flex; justify-content:flex-end; gap:6px; }
+  .mode-switch a { padding:6px 14px; border-radius:999px; font-size:12px; font-weight:700; text-decoration:none;
+    color:var(--muted); border:1px solid var(--line); background:rgba(255,255,255,.04); }
+  .mode-switch a.on { color:#fff; background:linear-gradient(135deg,#e53935,#ff6d00); border-color:transparent; }
+
+  /* ── Rewards ─────────────────────────────────── */
+  .rewards { background:rgba(15,23,42,.72); border:1px solid rgba(255,179,71,.25); border-radius:20px; padding:18px 20px;
+    animation: fadeUp .5s .1s both; }
+  .rewards-top { display:flex; align-items:center; gap:14px; }
+  .lvl-badge { width:54px; height:54px; border-radius:16px; display:grid; place-items:center; font-size:28px;
+    background:linear-gradient(135deg,#43311f,#2a2220); border:1px solid rgba(255,157,69,.35); flex-shrink:0; }
+  .rewards-title { font-weight:800; font-size:15px; }
+  .rewards-sub { font-size:12px; color:var(--muted); margin-top:2px; }
+  .earned { margin-left:auto; text-align:right; font-weight:900; color:#ffd166; font-size:20px; white-space:nowrap; }
+  .earned small { display:block; font-size:10.5px; font-weight:700; color:var(--muted); letter-spacing:.08em; }
+  .bar { height:9px; background:rgba(255,255,255,.08); border-radius:20px; overflow:hidden; margin:14px 0 6px; }
+  .bar > div { height:100%; border-radius:20px; background:linear-gradient(90deg,#e53935,#ffb347); transition:width 1s ease; }
+  .bar-label { display:flex; justify-content:space-between; font-size:11.5px; color:var(--muted); }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .chip { font-size:11.5px; padding:5px 11px; border-radius:999px; background:rgba(255,255,255,.06); border:1px solid var(--line); }
+  .chip.new { background:rgba(34,197,94,.15); border-color:rgba(34,197,94,.4); color:#bbf7d0; }
+  .chip.next { opacity:.7; border-style:dashed; }
+  .rewards-note { font-size:11px; color:var(--muted); margin-top:12px; line-height:1.5; }
+  .rewards.guest { text-align:center; }
+
+  /* ── Headlines (Pro) ─────────────────────────── */
+  .briefing { background:rgba(255,255,255,.035); border:1px solid var(--line); border-radius:18px; padding:16px 18px; }
+  .briefing h2 { font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); margin-bottom:10px; }
+  .briefing a, .briefing div.h { display:block; padding:9px 0; border-bottom:1px solid var(--line); color:#e5eaf3;
+    text-decoration:none; font-size:14px; font-weight:600; line-height:1.4; }
+  .briefing > :last-child { border-bottom:none; }
+  .briefing small { display:block; color:var(--muted); font-size:11px; font-weight:500; margin-top:2px; }
+
+  /* ── PLAY mode (kids): bright, big, friendly. House content only. ── */
+  body[data-mode="play"] {
+    --bg:#1b1458; --panel:#2a1f7a; --text:#fff; --muted:#cfc8ff; --line:rgba(255,255,255,.22);
+    background: radial-gradient(800px 500px at 85% -10%, rgba(255,220,64,.30), transparent 60%),
+                radial-gradient(700px 500px at 0% 40%, rgba(64,224,255,.25), transparent 60%),
+                linear-gradient(160deg,#2b1a8c,#4a1fa8 60%,#2b1a8c);
+  }
+  body[data-mode="play"] * { font-family:'Trebuchet MS','Comic Sans MS','Segoe UI',system-ui,sans-serif; }
+  body[data-mode="play"] .success-banner { background:linear-gradient(135deg,#16a34a,#22c55e); border-color:#bbf7d0; border-radius:28px; }
+  body[data-mode="play"] .success-banner h1 { font-size:26px; }
+  body[data-mode="play"] .success-banner p { color:#f0fdf4; font-size:15px; }
+  body[data-mode="play"] .summary,
+  body[data-mode="play"] .rewards,
+  body[data-mode="play"] .briefing { background:rgba(255,255,255,.12); border-radius:26px; border-color:rgba(255,255,255,.28); }
+  body[data-mode="play"] .rewards-title { font-size:19px; }
+  body[data-mode="play"] .bar { height:16px; }
+  body[data-mode="play"] .btn-primary { background:linear-gradient(135deg,#f59e0b,#ef4444); border-radius:20px; font-size:14px; padding:14px 24px; }
+  body[data-mode="play"] .btn-ghost { border-radius:20px; font-size:14px; }
+  body[data-mode="play"] .ref { display:none; }
+
+  /* ── Mini game ───────────────────────────────── */
+  .game { background:rgba(15,23,42,.72); border:1px solid var(--line); border-radius:20px; padding:16px 18px; animation: fadeUp .5s .2s both; }
+  .game-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+  .game-head h2 { font-size:15px; font-weight:800; }
+  .game-stats { font-size:12px; color:var(--muted); display:flex; gap:12px; }
+  .game-stats b { color:#ffd166; }
+  .arena { position:relative; height:220px; margin-top:12px; border-radius:16px; overflow:hidden; touch-action:manipulation;
+    background:radial-gradient(circle at 50% 0%, rgba(255,109,0,.18), transparent 70%), rgba(255,255,255,.05);
+    border:1px dashed var(--line); user-select:none; -webkit-user-select:none; }
+  .arena .msg { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; text-align:center; padding:12px; font-size:13px; color:var(--muted); }
+  .bolt { position:absolute; width:46px; height:46px; border-radius:50%; border:0; font-size:26px; line-height:1;
+    background:radial-gradient(circle at 35% 30%, #ffe082, #ff9800); box-shadow:0 6px 18px rgba(255,152,0,.5);
+    animation: pop .15s ease-out; cursor:pointer; padding:0; }
+  .game-btn { padding:10px 22px; border-radius:14px; border:0; font-weight:800; font-size:13px; color:#fff;
+    background:linear-gradient(135deg,#e53935,#ff6d00); cursor:pointer; }
+  body[data-mode="play"] .game { background:rgba(255,255,255,.12); border-radius:26px; border-color:rgba(255,255,255,.28); }
+  body[data-mode="play"] .arena { height:260px; border-radius:22px; }
+  body[data-mode="play"] .bolt { width:58px; height:58px; font-size:32px; }
+  /* Boost ads from shops: address, directions and an on-device distance */
+  .ad-loc { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; margin:-4px 4px 10px; padding:8px 12px; border-radius:12px;
+            background:rgba(255,255,255,.06); font-size:12.5px; color:inherit; }
+  .ad-loc-addr { opacity:.9; }
+  .ad-loc-actions { display:flex; gap:10px; margin-left:auto; }
+  .ad-loc-link, .ad-loc-dist { color:inherit; font-weight:700; text-decoration:underline; background:none; border:0; padding:0; font:inherit; cursor:pointer; }
+  .ad-loc-out { width:100%; opacity:.85; }
+</style>
+</head>
+<body data-mode="{{ mode or 'pro' }}">
+
+<div class="confetti" id="confetti"></div>
+
+<div class="page">
+
+  <div class="mode-switch" role="group" aria-label="Display mode">
+    <a href="?reference={{ reference|urlencode }}&mode=pro" class="{{ 'on' if mode != 'play' else '' }}">💼 Pro</a>
+    <a href="?reference={{ reference|urlencode }}&mode=play" class="{{ 'on' if mode == 'play' else '' }}">🎮 Play</a>
+  </div>
+
+  <!-- ── SUCCESS BANNER ────────────────────────── -->
+  <div class="success-banner">
+    <div class="check">{{ '🎉' if mode == 'play' else '✓' }}</div>
+    {% if mode == 'play' %}
+      <h1>Quest complete!</h1>
+      <p>Your top-up is on its way. Great job!</p>
+    {% else %}
+      <h1>Payment Successful</h1>
+      <p>Your transaction is being processed. A receipt is on its way.</p>
+    {% endif %}
+    {% if reference %}
+      <div class="ref">Reference: {{ reference }}</div>
+    {% endif %}
+  </div>
+
+  <!-- ── RECEIPT SUMMARY ─────────────────────── -->
+  {% if tx %}
+  <div class="summary">
+    <h2>Transaction Details</h2>
+    <div class="summary-row">
+      <span class="label">Amount</span>
+      <span class="value">{{ tx.currency or 'NGN' }} {{ '%.2f'|format(tx.amount or 0) }}</span>
+    </div>
+    <div class="summary-row">
+      <span class="label">Type</span>
+      <span class="value">{{ (tx.tx_type or 'payment')|replace('_',' ')|title }}</span>
+    </div>
+    <div class="summary-row">
+      <span class="label">Status</span>
+      <span class="value" style="color: {% if result.success %}#4ade80{% else %}#fbbf24{% endif %};">
+        {% if result.success %}Completed{% else %}Processing{% endif %}
+      </span>
+    </div>
+    {% if recipient_masked %}
+    <div class="summary-row">
+      <span class="label">Recharged number</span>
+      <span class="value">{{ recipient_masked }}</span>
+    </div>
+    {% endif %}
+    {% if airtime_value %}
+    <div class="summary-row">
+      <span class="label">Value delivered</span>
+      <span class="value">{{ tx.currency or 'NGN' }} {{ '%.2f'|format(airtime_value) }}</span>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+
+  <!-- ── REWARDS ─────────────────────────────── -->
+  {% if rewards %}
+  <div class="rewards" id="rewards">
+    <div class="rewards-top">
+      <div class="lvl-badge">{{ rewards.level_emoji }}</div>
+      <div>
+        <div class="rewards-title">Level {{ rewards.level }} · {{ rewards.level_title }}</div>
+        <div class="rewards-sub">
+          {{ rewards.total }} points{% if rewards.streak > 1 %} · 🔥 {{ rewards.streak }}-day streak{% endif %}
+        </div>
+      </div>
+      {% if rewards.award and rewards.award.awarded %}
+      <div class="earned">+{{ rewards.award.points }}<small>POINTS</small></div>
+      {% endif %}
+    </div>
+    <div class="bar"><div id="xpbar" style="width:0%" data-w="{{ rewards.progress_pct }}"></div></div>
+    <div class="bar-label">
+      <span>{{ rewards.total }} pts</span>
+      <span>{% if rewards.next_at %}{{ rewards.next_at }} pts → {{ rewards.next_title }}{% else %}Top level reached{% endif %}</span>
+    </div>
+    {% if rewards.award and rewards.award.new_level %}
+      <div class="chips"><span class="chip new">⬆️ Level up! You are now {{ rewards.level_title }}</span></div>
+    {% endif %}
+    <div class="chips">
+      {% if rewards.award %}{% for u in rewards.award.new_unlocks %}
+        <span class="chip new">{{ u.emoji }} Unlocked: {{ u.name }}</span>
+      {% endfor %}{% endif %}
+      {% for u in rewards.unlocked %}<span class="chip">{{ u.emoji }} {{ u.name }}</span>{% endfor %}
+      {% if rewards.next_unlock %}<span class="chip next">🔒 {{ rewards.next_unlock.emoji }} {{ rewards.next_unlock.name }} · {{ rewards.next_unlock.at }} pts</span>{% endif %}
+    </div>
+    {% if not (rewards.award and rewards.award.awarded) and result and not result.success %}
+      <div class="rewards-note">Points are added as soon as your top-up completes. Refresh this page in a moment.</div>
+    {% endif %}
+    <div class="rewards-note">Points are loyalty rewards with no cash value. Unlocks are fixed: reach the points, get the unlock. No luck involved.</div>
+  </div>
+  {% else %}
+  <div class="rewards guest">
+    <div class="rewards-title">🎁 Earn points on every top-up</div>
+    <div class="rewards-sub">Create a free Net365 account to collect points, build streaks and unlock rewards.</div>
+    <div class="footer-actions" style="margin-top:12px"><a class="btn-primary" href="{{ frontend_url }}/">Create free account</a></div>
+  </div>
+  {% endif %}
+
+
+  <!-- ── MINI GAME ───────────────────────────── -->
+  <div class="game" id="game">
+    <div class="game-head">
+      <h2>{{ '🎮 Power Catch' if mode == 'play' else '⚡ 20-second challenge' }}</h2>
+      <div class="game-stats"><span>Score <b id="gScore">0</b></span><span>Time <b id="gTime">20</b></span><span>Best <b id="gBest">0</b></span></div>
+    </div>
+    <div class="arena" id="arena">
+      <div class="msg" id="gMsg">
+        <div>Tap the power bolts as fast as you can!</div>
+        <button class="game-btn" id="gStart" type="button">Play</button>
+      </div>
+    </div>
+    <div class="rewards-note">Just for fun. Game scores do not earn points or prizes.</div>
+  </div>
+
+  <!-- ── HEADLINES ───────────────────────────── -->
+  {% if headlines %}
+  <div class="briefing">
+    <h2>{{ '⭐ Fun corner' if mode == 'play' else '📰 Business briefing' }}</h2>
+    {% for h in headlines %}
+      {% if h.url and mode != 'play' %}
+        <a href="{{ h.url }}" target="_blank" rel="noopener noreferrer nofollow">{{ h.title }}{% if h.source %}<small>{{ h.source }}</small>{% endif %}</a>
+      {% else %}
+        <div class="h">{{ h.title }}{% if h.source %}<small>{{ h.source }}</small>{% endif %}</div>
+      {% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <!-- ── PRIMARY HERO AD ─────────────────────── -->
+  {% if ads and ads.primary %}
+  {% set ad = ads.primary %}
+  <div class="ad-card"
+       style="--ad-bg: {{ ad.background_color or '#0b1735' }};
+              --ad-accent: {{ ad.accent_color or '#4f8cff' }};
+              --ad-text: {{ ad.text_color or '#ffffff' }};"
+       data-ad-id="{{ ad.id }}">
+
+    {% if ad.sponsored %}
+      <span class="sponsored-tag">Sponsored</span>
+    {% endif %}
+
+    {% if ad.image_url %}
+      <div class="ad-hero" style="background-image: url('{{ ad.image_url }}');"></div>
+    {% else %}
+      <div class="ad-hero"></div>
+    {% endif %}
+
+    <div class="ad-content">
+      <div class="ad-logo">
+        {% if ad.logo_url %}
+          <img src="{{ ad.logo_url }}" alt="{{ ad.advertiser_name or 'Brand' }}" />
+        {% else %}
+          <i class="fas fa-star"></i>
+        {% endif %}
+      </div>
+
+      <div class="ad-headline">{{ ad.headline }}</div>
+
+      {% if ad.subheadline %}
+        <div class="ad-sub">{{ ad.subheadline }}</div>
+      {% endif %}
+
+      {% if ad.body %}
+        <div class="ad-body">{{ ad.body }}</div>
+      {% endif %}
+
+      <div class="ad-ctas">
+        {% if ad.cta_text %}
+          <a href="#" class="ad-cta" data-cta="primary"
+             data-url="{{ ad.cta_url or '' }}"
+             data-action="{{ ad.cta_action or '' }}"
+             data-slot="primary">
+            {{ ad.cta_text }} <i class="fas fa-arrow-right"></i>
+          </a>
+        {% endif %}
+        {% if ad.secondary_cta_text %}
+          <a href="#" class="ad-cta secondary" data-cta="secondary"
+             data-url="{{ ad.secondary_cta_url or '' }}"
+             data-slot="primary">
+            {{ ad.secondary_cta_text }}
+          </a>
+        {% endif %}
+      </div>
+
+      {% if ad.location %}
+      <div class="ad-loc" style="margin:14px 0 0" data-lat="{{ ad.location.lat if ad.location.lat is not none else '' }}" data-lng="{{ ad.location.lng if ad.location.lng is not none else '' }}">
+        <span class="ad-loc-addr"><i class="fas fa-location-dot"></i> {{ ad.location.address }}{% if ad.location.city %}, {{ ad.location.city }}{% endif %}</span>
+        <span class="ad-loc-actions">
+          {% if ad.location.directions %}<a href="{{ ad.location.directions }}" target="_blank" rel="noopener noreferrer" class="ad-loc-link"><i class="fas fa-diamond-turn-right"></i> Directions</a>{% endif %}
+          {% if ad.location.lat is not none %}<button type="button" class="ad-loc-dist" onclick="showAdDistance(this)">Show distance</button>{% endif %}
+        </span>
+        <span class="ad-loc-out" aria-live="polite"></span>
+      </div>
+      {% endif %}
+
+      {% if ad.advertiser_name %}
+        <div style="margin-top:14px;font-size:11px;color:var(--ad-text);opacity:.5;">
+          From {{ ad.advertiser_name }}
+        </div>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- ── SECONDARY + TERTIARY WRAPPER ────────── -->
+  {% if (ads and (ads.secondary or ads.tertiary)) %}
+    <div class="moment-divider"><span class="moment-divider-label">WHILE YOU'RE HERE</span></div>
+
+    {% if ads.secondary %}
+    {% set s = ads.secondary %}
+    <a href="#" class="ad-compact"
+       style="--ad-accent: {{ s.accent_color or '#4f8cff' }};"
+       data-ad-id="{{ s.id }}"
+       data-url="{{ s.cta_url or '' }}"
+       data-action="{{ s.cta_action or '' }}"
+       data-slot="secondary">
+      <div class="ad-compact-logo">
+        {% if s.logo_url %}
+          <img src="{{ s.logo_url }}" alt="" />
+        {% else %}
+          <i class="fas fa-star"></i>
+        {% endif %}
+      </div>
+      <div class="ad-compact-body">
+        <div class="ad-compact-title">{{ s.headline }}</div>
+        <div class="ad-compact-sub">{{ s.subheadline or s.body or '' }}</div>
+      </div>
+      <i class="fas fa-chevron-right ad-compact-arrow"></i>
+    </a>
+    {% if s.location %}
+    <div class="ad-loc" data-lat="{{ s.location.lat if s.location.lat is not none else '' }}" data-lng="{{ s.location.lng if s.location.lng is not none else '' }}">
+      <span class="ad-loc-addr"><i class="fas fa-location-dot"></i> {{ s.location.address }}{% if s.location.city %}, {{ s.location.city }}{% endif %}</span>
+      <span class="ad-loc-actions">
+        {% if s.location.directions %}<a href="{{ s.location.directions }}" target="_blank" rel="noopener noreferrer" class="ad-loc-link"><i class="fas fa-diamond-turn-right"></i> Directions</a>{% endif %}
+        {% if s.location.lat is not none %}<button type="button" class="ad-loc-dist" onclick="showAdDistance(this)">Show distance</button>{% endif %}
+      </span>
+      <span class="ad-loc-out" aria-live="polite"></span>
+    </div>
+    {% endif %}
+    {% endif %}
+
+    {% if ads.tertiary %}
+    {% set t = ads.tertiary %}
+    <a href="#" class="ad-chip"
+       data-ad-id="{{ t.id }}"
+       data-url="{{ t.cta_url or '' }}"
+       data-action="{{ t.cta_action or '' }}"
+       data-slot="tertiary">
+      <span>💡 {{ t.headline }}</span>
+      <i class="fas fa-arrow-right"></i>
+    </a>
+    {% if t.location %}
+    <div class="ad-loc" data-lat="{{ t.location.lat if t.location.lat is not none else '' }}" data-lng="{{ t.location.lng if t.location.lng is not none else '' }}">
+      <span class="ad-loc-addr"><i class="fas fa-location-dot"></i> {{ t.location.address }}{% if t.location.city %}, {{ t.location.city }}{% endif %}</span>
+      <span class="ad-loc-actions">
+        {% if t.location.directions %}<a href="{{ t.location.directions }}" target="_blank" rel="noopener noreferrer" class="ad-loc-link"><i class="fas fa-diamond-turn-right"></i> Directions</a>{% endif %}
+        {% if t.location.lat is not none %}<button type="button" class="ad-loc-dist" onclick="showAdDistance(this)">Show distance</button>{% endif %}
+      </span>
+      <span class="ad-loc-out" aria-live="polite"></span>
+    </div>
+    {% endif %}
+    {% endif %}
+  {% endif %}
+
+  <!-- ── FOOTER ACTIONS ───────────────────────── -->
+  <div class="footer-actions">
+    <a href="{{ frontend_url }}/" class="btn-primary">
+      <i class="fas fa-home"></i> Back to Dashboard
+    </a>
+    <a href="/receipt/{{ reference }}" class="btn-ghost">
+      <i class="fas fa-file-pdf"></i> Download Receipt
+    </a>
+    <a href="{{ frontend_url }}/scheduler" class="btn-ghost">
+      <i class="fas fa-calendar-check"></i> Schedule Again
+    </a>
+  </div>
+
+</div>
+
+<script>
+  // Animate the points bar
+  (function(){ var b=document.getElementById('xpbar'); if(b) setTimeout(function(){ b.style.width=b.dataset.w+'%'; },300); })();
+
+
+  // ── Mini game: tap the bolts for 20 seconds. Fun only; the score is never sent anywhere. ──
+  (function () {
+    var arena = document.getElementById('arena'); if (!arena) return;
+    var msg = document.getElementById('gMsg'), startBtn = document.getElementById('gStart');
+    var elScore = document.getElementById('gScore'), elTime = document.getElementById('gTime'), elBest = document.getElementById('gBest');
+    var score = 0, left = 20, tick = null, spawn = null, running = false, best = 0;
+    try { best = parseInt(localStorage.getItem('n365_game_best') || '0', 10) || 0; } catch (e) {}
+    elBest.textContent = best;
+
+    function spawnBolt() {
+      if (!running) return;
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'bolt'; b.textContent = '⚡'; b.setAttribute('aria-label', 'Power bolt');
+      var w = arena.clientWidth, h = arena.clientHeight;
+      b.style.left = Math.max(0, Math.random() * (w - 60)) + 'px';
+      b.style.top = Math.max(0, Math.random() * (h - 60)) + 'px';
+      var ttl = Math.max(550, 1100 - (20 - left) * 25);
+      var gone = setTimeout(function () { b.remove(); }, ttl);
+      b.addEventListener('pointerdown', function (e) {
+        e.preventDefault(); clearTimeout(gone); b.remove();
+        score++; elScore.textContent = score;
+      });
+      arena.appendChild(b);
+    }
+    function end() {
+      running = false; clearInterval(tick); clearInterval(spawn);
+      arena.querySelectorAll('.bolt').forEach(function (n) { n.remove(); });
+      var isBest = score > best;
+      if (isBest) { best = score; elBest.textContent = best; try { localStorage.setItem('n365_game_best', String(best)); } catch (e) {} }
+      msg.style.display = 'flex';
+      msg.firstElementChild.textContent = score + ' bolts caught!' + (isBest ? ' New best 🎉' : '');
+      startBtn.textContent = 'Play again';
+    }
+    startBtn.addEventListener('click', function () {
+      score = 0; left = 20; running = true;
+      elScore.textContent = 0; elTime.textContent = left; msg.style.display = 'none';
+      tick = setInterval(function () { left--; elTime.textContent = left; if (left <= 0) end(); }, 1000);
+      spawn = setInterval(spawnBolt, 520); spawnBolt();
+    });
+  })();
+
+  // Confetti burst
+  (function () {
+    const colors = ['#22c55e','#4f8cff','#f59e0b','#ec4899','#8b5cf6','#06b6d4'];
+    const c = document.getElementById('confetti');
+    if (!c) return;
+    for (let i = 0; i < 60; i++) {
+      const s = document.createElement('span');
+      s.style.left = Math.random() * 100 + '%';
+      s.style.background = colors[Math.floor(Math.random() * colors.length)];
+      s.style.animationDuration = (2.2 + Math.random() * 2) + 's';
+      s.style.animationDelay = (Math.random() * 0.8) + 's';
+      c.appendChild(s);
+    }
+    setTimeout(() => c.remove(), 6000);
+  })();
+
+  // Ad click tracking + navigation for ALL slots (hero, compact, chip)
+  async function trackAdClick(adId, event, reference) {
+    if (!adId) return;
+    try {
+      await fetch(`/api/success-ad/${adId}/click`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event: event, reference: reference || null }),
+      });
+    } catch (_) {}
+  }
+
+  function handleAdNavigation(action, url) {
+    if (action === 'utilities') { window.location.href = '{{ frontend_url }}/utilities'; return; }
+    if (action === 'wallet')    { window.location.href = '{{ frontend_url }}/?action=add_money'; return; }
+    if (action === 'referral')  { window.location.href = '{{ frontend_url }}/?action=referral'; return; }
+    // Play mode (children): never open outside links.
+    if (document.body.dataset.mode === 'play') { return; }
+    if (url) { window.open(url, '_blank', 'noopener,noreferrer'); }
+  }
+
+  // "Show distance": the browser asks permission and the distance is worked out right here.
+  // Your position is never sent to Net365 and is not stored.
+  function showAdDistance(btn) {
+    const box = btn.closest('.ad-loc'), out = box.querySelector('.ad-loc-out');
+    const lat = parseFloat(box.dataset.lat), lng = parseFloat(box.dataset.lng);
+    if (!navigator.geolocation || isNaN(lat) || isNaN(lng)) { out.textContent = 'Distance is not available on this device.'; return; }
+    out.textContent = 'Checking…';
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      const R = 6371, rad = x => x * Math.PI / 180;
+      const dLat = rad(lat - pos.coords.latitude), dLng = rad(lng - pos.coords.longitude);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(pos.coords.latitude)) * Math.cos(rad(lat)) * Math.sin(dLng / 2) ** 2;
+      const km = 2 * R * Math.asin(Math.sqrt(a));
+      out.textContent = km < 1 ? 'About ' + Math.max(50, Math.round(km * 1000 / 50) * 50) + ' m away (straight line)' : 'About ' + km.toFixed(1) + ' km away (straight line)';
+      btn.style.display = 'none';
+    }, function () { out.textContent = 'Location was not shared, so no distance is shown.'; }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
+  }
+
+  // Hero ad CTA clicks
+  document.querySelectorAll('.ad-cta').forEach(el => {
+    el.addEventListener('click', async (e) => {
+      e.preventDefault();
+      const card = el.closest('.ad-card');
+      const adId = card?.dataset.adId;
+      const eventName = el.dataset.cta === 'secondary' ? 'secondary_click' : 'click';
+      await trackAdClick(adId, eventName, '{{ reference }}');
+      handleAdNavigation(el.dataset.action, el.dataset.url);
+    });
+  });
+
+  // Compact card clicks
+  document.querySelectorAll('.ad-compact').forEach(el => {
+    el.addEventListener('click', async (e) => {
+      e.preventDefault();
+      await trackAdClick(el.dataset.adId, 'click', '{{ reference }}');
+      handleAdNavigation(el.dataset.action, el.dataset.url);
+    });
+  });
+
+  // Chip clicks
+  document.querySelectorAll('.ad-chip').forEach(el => {
+    el.addEventListener('click', async (e) => {
+      e.preventDefault();
+      await trackAdClick(el.dataset.adId, 'click', '{{ reference }}');
+      handleAdNavigation(el.dataset.action, el.dataset.url);
+    });
+  });
+</script>
+</body>
+</html>

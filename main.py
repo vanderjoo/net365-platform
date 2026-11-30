@@ -1674,10 +1674,56 @@ PAYMENT_SERVICE_URL = os.getenv(
 ).rstrip("/")
 FRONTEND_URL = os.getenv("FRONTEND_URL", PAYMENT_SERVICE_URL).rstrip("/")
 
+
+def _monnify_redirect_base():
+    """Public https base for Monnify's redirectUrl.
+
+    Monnify sits behind Cloudflare, which rejects request bodies that carry a
+    loopback/private/plain-http address (looks like an SSRF probe). When running
+    locally PAYMENT_SERVICE_URL is 127.0.0.1, so fall back to the public site.
+    Override with MONNIFY_REDIRECT_BASE.
+    """
+    base = PAYMENT_SERVICE_URL
+    host = (urlsplit(base).hostname or "").lower()
+    local = (host in ("localhost", "0.0.0.0", "::1") or host.startswith(("127.", "10.", "192.168."))
+             or host.endswith(".local") or not base.startswith("https://"))
+    if local:
+        return os.getenv("MONNIFY_REDIRECT_BASE", "https://app.net365co.com").rstrip("/")
+    return base
+
 # Payment returns must land on the same canonical customer origin that owns the
 # Net365 authentication cookie. This prevents the common "payment succeeded,
 # then user appears logged out" experience caused by crossing hosts/subdomains.
 PAYMENT_RETURN_URL = f"{FRONTEND_URL}/payment/success"
+
+def _choose_gateway(d):
+    """Gateway for a Bills & Services checkout: Paystack unless the customer picked OPay or Monnify and it is switched on."""
+    gw = str((d or {}).get("gateway") or (d or {}).get("payment_method") or (d or {}).get("provider") or "paystack").lower()
+    try:
+        if gw == "opay":
+            import net365_opay as _m
+            return "opay" if _m.enabled() else "paystack"
+        if gw == "monnify":
+            import net365_monnify as _m
+            return "monnify" if _m.enabled() else "paystack"
+    except Exception:
+        pass
+    return "paystack"
+
+
+def _choose_gateway_checked(d):
+    """_choose_gateway, but never a gateway the admin switched off (falls to the first one still on)."""
+    gw = _choose_gateway(d)
+    try:
+        import net365_paypref as _pp
+        if _pp.switched_off(gw):
+            for n in _pp.order():
+                if n in ("paystack", "flutterwave") and not _pp.switched_off(n):
+                    return n
+    except Exception:
+        pass
+    return gw
+
 
 def _safe_payment_return_url(candidate=None):
     """Return a safe, same-origin Net365 payment return URL.
@@ -2411,6 +2457,8 @@ class ReloadlyPlatform:
                     op["currencyCode"] = default_currency
                 if not op.get("localCurrencyCode") and default_currency:
                     op["localCurrencyCode"] = default_currency
+            if not operators and normalized_code == "NG":
+                raise RuntimeError("empty operator list from Reloadly")
             return operators
         except Exception as e:
             logger.error(f"Error fetching operators for {normalized_code}: {e}")
@@ -3112,6 +3160,10 @@ class ReloadlyPlatform:
             api_key = os.getenv("PAYSTACK_SECRET_KEY")
         elif provider == "flutterwave":
             api_key = os.getenv("FLUTTERWAVE_SECRET_KEY")
+        elif provider == "opay":
+            api_key = os.getenv("OPAY_SECRET_KEY")
+        elif provider == "monnify":
+            api_key = os.getenv("MONNIFY_SECRET_KEY")
         else:
             api_key = os.getenv("STRIPE_SECRET_KEY")
 
@@ -3144,6 +3196,21 @@ class ReloadlyPlatform:
         )
 
     def verify_payment(self, reference: str, provider: str = None) -> Dict:
+        res = self._verify_payment_raw(reference, provider)
+        try:
+            import net365_fees as _nf
+            _nf.record_actual(reference, provider or ("paystack" if str(reference).startswith("PSK") else "opay" if str(reference).startswith("OPY_") else "monnify" if str(reference).startswith("MNF_") else ""), res)
+        except Exception:
+            pass
+        try:
+            if isinstance(res, dict) and res.get("success") and res.get("channel"):
+                import net365_paypref as _pp
+                _pp.save_channel(reference, res.get("channel"))
+        except Exception:
+            pass
+        return res
+
+    def _verify_payment_raw(self, reference: str, provider: str = None) -> Dict:
         if not provider:
             if reference.startswith("PSK"):
                 provider = "paystack"
@@ -3151,6 +3218,10 @@ class ReloadlyPlatform:
                 provider = "flutterwave"
             elif reference.startswith("STR") or reference.startswith("cs_"):
                 provider = "stripe"
+            elif reference.startswith("OPY_"):
+                provider = "opay"
+            elif reference.startswith("MNF_"):
+                provider = "monnify"
             else:
                 provider = "paystack"
 
@@ -3162,6 +3233,12 @@ class ReloadlyPlatform:
             api_key = os.getenv("FLUTTERWAVE_SECRET_KEY")
             self.payment_processor = PaymentProcessor("flutterwave", api_key)
             return self.payment_processor.verify_flutterwave_payment(reference)
+        elif provider == "opay":
+            import net365_opay as _opay
+            return _opay.verify(reference)
+        elif provider == "monnify":
+            import net365_monnify as _mnf
+            return _mnf.verify(reference)
         elif provider == "stripe":
             if not STRIPE_AVAILABLE:
                 return {"success": False, "error": "Stripe library not installed"}
@@ -3556,6 +3633,9 @@ class PaymentProcessor:
                         "reference": returned_ref,
                         "customer": payment_data.get("customer", {}),
                         "authorization": payment_data.get("authorization") or None,
+                        "channel": payment_data.get("channel") or "",
+                        # What Paystack actually charged (kobo -> naira), when it reports it. Used only for profit reporting.
+                        "gateway_fee": (float(payment_data.get("fees")) / 100) if payment_data.get("fees") not in (None, "") else None,
                     }
             return {"success": False, "error": "Verification failed"}
         except Exception as e:
@@ -3655,6 +3735,52 @@ class PaymentProcessor:
                 "success": False,
                 "error": error_detail or "Failed to initialize Flutterwave payment",
             }
+
+        elif provider == "opay":
+            import net365_opay as _opay
+            if not _opay.enabled():
+                return {"success": False, "error": "OPay is not available right now"}
+            reference = _opay.new_reference()
+            _ret = return_url or os.getenv("PAYSTACK_RETURN_URL", DEFAULT_RETURN_URL)
+            cashier_url, _order_no, error_detail = _opay.create_cashier(
+                reference, amount,
+                email=email, phone=(metadata or {}).get("phone", ""), description=description,
+                return_url=f"{PAYMENT_SERVICE_URL}/payment/callback?return_url={quote(str(_ret), safe='')}&reference={reference}",
+                callback_url=f"{PAYMENT_SERVICE_URL}/webhooks/opay",
+            )
+            if cashier_url:
+                return {
+                    "success": True,
+                    "authorization_url": cashier_url,
+                    "reference": reference,
+                    "provider": "opay",
+                    "currency": currency,
+                    "amount": amount,
+                }
+            return {"success": False, "error": error_detail or "Failed to initialize OPay payment"}
+
+        elif provider == "monnify":
+            import net365_monnify as _mnf
+            if not _mnf.enabled():
+                return {"success": False, "error": "Monnify is not available right now"}
+            reference = _mnf.new_reference()
+            _ret = return_url or os.getenv("PAYSTACK_RETURN_URL", DEFAULT_RETURN_URL)
+            checkout_url, _txn, error_detail = _mnf.create_checkout(
+                reference, amount, email=email, description=description,
+                # Short, plain redirect: a nested URL inside the query string can trip
+                # Monnify's Cloudflare firewall. The callback re-derives the safe return URL.
+                return_url=f"{_monnify_redirect_base()}/payment/callback?reference={reference}",
+            )
+            if checkout_url:
+                return {
+                    "success": True,
+                    "authorization_url": checkout_url,
+                    "reference": reference,
+                    "provider": "monnify",
+                    "currency": currency,
+                    "amount": amount,
+                }
+            return {"success": False, "error": error_detail or "Failed to initialize Monnify payment"}
 
         elif provider == "stripe":
             if not STRIPE_AVAILABLE:
@@ -3767,6 +3893,8 @@ PAYMENT_COUNTRY_CONFIG = {
 
 GATEWAY_CURRENCIES = {
     "paystack": ["NGN"],
+    "opay": ["NGN"],            # OPay Cashier (net365_opay.py); only offered when OPAY_ENABLED=true and configured
+    "monnify": ["NGN"],         # Monnify checkout (net365_monnify.py); only offered when MONNIFY_ENABLED=true and configured
 
     "stripe": [
         # Africa
@@ -4475,6 +4603,27 @@ def server_fee_for(service_amount, currency="NGN"):
     return round(fee, 2)
 
 
+def _checkout_fee(service, amount, src, data, base_fee, product=None):
+    """Fee for a bill/bundle checkout. Admin fee rules (net365_fees.py) can set it; with every rule off this returns base_fee unchanged.
+    Returns (fee, early_response). early_response is a (json, status) to return as-is: a minimum-amount block, or the 409 that makes the
+    page show the fee and ask the customer to confirm before the payment is created."""
+    if product == "jamb":
+        return base_fee, None
+    try:
+        import net365_fees as _nf
+        x = _nf.decide(service, float(amount), base_fee, src, data)
+    except Exception:
+        return base_fee, None
+    fee = float(x.get("fee", base_fee))
+    if x.get("block"):
+        return fee, (jsonify({"success": False, "error": x["block"]}), 400)
+    if x.get("need_ack"):
+        return fee, (jsonify({"success": False, "code": "FEE_CONFIRM", "fee": fee, "service_amount": round(float(amount), 2),
+                              "total": round(float(amount) + fee, 2),
+                              "error": f"A service fee of ₦{fee:,.2f} applies. Total ₦{float(amount) + fee:,.2f}."}), 409)
+    return fee, None
+
+
 def split_topup_amounts(data, total_amount, user_id=None):
     """Work out (service_amount, fee_amount) for a top-up. The SERVER owns the fee.
 
@@ -4655,9 +4804,18 @@ def _purchase_limit_error(user_id, amount, currency, per_tx_amount=None):
     except (TypeError, ValueError):
         return "Invalid amount"
     _tx_size = float(per_tx_amount) if per_tx_amount is not None else amount
-    if LIMIT_PER_TX_NGN > 0 and _tx_size > LIMIT_PER_TX_NGN:
-        return f"During our launch period the maximum per transaction is ₦{LIMIT_PER_TX_NGN:,.0f}."
-    if LIMIT_DAILY_NGN > 0:
+    # Tiered caps: unverified email/phone = small daily limit, fully verified = high limit (net365_tiers).
+    _cap_tx, _cap_day, _tier = LIMIT_PER_TX_NGN, LIMIT_DAILY_NGN, "base"
+    try:
+        import net365_tiers as _tiers
+        _cap_tx, _cap_day, _tier = _tiers.caps_for(user_id, LIMIT_PER_TX_NGN, LIMIT_DAILY_NGN)
+    except Exception as _te:
+        logger.warning(f"tier caps unavailable, using launch caps: {_te}")
+    if _cap_tx > 0 and _tx_size > _cap_tx:
+        if _tier in ("unverified", "verified"):
+            return _tiers.limit_message(_tier, "per_tx", _cap_tx)
+        return f"During our launch period the maximum per transaction is ₦{_cap_tx:,.0f}."
+    if _cap_day > 0:
         try:
             conn = db.get_db_connection()
             try:
@@ -4672,10 +4830,12 @@ def _purchase_limit_error(user_id, amount, currency, per_tx_amount=None):
             finally:
                 conn.close()
             used = float(row[0] or 0)
-            if used + amount > LIMIT_DAILY_NGN:
-                left = max(0.0, LIMIT_DAILY_NGN - used)
+            if used + amount > _cap_day:
+                left = max(0.0, _cap_day - used)
+                if _tier in ("unverified", "verified"):
+                    return _tiers.limit_message(_tier, "day", _cap_day, left)
                 return (f"Daily limit reached. During our launch period you can spend up to "
-                        f"₦{LIMIT_DAILY_NGN:,.0f} per 24 hours (₦{left:,.0f} left).")
+                        f"₦{_cap_day:,.0f} per 24 hours (₦{left:,.0f} left).")
         except Exception as e:
             logger.warning(f"daily limit check failed for user {user_id}: {e}")
     return None
@@ -8075,6 +8235,66 @@ class ReloadlyWebApp:
             init_audit(self.app, db, admin_required, get_client_ip, get_authenticated_user)
         except Exception as e:
             logger.error(f"Activity log (net365_audit) NOT loaded: {e}", exc_info=True)
+        # OPay (hosted Cashier): /webhooks/opay + /api/admin/opay/status. Off unless OPAY_ENABLED=true and the keys are set.
+        try:
+            from net365_opay import init_opay
+            init_opay(self.app, db, self._finalize_transaction, admin_required)
+        except Exception as e:
+            logger.error(f"OPay NOT loaded (other payment methods are unaffected): {e}", exc_info=True)
+        # Monnify (hosted checkout): /webhooks/monnify + /api/admin/monnify/status. Off unless MONNIFY_ENABLED=true and the keys are set.
+        try:
+            from net365_monnify import init_monnify
+            init_monnify(self.app, db, self._finalize_transaction, admin_required)
+        except Exception as e:
+            logger.error(f"Monnify NOT loaded (other payment methods are unaffected): {e}", exc_info=True)
+        # Last payment method used (any channel), served first everywhere.
+        try:
+            from net365_paypref import init_paypref
+            init_paypref(self.app, db, login_required, lambda: g.current_user_id, admin_required)
+        except Exception as e:
+            logger.error(f"Payment preference NOT loaded (payments are unaffected): {e}", exc_info=True)
+        # Targeted offers and service notices to linked chats (admin Messages tab).
+        try:
+            from net365_campaigns import init_campaigns
+            init_campaigns(self.app, db, admin_required, None)
+        except Exception as e:
+            logger.error(f"Campaigns NOT loaded (everything else is unaffected): {e}", exc_info=True)
+        # Payment gateway health watching: alerts the admin on Telegram + email (net365_gwwatch.py).
+        try:
+            from net365_gwwatch import init_gwwatch
+            init_gwwatch(self.app, db, admin_required, PaymentProcessor)
+        except Exception as e:
+            logger.error(f"Gateway watch NOT loaded (everything else is unaffected): {e}", exc_info=True)
+        # Users directory (search, filter, page, export, customer insight) for the admin Users tab.
+        try:
+            from net365_userdir import init_userdir
+            init_userdir(self.app, db, admin_required)
+        except Exception as e:
+            logger.error(f"Users directory NOT loaded (everything else is unaffected): {e}", exc_info=True)
+        # Transactions command center (revenue by channel, filters, CSV/Excel export) for the admin Transactions tab.
+        try:
+            from net365_txdir import init_txdir
+            init_txdir(self.app, db, admin_required)
+        except Exception as e:
+            logger.error(f"Transactions center NOT loaded (everything else is unaffected): {e}", exc_info=True)
+        # Profitability Intelligence / growth engine (net365_profit.py).
+        try:
+            from net365_profit import init_profit
+            init_profit(self.app, db, admin_required)
+        except Exception as e:
+            logger.error(f"Profitability intelligence NOT loaded (everything else is unaffected): {e}", exc_info=True)
+        # Fee rules (off / show-only / live per service), real gateway cost recording and profit alerts (net365_fees.py).
+        try:
+            from net365_fees import init_fees
+            init_fees(self.app, db, admin_required)
+        except Exception as e:
+            logger.error(f"Fee rules NOT loaded (everything else is unaffected): {e}", exc_info=True)
+        # Admin Overview mission control (net365_overview.py).
+        try:
+            from net365_overview import init_overview
+            init_overview(self.app, db, admin_required)
+        except Exception as e:
+            logger.error(f"Overview data NOT loaded (everything else is unaffected): {e}", exc_info=True)
         db.ensure_success_page_ads_schema()
         # ---- IP intelligence (org / ASN / bot detection) ----
         IPIntel.ensure_schema(db.get_db_connection)
@@ -8392,6 +8612,12 @@ class ReloadlyWebApp:
                     init_phone_unify(self.app, db, admin_required, _pu_ident, admin_identity=lambda: get_client_ip())
                 except Exception as _pu_e:
                     logger.warning(f"Phone unify not loaded: {_pu_e}")
+                try:
+                    # ACCOUNT TIERS: daily limits by verification level + First-100 / First-1000 VIP welcome emails.
+                    from net365_tiers import init_tiers
+                    init_tiers(self.app, db, admin_required, lambda to, subj, msg: send_email_notification(to, subj, msg, wait_seconds=10))
+                except Exception as _tr_e:
+                    logger.warning(f"Account tiers not loaded: {_tr_e}")
                 try:
                     # NET365 NEURAL NAVIGATION: per-customer ranking of the bot menus. If it fails to load the bots show the default menu.
                     from net365_adaptive_navigation import init_adaptive_navigation
@@ -9181,7 +9407,7 @@ class ReloadlyWebApp:
                     # DEFINITELY not accepted the order, so a customer can never be served twice.
                     import net365_routing as _rt
                     _ng_naira = str(country_code).upper() == "NG" and currency == "NGN"
-                    reloadly_first = _ng_naira and _rt.order("airtime")[0] == "reloadly"
+                    reloadly_first = _ng_naira and (_rt.order("airtime") or [""])[0] == "reloadly"
                     routed = None
 
                     def _route_airtime_via_router():
@@ -9354,7 +9580,7 @@ class ReloadlyWebApp:
                             routed_e = _np.route_purchase(
                                 reference=reference, service="electricity", disco=disco, account=meter,
                                 phone=str(payload.get("phone") or ""), amount=local_amount,
-                                meter_type=str(payload.get("meter_type") or "prepaid"), only="vtpass")
+                                meter_type=str(payload.get("meter_type") or "prepaid"), only=_np.active_supplier("electricity"))
                             if routed_e.get("status") in ("success", "pending"):
                                 _rt.record("vtpass", "electricity", True, reference)
                                 e_result = {"status": "SUCCESSFUL" if routed_e["status"] == "success" else "PENDING",
@@ -11205,6 +11431,17 @@ class ReloadlyWebApp:
                 )
                 # ============ STATIC PAGE ROUTES ============
 
+        @self.app.route("/admin_profit.js")
+        def admin_profit_js():
+            # Profitability & Budget Monitor module for the admin page.
+            # Public like admin.html: it contains no data; every API call it makes is gated by admin auth.
+            base = os.path.dirname(os.path.abspath(__file__))
+            if os.path.exists(os.path.join(base, "admin_profit.js")):
+                resp = send_from_directory(base, "admin_profit.js", mimetype="application/javascript")
+                resp.headers["Cache-Control"] = "no-cache"
+                return resp
+            return "admin_profit.js not found", 404                              
+
         @self.app.route("/marketplace")
         def marketplace():
             marketplace_path = os.path.join(
@@ -12140,6 +12377,7 @@ class ReloadlyWebApp:
                 request.args.get("reference")
                 or request.args.get("trxref")
                 or request.args.get("session_id")
+                or request.args.get("paymentReference")
             )
 
             return_url = _safe_payment_return_url(
@@ -13226,7 +13464,7 @@ class ReloadlyWebApp:
                     # first one DEFINITELY did not accept the order.
                     import net365_routing as _rt
                     _ng_naira = country_code == "NG" and currency == "NGN"
-                    _reloadly_first = _ng_naira and _rt.order("airtime")[0] == "reloadly"
+                    _reloadly_first = _ng_naira and (_rt.order("airtime") or [""])[0] == "reloadly"
                     result = None
                     if _ng_naira and not _reloadly_first:
                         try:
@@ -13696,6 +13934,11 @@ class ReloadlyWebApp:
 
             provider = SUPPORTED_CURRENCIES[currency]["gateway"]
             min_amount = SUPPORTED_CURRENCIES[currency]["min_amount"]
+            # Naira wallets can also be funded through OPay or Monnify when the admin has them on.
+            if currency == "NGN" and str(data.get("gateway") or "").lower() in ("opay", "monnify", "paystack", "flutterwave"):
+                _fg = _choose_gateway_checked(data)
+                if _fg in ("opay", "monnify"):
+                    provider = _fg
 
             email = g.current_user.get("email")
 
@@ -13837,6 +14080,23 @@ class ReloadlyWebApp:
                     jsonify({"success": False, "error": "Failed to credit recipient"}),
                     500,
                 )
+
+            # Show the transfer in both customers' transaction history (website, mobile and chat bots read this table).
+            try:
+                for _uid, _ref, _dir, _other in (
+                    (user_id, reference, "out", recipient.get("full_name") or "a Net365 user"),
+                    (to_user_id, reference + "-IN", "in", g.current_user.get("full_name") or "a Net365 user"),
+                ):
+                    db.create_pending(
+                        reference=_ref, tx_type="transfer", provider="wallet",
+                        amount=float(amount), currency=currency,
+                        payload={"type": "transfer", "direction": _dir, "counterparty": _other,
+                                 "description": description, "transfer_reference": reference},
+                        user_id=_uid,
+                    )
+                    db.mark_fulfilled(_ref, {"transfer": True, "direction": _dir, "counterparty": _other})
+            except Exception:
+                logger.warning("Transfer %s was completed but could not be added to history", reference, exc_info=True)
 
             log_event(
                 user_id=user_id,
@@ -14011,6 +14271,13 @@ class ReloadlyWebApp:
             offset = max(request.args.get("offset", 0, type=int), 0)
 
             transactions = db.get_transactions(user_id, limit, offset)
+            try:
+                from net365_txdesc import enrich as _tx_enrich
+                from net365_paypref import channels_for as _chans
+                _ch = _chans([t.get("reference") for t in (transactions or [])])
+                transactions = [_tx_enrich(dict(t, channel=_ch.get(t.get("reference"), t.get("channel", ""))), decrypt_payload) for t in (transactions or [])]
+            except Exception:
+                logger.warning("transaction descriptions not added", exc_info=True)
             return jsonify({"success": True, "transactions": transactions})
 
         # ============ CUSTOMER-SAFE TRANSACTION RECEIPT ============
@@ -17389,7 +17656,7 @@ class ReloadlyWebApp:
         def services_catalog():
             import net365_providers as _np
             product = str(request.args.get("product") or "").lower()
-            if not _np.enabled() or product not in (_SVC_TV | _SVC_EDU):
+            if not _np.enabled() or product not in (_SVC_TV | _SVC_EDU) or not _np.svc_switch_on(_np.service_of(product) or "tv"):
                 return jsonify({"success": False, "error": "Service not available"}), 404
             plans = _np.service_catalog(product)
             if not plans:
@@ -17404,7 +17671,7 @@ class ReloadlyWebApp:
             d = request.json or {}
             product = str(d.get("product") or "").lower()
             code = re.sub(r"\s", "", str(d.get("billers_code") or ""))
-            if not _np.enabled() or product not in ("dstv", "gotv", "startimes", "jamb") or not re.fullmatch(r"\d{6,16}", code):
+            if not _np.enabled() or product not in ("dstv", "gotv", "startimes", "jamb") or not _np.svc_switch_on(_np.service_of(product)) or not re.fullmatch(r"\d{6,16}", code):
                 return jsonify({"success": False, "error": "Enter a valid smartcard / profile number"}), 400
             v = _np.verify_account(product, code, str(d.get("variation_code") or ""))
             status = 200 if v.get("ok") else (503 if v.get("unavailable") else 422)
@@ -17424,7 +17691,7 @@ class ReloadlyWebApp:
             product = str(d.get("product") or d.get("network") or "").lower()
             code = str(d.get("variation_code") or "")
             src = str(d.get("source") or "")
-            if not _np.enabled():
+            if not _np.enabled() or not _np.svc_switch_on(service):
                 return jsonify({"success": False, "error": "This service is not available yet"}), 503
             try:
                 import net365_recovery as _rc
@@ -17488,6 +17755,9 @@ class ReloadlyWebApp:
                     amount = round(amount * quantity, 2)
                     account = _np.local_number(phone)
             fee = 0.0 if product == "jamb" else (server_fee_for(amount, "NGN") if src in ("telegram", "whatsapp") else 0.0)
+            fee, _fr = _checkout_fee(service, amount, src, d, fee, product)
+            if _fr:
+                return _fr
             charge = round(amount + fee, 2)
             try:
                 from net365_whatsapp import chat_purchase_error
@@ -17500,8 +17770,9 @@ class ReloadlyWebApp:
                     return jsonify({"success": False, "error": _le}), 400
             user = db.get_user(user_id) or {}
             email = str(d.get("email") or "").strip() or user.get("email") or os.getenv("DEFAULT_PAYMENT_EMAIL", f"user_{user_id}@net365.com")
+            _gw = _choose_gateway_checked(d)
             result = self.platform.create_payment(amount=charge, currency="NGN", email=email,
-                                                  return_url=_safe_payment_return_url(d.get("return_url")), provider="paystack")
+                                                  return_url=_safe_payment_return_url(d.get("return_url")), provider=_gw)
             if not (result.get("success") and result.get("reference")):
                 return jsonify(result), 502
             label = _SVC_LABEL.get(product, product.upper())
@@ -17511,10 +17782,10 @@ class ReloadlyWebApp:
                        "subscriber_account": encrypt_pii(account),
                        "quantity": quantity, "subscription_type": sub_type, "renewal_amount": renewal,
                        "service_amount": amount, "fee_amount": fee, "biller_name": biller, "customer_name": verified_name,
-                       "currency": "NGN", "email": email, "user_id": user_id, "payment_method": "paystack"}
+                       "currency": "NGN", "email": email, "user_id": user_id, "payment_method": _gw}
             if src in ("telegram", "whatsapp"):
                 payload["source"] = src
-            db.create_pending(reference=result["reference"], tx_type=service, provider=result.get("provider", "paystack"),
+            db.create_pending(reference=result["reference"], tx_type=service, provider=result.get("provider", _gw),
                               amount=charge, currency="NGN", payload=payload, user_id=user_id)
             return jsonify({"success": True, "authorization_url": result.get("authorization_url") or result.get("checkout_url"),
                             "reference": result["reference"], "amount": charge, "service_amount": amount, "fee_amount": fee,
@@ -17534,7 +17805,8 @@ class ReloadlyWebApp:
             """Each distribution company once, with every provider that can pay it: [{key, name, options:[{provider, biller_id?, min, max}]}]."""
             import net365_providers as _np
             country = (country or "NG").upper()
-            hit = _ELEC_CACHE.get(country)
+            _ck = (country, _np.active_supplier("electricity"))
+            hit = _ELEC_CACHE.get(_ck)
             if hit and time.time() - hit[0] < 600:
                 return hit[1]
             rows = {}
@@ -17556,14 +17828,14 @@ class ReloadlyWebApp:
                 key = (_np.disco_for(name) if country == "NG" else "") or f"rl-{bid}"
                 e = rows.setdefault(key, {"key": key, "name": re.sub(r"^[^\w(]+", "", name).strip(), "options": []})
                 e["options"].append({"provider": "reloadly", "biller_id": int(bid), "min": b.get("minAmount") or b.get("min"), "max": b.get("maxAmount") or b.get("max")})
-            if country == "NG" and _np.enabled() and _np.provider_ready("vtpass"):
+            if country == "NG" and _np.svc_ready("electricity"):
                 for d in _np.list_discos():
                     e = rows.setdefault(d["key"], {"key": d["key"], "name": d["label"], "options": []})
                     e["name"] = d["label"]
                     e["options"].append({"provider": "vtpass", "min": 500, "max": None})
             out = sorted(rows.values(), key=lambda r: r["name"].lower())
             if out:
-                _ELEC_CACHE[country] = (time.time(), out)
+                _ELEC_CACHE[_ck] = (time.time(), out)
             return out
 
         def _elec_amount_bounds(opts):
@@ -17571,15 +17843,56 @@ class ReloadlyWebApp:
             hi = float(os.getenv("ELECTRICITY_MAX_NGN", "200000"))
             return lo, hi
 
+        def _visitor_region():
+            """Where the visitor seems to be. DISPLAY ONLY: it never blocks a purchase (Nigerians abroad pay bills for family at home).
+            ?country=XX is the visitor's own correction. Order: their choice, the proxy's country header, the last country we logged for this IP."""
+            code, name, src = "", "", ""
+            asked = str(request.args.get("country") or "").strip().upper()
+            if len(asked) == 2 and asked.isalpha():
+                code, src = asked, "chosen"
+            else:
+                for h in ("CF-IPCountry", "X-Country-Code", "X-Vercel-IP-Country"):
+                    v = str(request.headers.get(h) or "").strip().upper()
+                    if len(v) == 2 and v.isalpha() and v not in ("XX", "T1"):
+                        code, src = v, "network"
+                        break
+            if not code:
+                try:
+                    _c = db.get_db_connection()
+                    try:
+                        _r = _c.execute("SELECT country FROM visitor_logs WHERE ip_address = ? AND country IS NOT NULL AND country != '' ORDER BY id DESC LIMIT 1",
+                                        (get_client_ip(),)).fetchone()
+                    finally:
+                        _c.close()
+                    _v = str(_r["country"] if _r else "").strip()
+                    if len(_v) == 2 and _v.isalpha():
+                        code, src = _v.upper(), "history"
+                    elif _v:
+                        name, src = _v, "history"
+                        code = "NG" if "nigeria" in _v.lower() else ""
+                except Exception:
+                    pass
+            if code and not name:
+                try:
+                    import pycountry as _pc
+                    _x = _pc.countries.get(alpha_2=code)
+                    name = _x.name if _x else code
+                except Exception:
+                    name = {"NG": "Nigeria", "GB": "the United Kingdom", "US": "the United States", "CA": "Canada", "GH": "Ghana", "AE": "the UAE"}.get(code, code)
+            international = bool(code and code != "NG") or bool(name and "nigeria" not in name.lower())
+            return {"country": code or None, "name": name or code or None, "international": international, "source": src or "unknown"}
+
         @self.app.route("/api/hub/config", methods=["GET"])
         def hub_config():
             import net365_providers as _np
-            ready = _np.enabled() and _np.provider_ready("vtpass")
+            vt_on = _np.vtpass_switch_on()      # kept in the answer for older clients
             st = {k.lower(): _hub_state(k) for k in _HUB_DEFAULTS}
-            if not ready:                       # these four are sold through VTpass only
-                for k in ("tv", "data", "education", "insurance"):
-                    if st[k] == "live":
-                        st[k] = "soon"
+            for k in ("tv", "data", "education", "insurance"):
+                # each of these is sold through the supplier the admin chose for it (VTpass or Monnify)
+                if not _np.svc_switch_on(k):    # that supplier's switch is OFF: hidden everywhere, not even "Coming soon"
+                    st[k] = "off"
+                elif not _np.svc_ready(k) and st[k] == "live":
+                    st[k] = "soon"
             try:                                # a service in maintenance is not offered
                 import net365_recovery as _rc
                 for k in list(st):
@@ -17587,7 +17900,10 @@ class ReloadlyWebApp:
                         st[k] = "soon"
             except Exception:
                 pass
-            return jsonify({"success": True, "services": st, "countries": [{"code": "NG", "name": "Nigeria", "live": True}]})
+            _resp = jsonify({"success": True, "services": st, "vtpass_on": vt_on, "visitor": _visitor_region(),
+                             "countries": [{"code": "NG", "name": "Nigeria", "live": True}]})
+            _resp.headers["Cache-Control"] = "no-store"      # an admin switch must take effect on the next page load, not after a cache expires
+            return _resp
 
         @self.app.route("/api/hub/contact", methods=["GET"])
         @login_required
@@ -17641,7 +17957,7 @@ class ReloadlyWebApp:
             Meter numbers carry no reliable company prefix, so the companies' own lookups are the only trustworthy answer."""
             import net365_providers as _np
             from concurrent.futures import ThreadPoolExecutor, as_completed
-            if not (_np.enabled() and _np.provider_ready("vtpass")):
+            if not _np.svc_ready("electricity"):
                 return []
             discos = [d for d in _np.list_discos() if d["key"] != exclude_key]
             found = []
@@ -17786,6 +18102,9 @@ class ReloadlyWebApp:
                 return jsonify({"success": False, "error": f"The minimum for this meter is ₦{float(v['min_amount']):,.0f}"}), 400
             src = str(d.get("source") or "")
             fee = server_fee_for(amount, "NGN") if src in ("telegram", "whatsapp") else 0.0
+            fee, _fr = _checkout_fee("electricity", amount, src, d, fee)
+            if _fr:
+                return _fr
             charge = round(amount + fee, 2)
             try:
                 from net365_whatsapp import chat_purchase_error
@@ -17798,14 +18117,14 @@ class ReloadlyWebApp:
                     return jsonify({"success": False, "error": _le}), 400
             email = str(d.get("email") or "").strip() or user.get("email") or os.getenv("DEFAULT_PAYMENT_EMAIL", f"user_{user_id}@net365.com")
             result = self.platform.create_payment(amount=charge, currency="NGN", email=email,
-                                                  return_url=_safe_payment_return_url(d.get("return_url")), provider="paystack")
+                                                  return_url=_safe_payment_return_url(d.get("return_url")), provider=_choose_gateway_checked(d))
             if not (result.get("success") and result.get("reference")):
                 return jsonify(result), 502
             rl = next((o for o in disco["options"] if o["provider"] == "reloadly"), None)
             payload = {"hub": True, "disco": disco["key"], "provider_pref": "auto",
                        "biller_id": (rl or {}).get("biller_id"), "meter_type": mtype, "subscriber_account": encrypt_pii(meter), "phone": encrypt_pii(phone),
                        "service_amount": amount, "fee_amount": fee, "biller_name": disco["name"][:60], "customer_name": v.get("name", ""),
-                       "currency": "NGN", "email": email, "user_id": user_id, "payment_method": "paystack"}
+                       "currency": "NGN", "email": email, "user_id": user_id, "payment_method": result.get("provider", "paystack")}
             if src in ("telegram", "whatsapp"):
                 payload["source"] = src
             db.create_pending(reference=result["reference"], tx_type="electricity", provider=result.get("provider", "paystack"),
@@ -17892,6 +18211,9 @@ class ReloadlyWebApp:
             amount = float(plan["price"])
             src = str(d.get("source") or "")
             fee = server_fee_for(amount, "NGN") if src in ("telegram", "whatsapp") else 0.0
+            fee, _fr = _checkout_fee("insurance", amount, src, d, fee)
+            if _fr:
+                return _fr
             charge = round(amount + fee, 2)
             try:
                 from net365_whatsapp import chat_purchase_error
@@ -17905,13 +18227,13 @@ class ReloadlyWebApp:
             user = db.get_user(user_id) or {}
             email = details["email"] or user.get("email") or os.getenv("DEFAULT_PAYMENT_EMAIL", f"user_{user_id}@net365.com")
             result = self.platform.create_payment(amount=charge, currency="NGN", email=email,
-                                                  return_url=_safe_payment_return_url(d.get("return_url")), provider="paystack")
+                                                  return_url=_safe_payment_return_url(d.get("return_url")), provider=_choose_gateway_checked(d))
             if not (result.get("success") and result.get("reference")):
                 return jsonify(result), 502
             payload = {"product": product, "variation_code": code, "phone": encrypt_pii(phone), "email": email,
                        "subscriber_account": encrypt_pii(json.dumps(details)),        # policy details are personal data: encrypted like the other PII
                        "service_amount": amount, "fee_amount": fee, "biller_name": f"{_INS_PRODUCTS[product]} {plan['name']}"[:60],
-                       "customer_name": details["Insured_Name"], "currency": "NGN", "user_id": user_id, "payment_method": "paystack",
+                       "customer_name": details["Insured_Name"], "currency": "NGN", "user_id": user_id, "payment_method": result.get("provider", "paystack"),
                        "terms_accepted": True}
             if src in ("telegram", "whatsapp"):
                 payload["source"] = src
