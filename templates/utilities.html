@@ -95,7 +95,7 @@ body:not(.dark-mode) .panel{box-shadow:0 14px 40px rgba(15,23,42,.06)}
 .btn.sm{padding:8px 12px;font-size:12.5px;border-radius:10px}
 .btn.block{width:100%}
 .btn.wallet{background:linear-gradient(135deg,#0fb872,#34e39a);color:#04140c;box-shadow:0 10px 28px rgba(52,227,154,.25)}
-.btn.paystack{background:#0ba4db}.btn.flutterwave{background:#f5a623;color:#201300}.btn.stripe{background:#635bff}.btn.mock{background:#64748b}
+.btn.opay{background:#0fa968}.btn.monnify{background:#1a3cff}.btn.paystack{background:#0ba4db}.btn.flutterwave{background:#f5a623;color:#201300}.btn.stripe{background:#635bff}.btn.mock{background:#64748b}
 label.l{display:block;font-size:12px;font-weight:600;color:var(--t2);margin-bottom:6px}
 .in,select.in{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel-2);color:var(--t0);font-size:14.5px;transition:border-color .2s,box-shadow .2s}
 select.in option{background:#0d1220;color:#f3f6fc}
@@ -249,10 +249,17 @@ body:not(.dark-mode) .drawer{background:#fff}
 .drawer.on{transform:none}
 .drawer .x{position:absolute;right:16px;top:16px;width:36px;height:36px;border-radius:11px;border:1px solid var(--line);background:var(--panel-2);font-size:18px;color:var(--t1)}
 .drawer h3{font-family:var(--display);font-size:19px;margin:0 40px 16px 0}
-.pay-opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
-.pay-opt{border:1px solid var(--line);background:var(--panel-2);border-radius:13px;padding:11px;display:grid;gap:2px;text-align:left;font-size:13px;font-weight:600}
+.pay-opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.pay-opt{position:relative;border:1.5px solid var(--line);background:var(--panel-2);border-radius:14px;padding:12px 12px 12px 52px;display:grid;gap:2px;text-align:left;font-size:13.5px;font-weight:700;color:var(--t0);min-height:58px;align-content:center;cursor:pointer;transition:border-color .15s,background .15s,transform .15s}
+.pay-opt:hover{transform:translateY(-1px);border-color:var(--line-2)}
 .pay-opt small{font-weight:500;color:var(--t2);font-size:11.5px}
-.pay-opt.selected{border-color:var(--ember);background:rgba(255,106,26,.14)}
+.pay-opt .po-ico{position:absolute;left:11px;top:50%;transform:translateY(-50%);width:32px;height:32px;border-radius:10px;display:grid;place-items:center;font-size:16px;background:rgba(255,255,255,.08)}
+.pay-opt.selected{border-color:var(--ember);background:rgba(255,106,26,.12);box-shadow:0 0 0 3px rgba(255,106,26,.14)}
+.pay-opt.selected::after{content:"\2713";position:absolute;right:10px;top:9px;width:18px;height:18px;border-radius:50%;background:var(--ember);color:#fff;font-size:11px;display:grid;place-items:center}
+.pay-opt .po-last{position:absolute;right:8px;bottom:7px;font-size:9.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:#0fb872;background:rgba(52,227,154,.14);padding:2px 6px;border-radius:999px}
+.pay-opt[hidden]{display:none}
+.pay-opt:disabled{opacity:.45;cursor:not-allowed}
+@media (max-width:480px){.pay-opts{grid-template-columns:1fr 1fr}}
 .modal{display:none;position:fixed;inset:0;z-index:100;background:rgba(3,5,12,.7);backdrop-filter:blur(8px);align-items:center;justify-content:center;padding:16px}
 .modal-content{width:min(480px,100%);max-height:90vh;overflow-y:auto;position:relative;background:var(--bg-1);border:1px solid var(--line-2);border-radius:var(--r-lg);padding:24px}
 body:not(.dark-mode) .modal-content{background:#fff}
@@ -493,6 +500,27 @@ body #n365h .e{color:var(--bad)}
         <div id="billersContainer" class="grid"><div class="skel"></div></div>
       </section>
 
+      <!-- SAVED RECIPIENTS & RENEWALS -->
+      <section class="panel" id="recipients">
+        <div class="ph">
+          <div><h2>Saved recipients &amp; renewals</h2><p>Numbers, meters and decoders you pay often. Set a reminder and Net365 tells you before it is due.</p></div>
+        </div>
+        <div id="rcList" class="stack"><div class="skel"></div></div>
+        <div class="stack" style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px">
+          <label class="l">Add a recipient</label>
+          <div class="row2">
+            <select class="in" id="rcKind" aria-label="Type"><option value="airtime">Airtime number</option><option value="data">Data number</option><option value="tv">TV smartcard / IUC</option><option value="electricity">Electricity meter</option></select>
+            <input class="in" id="rcName" placeholder="Provider, e.g. MTN, DStv, Ikeja Electric" maxlength="30">
+          </div>
+          <div class="row2">
+            <input class="in" id="rcTarget" placeholder="Number" inputmode="numeric" maxlength="20">
+            <input class="in" id="rcLabel" placeholder="Nickname, e.g. Mum" maxlength="30">
+          </div>
+          <button class="btn block" type="button" onclick="rcAdd()">Save recipient</button>
+          <div id="rcMsg" class="sub"></div>
+        </div>
+      </section>
+
       <!-- ACTIVITY -->
       <section class="panel" id="activity">
         <div class="ph">
@@ -535,12 +563,14 @@ body #n365h .e{color:var(--bad)}
     <div id="drawerContactBox"></div>
     <div>
       <label class="l">Pay with</label>
-      <div class="pay-opts">
-        <button type="button" class="pay-opt wallet-option selected" data-provider="wallet" onclick="selectUtilityPayment('wallet')">Net365 Wallet<small id="walletBalanceDisplay">Balance: ₦0.00</small></button>
-        <button type="button" class="pay-opt" data-provider="paystack" onclick="selectUtilityPayment('paystack')">Card or bank<small>Paystack</small></button>
-        <button type="button" class="pay-opt" data-provider="flutterwave" onclick="selectUtilityPayment('flutterwave')">Flutterwave<small>Cards, transfer</small></button>
-        <button type="button" class="pay-opt" data-provider="stripe" onclick="selectUtilityPayment('stripe')">Stripe<small>International cards</small></button>
-        <button type="button" class="pay-opt" data-provider="mock" onclick="selectUtilityPayment('mock')">Test mode<small>No money moves</small></button>
+      <div class="pay-opts" id="payOpts">
+        <button type="button" class="pay-opt wallet-option selected" data-provider="wallet" onclick="selectUtilityPayment('wallet')"><span class="po-ico">💰</span>Net365 Wallet<small id="walletBalanceDisplay">Balance: ₦0.00</small></button>
+        <button type="button" class="pay-opt" data-provider="paystack" onclick="selectUtilityPayment('paystack')"><span class="po-ico">💳</span>Card or bank<small>Paystack</small></button>
+        <button type="button" class="pay-opt" data-provider="opay" hidden onclick="selectUtilityPayment('opay')"><span class="po-ico">🟢</span>OPay<small>Wallet, card, USSD</small></button>
+        <button type="button" class="pay-opt" data-provider="monnify" hidden onclick="selectUtilityPayment('monnify')"><span class="po-ico">🏦</span>Monnify<small>Transfer, card</small></button>
+        <button type="button" class="pay-opt" data-provider="flutterwave" onclick="selectUtilityPayment('flutterwave')"><span class="po-ico">🌊</span>Flutterwave<small>Cards, transfer</small></button>
+        <button type="button" class="pay-opt" data-provider="stripe" onclick="selectUtilityPayment('stripe')"><span class="po-ico">🌍</span>Stripe<small>International cards</small></button>
+        <button type="button" class="pay-opt" data-provider="mock" onclick="selectUtilityPayment('mock')"><span class="po-ico">🧪</span>Test mode<small>No money moves</small></button>
       </div>
     </div>
     <button class="btn block" id="payUtilityBtn" onclick="payUtilityBill()">Pay bill</button>
@@ -668,9 +698,17 @@ body #n365h .e{color:var(--bad)}
   }
   function payNow(btn, errEl, path, body) {
     if (S.busy) return; S.busy = true; btn.disabled = true; var old = btn.textContent; btn.textContent = 'Preparing payment...'; errEl.style.display = 'none';
+    if (!body.gateway && S.gw && S.gw !== 'paystack') body.gateway = S.gw;
+    if (window.__net365FeeAck != null) body.fee_ack = window.__net365FeeAck;
     post(path, body).then(function (r) {
       S.busy = false;
       if (needSignIn(r)) return;
+      if (r.status === 409 && r.data && r.data.code === 'FEE_CONFIRM') {
+        window.__net365FeeAck = r.data.fee; btn.disabled = false;
+        var _tot = Number(r.data.total).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        btn.textContent = 'Confirm and pay \u20a6' + _tot;
+        showErr(errEl, 'A service fee of \u20a6' + Number(r.data.fee).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' is added. You will pay \u20a6' + _tot + ' in total. Tap the button again to confirm.'); return;
+      }
       if (r.ok && r.data && r.data.success && r.data.authorization_url) { btn.textContent = 'Opening payment page...'; window.location.href = r.data.authorization_url; return; }
       showErr(errEl, (r.data && (r.data.error || r.data.message)) || (r.status === 403 ? 'Please verify your email first.' : null)); btn.disabled = false; btn.textContent = old;
     }).catch(function () { S.busy = false; showErr(errEl, 'No connection. Please try again.'); btn.disabled = false; btn.textContent = old; });
@@ -1376,6 +1414,25 @@ var Elec = (function(){
     l1.appendChild(el('span', null, 'Token and receipt go to')); l1.appendChild(e1); l2.appendChild(el('span', null, 'Phone')); l2.appendChild(p1);
     var a = el('div'); a.appendChild(el('label', 'l', 'Receipt email')); a.appendChild(email); var b = el('div'); b.appendChild(el('label', 'l', 'Phone number')); b.appendChild(phone); edit.appendChild(a); edit.appendChild(b);
     box.appendChild(l1); box.appendChild(l2); box.appendChild(chg); box.appendChild(edit);
+    /* Payment options: Paystack, plus Monnify and OPay when the admin has switched them on. The method used last is shown first. */
+    var gwBox = el('div', 'ln'); gwBox.style.cssText = 'flex-wrap:wrap;gap:8px;display:none;align-items:center'; gwBox.appendChild(el('span', null, 'Pay with'));
+    var GWS = [['paystack', '💳 Card / Paystack'], ['opay', '🟢 OPay'], ['monnify', '🏦 Monnify']], gwBtns = {};
+    S.gw = S.gw || 'paystack';
+    function gwPaint(){ Object.keys(gwBtns).forEach(function(k){ var on = S.gw === k; gwBtns[k].style.cssText = 'padding:8px 12px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;border:1.5px solid ' + (on ? 'var(--ember)' : 'var(--line)') + ';background:' + (on ? 'rgba(255,106,26,.14)' : 'var(--panel-2)') + ';color:inherit;display:' + (gwBtns[k].dataset.hide === '1' ? 'none' : 'inline-block'); }); }
+    GWS.forEach(function(g){ var b = el('button', null, g[1]); b.type = 'button'; b.dataset.hide = g[0] === 'paystack' ? '0' : '1'; b.addEventListener('click', function(){ S.gw = g[0]; gwPaint(); }); gwBtns[g[0]] = b; gwBox.appendChild(b); });
+    gwPaint(); box.appendChild(gwBox);
+    fetch('/api/payment/methods', { credentials: 'same-origin' }).then(function(r){ return r.json(); }).then(function(d){
+      var off = (d && d.off) || [];
+      if (d && d.opay) gwBtns.opay.dataset.hide = '0'; if (d && d.monnify) gwBtns.monnify.dataset.hide = '0';
+      off.forEach(function(n){ if (gwBtns[n]) gwBtns[n].dataset.hide = '1'; });
+      ((d && d.order) || []).slice().reverse().forEach(function(n){ if (gwBtns[n]) gwBox.insertBefore(gwBtns[n], gwBox.children[1] || null); });
+      var vis = Object.keys(gwBtns).filter(function(k){ return gwBtns[k].dataset.hide !== '1'; }); if (!vis.length) vis = ['paystack'];
+      if (vis.indexOf(S.gw) < 0) S.gw = vis[0];
+      return fetch('/api/payment/preferred', { credentials: 'same-origin' }).then(function(r){ return r.ok ? r.json() : null; }).then(function(p){
+        var m = p && p.method; if (m && gwBtns[m] && gwBtns[m].dataset.hide !== '1'){ gwBox.insertBefore(gwBtns[m], gwBox.children[1]); gwBtns[m].appendChild(el('small', null, ' · last used')); S.gw = m; }
+        gwPaint(); if (vis.length > 1) gwBox.style.display = 'flex';
+      });
+    }).catch(function(){});
     function show(){ e1.textContent = email.value || 'Not set'; p1.textContent = phone.value || 'Not set'; var miss = !email.value || !phone.value; if (miss){ edit.style.display = 'grid'; chg.style.display = 'none'; } else if (!edit.dataset.open){ edit.style.display = 'none'; chg.style.display = ''; } }
     function fill(){ var c = S.contact; if (c){ if (!phone.value) phone.value = c.phone || ''; if (!email.value) email.value = c.email || ''; } show(); }
     chg.addEventListener('click', function(){ edit.dataset.open = '1'; edit.style.display = 'grid'; chg.style.display = 'none'; });
@@ -1446,7 +1503,8 @@ var Elec = (function(){
     refs.pay.addEventListener('click', function(){
       var m = refs.contact.check(); if (m){ err(m); return; }
       refs.pay.disabled = true; var old = refs.pay.textContent; refs.pay.textContent = 'Preparing payment…';
-      jpost('/api/electricity/checkout', { key: S.key, meter: refs.meter.value, meter_type: S.type, provider: S.prov, phone: refs.contact.phone(), email: refs.contact.email(), amount: Number(refs.amount.value), return_url: window.location.origin + '/payment/success' }).then(function(r){
+      jpost('/api/electricity/checkout', { fee_ack: (window.__net365FeeAck != null ? window.__net365FeeAck : undefined), gateway: (S.gw && S.gw !== 'paystack') ? S.gw : undefined, key: S.key, meter: refs.meter.value, meter_type: S.type, provider: S.prov, phone: refs.contact.phone(), email: refs.contact.email(), amount: Number(refs.amount.value), return_url: window.location.origin + '/payment/success' }).then(function(r){
+        if (r.status === 409 && r.data && r.data.code === 'FEE_CONFIRM'){ window.__net365FeeAck = r.data.fee; refs.pay.disabled = false; var tt = Number(r.data.total).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); refs.pay.textContent = 'Confirm and pay ₦' + tt; err('A service fee of ₦' + Number(r.data.fee).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' is added. You will pay ₦' + tt + ' in total. Tap the button again to confirm.'); return; }
         if (r.ok && r.data.success && r.data.authorization_url){ refs.pay.textContent = 'Opening secure payment…'; window.location.href = r.data.authorization_url; return; }
         refs.pay.disabled = false; refs.pay.textContent = old;
         err((r.data && (r.data.error || r.data.message)) || (r.status === 403 ? 'Verify your email first.' : null));
@@ -1555,7 +1613,7 @@ function clearBillerSelection(){ selectedBillerId = null; selectedBillerData = n
 function selectUtilityPayment(p){
   selectedUtilityProvider = p;
   Array.prototype.forEach.call(document.querySelectorAll('.pay-opt'), function(o){ o.classList.toggle('selected', o.dataset.provider === p); });
-  var labels = { wallet:'Pay with wallet', paystack:'Pay with Paystack', flutterwave:'Pay with Flutterwave', stripe:'Pay with Stripe', mock:'Run test payment' };
+  var labels = { wallet:'Pay with wallet', opay:'Pay with OPay', monnify:'Pay with Monnify', paystack:'Pay with Paystack', flutterwave:'Pay with Flutterwave', stripe:'Pay with Stripe', mock:'Run test payment' };
   $('payUtilityBtn').textContent = labels[p] || 'Pay bill'; if (p === 'wallet') updateWalletBalanceDisplay();
 }
 function validateAccount(){
@@ -1596,6 +1654,7 @@ function payUtilityBill(){
       currency: curFor() === 'NGN' ? 'NGN' : (selectedUtilityProvider === 'stripe' ? 'USD' : 'NGN'), email: email, phone: window.drawerCC.phone(), country_code: (selectedBillerData && selectedBillerData.countryISOCode) || 'NG',
       provider: selectedUtilityProvider === 'mock' ? null : selectedUtilityProvider, return_url: window.location.origin + '/payment/success' };
     if (selectedUtilityProvider === 'wallet') payload.provider = 'wallet';
+    try { jpost('/api/payment/preferred', { method: selectedUtilityProvider === 'mock' ? 'paystack' : selectedUtilityProvider }); } catch (e) { /* remembering is optional */ }
     jpost(API_BASE + '/utilities/pay', payload).then(function(r){
       var res = r.data;
       if (res.success && res.authorization_url){ var w = window.open(res.authorization_url, '_blank'); if (!w || w.closed) window.location.href = res.authorization_url; showUtilityStatus('Opening secure payment…', 'info'); return; }
@@ -1620,7 +1679,7 @@ function payUtilityBill(){
 
 /* ---------- payment modal ---------- */
 function openUtilityPaymentModal(pd){
-  var b = selectedBillerData || {}, names = { wallet:'Net365 Wallet', paystack:'Paystack', flutterwave:'Flutterwave', stripe:'Stripe', mock:'Test mode' }, icons = { wallet:'💰', paystack:'💳', flutterwave:'🌊', stripe:'💳', mock:'🧪' };
+  var b = selectedBillerData || {}, names = { wallet:'Net365 Wallet', paystack:'Paystack', opay:'OPay', monnify:'Monnify', flutterwave:'Flutterwave', stripe:'Stripe', mock:'Test mode' }, icons = { wallet:'💰', paystack:'💳', opay:'🟢', monnify:'🏦', flutterwave:'🌊', stripe:'💳', mock:'🧪' };
   $('modalUtilityBiller').textContent = b.name || 'Unknown'; $('modalUtilityAccount').textContent = $('subscriberAccount').value;
   $('modalUtilityAmount').textContent = (pd.currency || (selectedUtilityProvider === 'stripe' ? 'USD' : 'NGN')) + ' ' + $('utilityAmount').value;
   $('modalUtilityProvider').textContent = names[selectedUtilityProvider] || selectedUtilityProvider; $('modalUtilityReference').textContent = 'Ref: ' + (pd.reference || pd.session_id || 'N/A');
@@ -1813,6 +1872,73 @@ document.addEventListener('DOMContentLoaded', function(){ /* handled below, DOM 
 /* remember which page the customer started from, so the payment success page can send them back there */
 (function(){ function mark(){ try { var p = location.pathname.replace(/\/+$/, '') || '/'; localStorage.setItem('n365_return', JSON.stringify({ to: p, t: Date.now() })); } catch (e) {} }
   window.addEventListener('beforeunload', mark); window.addEventListener('pagehide', mark); })();
+
+/* Payment options: OPay and Monnify appear only when switched on (and only for naira bills). The method used last is shown first. */
+var payMethodsOn = { opay: false, monnify: false }, lastPayMethod = '', payOff = [], payOrder = [];
+function layoutPayOptions(){
+  var box = $('payOpts'); if (!box) return;
+  var ngn = curFor() === 'NGN';
+  Array.prototype.forEach.call(box.querySelectorAll('.pay-opt'), function(o){
+    var p = o.dataset.provider, show = true;
+    if (p === 'opay' || p === 'monnify') show = !!payMethodsOn[p] && ngn;
+    if (payOff.indexOf(p) >= 0) show = false;
+    o.hidden = !show;
+    var tag = o.querySelector('.po-last'); if (tag) tag.remove();
+  });
+  payOrder.slice().reverse().forEach(function(n){ var x = box.querySelector('[data-provider="' + n + '"]'); if (x) box.insertBefore(x, box.children[1] || null); });
+  var first = lastPayMethod && box.querySelector('[data-provider="' + lastPayMethod + '"]');
+  if (first && !first.hidden){ box.insertBefore(first, box.firstChild); var t = document.createElement('span'); t.className = 'po-last'; t.textContent = 'Last used'; first.appendChild(t); }
+  var cur = box.querySelector('.pay-opt.selected'); if (cur && cur.hidden) selectUtilityPayment('wallet');
+}
+(function(){
+  fetch('/api/payment/methods', { credentials: 'same-origin' }).then(function(r){ return r.json(); }).then(function(d){ payMethodsOn.opay = !!(d && d.opay); payMethodsOn.monnify = !!(d && d.monnify); payOff = (d && d.off) || []; payOrder = (d && d.order) || []; }).catch(function(){})
+  .then(function(){ return fetch('/api/payment/preferred', { credentials: 'same-origin' }).then(function(r){ return r.ok ? r.json() : null; }).then(function(p){ lastPayMethod = (p && p.method) || ''; }).catch(function(){}); })
+  .then(function(){ layoutPayOptions(); if (lastPayMethod && lastPayMethod !== 'wallet' && lastPayMethod !== 'mock'){ var o = document.querySelector('.pay-opt[data-provider="' + lastPayMethod + '"]'); if (o && !o.hidden) selectUtilityPayment(lastPayMethod); } });
+})();
+var _openBiller = null;
+
+/* ---------- saved recipients and renewal reminders ---------- */
+var RC_ICON = { airtime:'📱', data:'📡', tv:'📺', electricity:'⚡', education:'🎓', utility:'🧾' }, RC_DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+function rcMsg(t, bad){ var m = $('rcMsg'); if (m){ m.textContent = t || ''; m.style.color = bad ? 'var(--bad)' : 'var(--ok)'; } }
+function rcLoad(){
+  var box = $('rcList'); if (!box) return;
+  jget('/api/saved/recipients').then(function(r){
+    box.innerHTML = '';
+    if (r.status === 401){ box.appendChild(el('p', 'sub', 'Sign in to see your saved recipients.')); return; }
+    var items = (r.data && r.data.items) || [];
+    if (!items.length){ box.appendChild(el('p', 'sub', 'Nothing saved yet. After a purchase, or with the form below, save a number so next time takes two taps.')); return; }
+    items.forEach(function(it){
+      var card = el('div'); card.style.cssText = 'border:1px solid var(--line);background:var(--panel-2);border-radius:14px;padding:12px;display:grid;gap:8px';
+      var top = el('div'); top.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap';
+      var star = el('button', null, it.favorite ? '★' : '☆'); star.type = 'button'; star.title = 'Favourite'; star.style.cssText = 'border:0;background:transparent;font-size:20px;cursor:pointer;color:var(--amber)';
+      star.addEventListener('click', function(){ jpost('/api/saved/recipients/' + it.id, { favorite: !it.favorite }).then(rcLoad); });
+      var nm = el('div'); nm.style.cssText = 'flex:1;min-width:140px'; var b = el('b', null, (RC_ICON[it.kind] || '') + ' ' + it.label); var sm = el('div', 'sub', (it.biller_name || it.operator_name || it.kind) + ' · ' + (it.masked || ''));
+      nm.appendChild(b); nm.appendChild(sm);
+      var rn = el('button', 'btn ghost', 'Rename'); rn.type = 'button'; rn.addEventListener('click', function(){ var v = prompt('New name', it.label); if (v) jpost('/api/saved/recipients/' + it.id, { label: v }).then(rcLoad); });
+      var del = el('button', 'btn ghost', 'Remove'); del.type = 'button'; del.addEventListener('click', function(){ if (confirm('Remove ' + it.label + '?')) fetch('/api/saved/recipients/' + it.id, { method: 'DELETE', credentials: 'include' }).then(rcLoad); });
+      top.appendChild(star); top.appendChild(nm); top.appendChild(rn); top.appendChild(del); card.appendChild(top);
+      var rem = el('div'); rem.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px';
+      var ev = el('select', 'in'); ev.style.width = 'auto'; [['', 'No reminder'], ['monthly', 'Remind monthly'], ['weekly', 'Remind weekly']].forEach(function(o){ var op = el('option', null, o[1]); op.value = o[0]; ev.appendChild(op); }); ev.value = it.renew_every || '';
+      var dy = el('select', 'in'); dy.style.width = 'auto';
+      function fillDays(){ dy.innerHTML = ''; if (ev.value === 'weekly') RC_DAYS.forEach(function(n, i){ var o = el('option', null, n); o.value = i; dy.appendChild(o); }); else for (var d = 1; d <= 28; d++){ var o = el('option', null, 'Day ' + d); o.value = d; dy.appendChild(o); } if (it.renew_day != null) dy.value = it.renew_day; dy.style.display = ev.value ? '' : 'none'; am.style.display = ev.value ? '' : 'none'; sv.style.display = (ev.value !== (it.renew_every || '') || ev.value) ? '' : 'none'; }
+      var am = el('input', 'in'); am.type = 'number'; am.min = '0'; am.placeholder = 'Amount (₦)'; am.style.width = '120px'; if (it.renew_amount) am.value = it.renew_amount;
+      var sv = el('button', 'btn', 'Save reminder'); sv.type = 'button';
+      sv.addEventListener('click', function(){ jpost('/api/saved/recipients/' + it.id, { renew_every: ev.value, renew_day: dy.value, renew_amount: am.value, remind_days: 2 }).then(function(r){ if (!r.ok || !r.data.success) rcMsg((r.data && r.data.error) || 'Could not save the reminder.', true); else rcLoad(); }); });
+      ev.addEventListener('change', fillDays); rem.appendChild(ev); rem.appendChild(dy); rem.appendChild(am); rem.appendChild(sv); card.appendChild(rem); fillDays();
+      if (it.renew_next){ card.appendChild(el('div', 'sub', 'Next reminder: ' + it.renew_next + ' (2 days before it is due)')); }
+      box.appendChild(card);
+    });
+  }).catch(function(){ box.innerHTML = ''; box.appendChild(el('p', 'sub', 'Could not load your saved recipients.')); });
+}
+function rcAdd(){
+  var body = { kind: $('rcKind').value, name: $('rcName').value.trim(), target: $('rcTarget').value.trim(), label: $('rcLabel').value.trim(), product: $('rcName').value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '') };
+  if (!body.target){ rcMsg('Enter the number.', true); return; }
+  jpost('/api/saved/recipients', body).then(function(r){
+    if (r.ok && r.data.success){ rcMsg(r.data.already ? 'Already saved.' : 'Saved.'); $('rcTarget').value = ''; $('rcLabel').value = ''; rcLoad(); }
+    else rcMsg((r.data && r.data.error) || 'Could not save. Are you signed in?', true);
+  });
+}
+rcLoad();
 </script>
 </body>
 </html>
