@@ -478,6 +478,21 @@
   {% endif %}
 
 
+  <!-- ── AD CREDITS EARNED (only when this payment earned some) ── -->
+  {% if ad_credits and ad_credits.earned %}
+  <div class="rewards" style="border-color:rgba(53,217,255,.3)">
+    <div class="rewards-top">
+      <div class="lvl-badge" style="font-size:24px">📣</div>
+      <div>
+        <div class="rewards-title">You earned {{ ad_credits.earned }} ad view{{ '' if ad_credits.earned == 1 else 's' }}</div>
+        <div class="rewards-sub">Use them to promote your business on Net365{% if ad_credits.hold_hours %} · ready in {{ ad_credits.hold_hours }}h{% endif %}</div>
+      </div>
+      <div class="earned" style="color:#67e8f9">{{ ad_credits.available }}<small>AVAILABLE</small></div>
+    </div>
+    <div class="footer-actions" style="margin-top:12px"><a class="btn-ghost" href="{{ frontend_url }}/marketplace"><i class="fas fa-bullhorn"></i> Promote my business</a></div>
+  </div>
+  {% endif %}
+
   <!-- ── REWARDS ─────────────────────────────── -->
   {% if rewards %}
   <div class="rewards" id="rewards">
@@ -831,6 +846,21 @@
       handleAdNavigation(el.dataset.action, el.dataset.url);
     });
   });
+</script>
+<script>
+/* Send the customer back to the page they paid from (utilities, scheduler, home...). Only known pages are allowed. */
+(function(){
+  try {
+    var MAP = { '/': ['Back to Dashboard', 'fa-home'], '/utilities': ['Back to Utilities', 'fa-bolt'], '/scheduler': ['Back to Scheduled Payments', 'fa-calendar-check'], '/business': ['Back to Business', 'fa-briefcase'], '/marketplace': ['Back to Marketplace', 'fa-bullhorn'], '/services': ['Back to Services', 'fa-toolbox'] };
+    var q = new URLSearchParams(location.search).get('from'), to = null;
+    if (q && MAP['/' + q.replace(/^\/+/, '')]) to = '/' + q.replace(/^\/+/, '');
+    if (!to) { var o = JSON.parse(localStorage.getItem('n365_return') || 'null'); if (o && MAP[o.to] && Date.now() - o.t < 7200000) to = o.to; }
+    if (!to) return;
+    var fa = document.querySelectorAll('.footer-actions'); var a = fa.length ? fa[fa.length - 1].querySelector('.btn-primary') : null; if (!a) return;
+    var base = (a.getAttribute('href') || '/').replace(/\/+$/, '');
+    a.setAttribute('href', base + to); a.innerHTML = '<i class="fas ' + MAP[to][1] + '"></i> ' + MAP[to][0];
+  } catch (e) {}
+})();
 </script>
 </body>
 </html>
