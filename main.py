@@ -8466,8 +8466,13 @@ class ReloadlyWebApp:
                     decrypt_payload=decrypt_payload, server_fee_for=server_fee_for,
                     finalize=self._finalize_transaction,
                     limit_check=lambda uid, amt: _purchase_limit_error(uid, amt, "NGN"),
-                    utility_down=_utility_provider_down,
+                    utility_down=_utility_provider_down, admin_required=admin_required,
                 )
+                try:
+                    from net365_momentum import init_momentum
+                    init_momentum(self.app, db, admin_required, decrypt_payload=decrypt_payload)
+                except Exception:
+                    logger.exception("Net365 Momentum could not start (payment-success messages stay classic)")
                 from net365_network_memory import init_network_memory
                 init_network_memory(
                     self.app, db, login_required,

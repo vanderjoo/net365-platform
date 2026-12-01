@@ -69,6 +69,11 @@ def _ensure():
         """CREATE TABLE IF NOT EXISTS chat_engage (
             wa_number TEXT PRIMARY KEY, last_sent_at TEXT, idx INTEGER NOT NULL DEFAULT 0,
             sent_count INTEGER NOT NULL DEFAULT 0)""",
+        """CREATE TABLE IF NOT EXISTS saved_limits (
+            user_id INTEGER NOT NULL, kind TEXT NOT NULL, max_items INTEGER NOT NULL, PRIMARY KEY(user_id, kind))""",
+        """CREATE TABLE IF NOT EXISTS saved_prefs (
+            user_id INTEGER PRIMARY KEY, auto_remember INTEGER NOT NULL DEFAULT 1)""",
+        """CREATE TABLE IF NOT EXISTS saved_sweep (id INTEGER PRIMARY KEY CHECK (id=1), last_rowid INTEGER NOT NULL DEFAULT 0)""",
         "CREATE INDEX IF NOT EXISTS idx_saved_ben_user ON saved_beneficiaries(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_saved_cards_user ON saved_cards(user_id)",
     ):
@@ -79,7 +84,8 @@ def _ensure():
     # Recipients & renewals columns (added later; each guarded so an existing database upgrades in place)
     for col, ddl in (("favorite", "INTEGER NOT NULL DEFAULT 0"), ("product", "TEXT"), ("meter_type", "TEXT"),
                      ("renew_amount", "REAL"), ("renew_every", "TEXT"), ("renew_day", "INTEGER"),
-                     ("remind_days", "INTEGER DEFAULT 2"), ("renew_next", "TEXT"), ("last_reminded", "TEXT")):
+                     ("remind_days", "INTEGER DEFAULT 2"), ("renew_next", "TEXT"), ("last_reminded", "TEXT"),
+                     ("last_amount", "REAL"), ("group_name", "TEXT"), ("use_count", "INTEGER NOT NULL DEFAULT 0")):
         try:
             c.execute(f"ALTER TABLE saved_beneficiaries ADD COLUMN {col} {ddl}")
         except Exception:
@@ -136,10 +142,150 @@ def _link_user(wa):
     return link, link.get("user_id")
 
 
+# --------------------------------------------------------------------------- limits (per type, adjustable per account)
+DEFAULT_LIMITS = {"airtime": 20, "data": 20, "tv": 20, "electricity": 50, "education": 20, "utility": 20}
+
+
+def _env_limit(kind):
+    try:
+        return int(os.getenv("SAVED_MAX_" + kind.upper(), DEFAULT_LIMITS.get(kind, 20)))
+    except ValueError:
+        return DEFAULT_LIMITS.get(kind, 20)
+
+
+def limit_for(user_id, kind):
+    """Max saved items of this kind for this account: an admin override wins, else the environment/default."""
+    try:
+        r = _conn().execute("SELECT max_items FROM saved_limits WHERE user_id=? AND kind IN (?, '*') "
+                            "ORDER BY CASE kind WHEN '*' THEN 1 ELSE 0 END LIMIT 1", (user_id, kind)).fetchone()
+        if r:
+            return int(r[0])
+    except Exception:
+        pass
+    return _env_limit(kind)
+
+
+def over_limit(user_id, kind):
+    """None if one more item of this kind may be saved, else a friendly message."""
+    c = _conn()
+    n = c.execute("SELECT COUNT(*) FROM saved_beneficiaries WHERE user_id=? AND kind=?", (user_id, kind)).fetchone()[0]
+    cap = limit_for(user_id, kind)
+    if n >= cap:
+        word = {"airtime": "phone numbers", "data": "data numbers", "tv": "smartcards", "electricity": "meters",
+                "education": "education profiles"}.get(kind, "items")
+        return f"You have {n} saved {word}, the limit for your account. Remove one, or contact support to raise it."
+    return None
+
+
+def _amount_of(tx, payload):
+    for k in ("service_amount", "amount"):
+        try:
+            v = float(payload.get(k))
+            if v > 0:
+                return v
+        except (TypeError, ValueError):
+            pass
+    try:
+        return float(tx.get("amount") or 0) or None
+    except (TypeError, ValueError):
+        return None
+
+
+def remember(user_id, tx):
+    """Remember (or refresh) the recipient of a fulfilled purchase: last amount, use count, last used. Returns the row id or None.
+    New recipients are only added if the account's auto-remember is on and the per-type limit allows."""
+    _ensure()
+    p = _payload(tx)
+    kind, target = _target_for(tx.get("tx_type"), p)
+    if not kind or not target:
+        return None
+    c = _conn()
+    h = _hash(kind, target)
+    amt = _amount_of(tx, p)
+    ex = c.execute("SELECT id FROM saved_beneficiaries WHERE user_id=? AND kind=? AND target_hash=?", (user_id, kind, h)).fetchone()
+    if ex:
+        c.execute("UPDATE saved_beneficiaries SET last_amount=COALESCE(?, last_amount), use_count=use_count+1, "
+                  "last_used_at=CURRENT_TIMESTAMP WHERE id=?", (amt, ex[0]))
+        c.commit()
+        return ex[0]
+    pref = c.execute("SELECT auto_remember FROM saved_prefs WHERE user_id=?", (user_id,)).fetchone()
+    if pref is not None and not pref[0]:
+        return None
+    if over_limit(user_id, kind):
+        return None
+    mask = W._mask_phone(target) if kind in ("airtime", "data") else W._mask_account(target)
+    name = p.get("operator_name") or p.get("biller_name") or p.get("network") or kind.title()
+    label = f"{name} {mask}".strip()[:40]
+    cur = c.execute(
+        "INSERT INTO saved_beneficiaries (user_id, kind, label, target_enc, target_hash, target_mask, operator_id, operator_name, "
+        "biller_id, biller_name, last_used_at, product, meter_type, last_amount, use_count) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,?,?,?,1)",
+        (user_id, kind, label, _d["encrypt"](target), h, mask, str(p.get("operator_id") or ""),
+         p.get("operator_name") if kind == "airtime" else None, str(p.get("biller_id") or ""), p.get("biller_name"),
+         str(p.get("product") or p.get("disco") or p.get("network") or "")[:30], str(p.get("meter_type") or "")[:10], amt))
+    c.commit()
+    return cur.lastrowid
+
+
+def sweep_once():
+    """Look at purchases fulfilled since the last sweep and remember their recipients. Needs no hook in the payment code."""
+    if not _on("AUTO_REMEMBER", "true"):
+        return 0
+    _ensure()
+    c = _conn()
+    row = c.execute("SELECT last_rowid FROM saved_sweep WHERE id=1").fetchone()
+    if row is None:
+        # first run: start from now, never back-fill the whole history
+        mx = c.execute("SELECT COALESCE(MAX(rowid),0) FROM transactions").fetchone()[0]
+        c.execute("INSERT OR REPLACE INTO saved_sweep (id, last_rowid) VALUES (1, ?)", (mx,))
+        c.commit()
+        return 0
+    last = row[0]
+    rows = c.execute("SELECT rowid AS rid, * FROM transactions WHERE rowid > ? AND status='fulfilled' "
+                     "AND tx_type IN ('topup','data','tv','education','electricity','utility') "
+                     "AND user_id IS NOT NULL ORDER BY rowid LIMIT 300", (last,)).fetchall()
+    n, top = 0, last
+    for r in rows:
+        r = dict(r)
+        top = max(top, r.pop("rid"))
+        try:
+            if not W.is_guest_user(r["user_id"]) and remember(r["user_id"], r):
+                n += 1
+        except Exception:
+            log.debug("remember failed", exc_info=True)
+    if rows:
+        c.execute("UPDATE saved_sweep SET last_rowid=? WHERE id=1", (top,))
+        c.commit()
+    return n
+
+
+_sweep_started = False
+
+
+def start_sweep_loop():
+    global _sweep_started
+    if _sweep_started or not _on("AUTO_REMEMBER", "true"):
+        return
+    _sweep_started = True
+
+    def loop():
+        time.sleep(45)
+        while True:
+            try:
+                sweep_once()
+            except Exception:
+                log.exception("auto-remember sweep")
+            time.sleep(120)
+
+    threading.Thread(target=loop, daemon=True, name="auto-remember").start()
+    log.info("Auto-remember enabled (recipients of fulfilled purchases are saved; customers can turn it off)")
+
+
 # --------------------------------------------------------------------------- saved numbers
 def _view(r):
     return {"id": r["id"], "kind": r["kind"], "label": r["label"], "masked": r["target_mask"],
-            "operator_name": r["operator_name"], "biller_name": r["biller_name"], "favorite": bool(r.get("favorite"))}
+            "operator_name": r["operator_name"], "biller_name": r["biller_name"], "favorite": bool(r.get("favorite")),
+            "last_amount": r.get("last_amount"), "group": r.get("group_name") or "", "kind_name": r["kind"]}
 
 
 HUB_KINDS = ("data", "tv", "education", "electricity")
@@ -470,7 +616,7 @@ def start_renewal_loop():
 
 # --------------------------------------------------------------------------- routes
 def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, server_fee_for,
-               finalize, limit_check, utility_down):
+               finalize, limit_check, utility_down, admin_required=None):
     _d.update(db=db, encrypt=encrypt, decrypt=decrypt, decrypt_payload=decrypt_payload,
               server_fee_for=server_fee_for, finalize=finalize, limit_check=limit_check,
               utility_down=utility_down)
@@ -487,8 +633,16 @@ def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, se
         link, uid = _link_user(W._wa(body()))
         if not uid:
             return jsonify({"success": True, "linked": False, "items": [], "card": None, "card_enabled": card_enabled()})
-        rows = _conn().execute("SELECT * FROM saved_beneficiaries WHERE user_id=? "
-                               "ORDER BY favorite DESC, COALESCE(last_used_at, created_at) DESC LIMIT 10", (uid,)).fetchall()
+        d = body()
+        q = str(d.get("q") or "").strip().lower()[:30]
+        kind_f = str(d.get("kind") or "").strip().lower()
+        sql, args = "SELECT * FROM saved_beneficiaries WHERE user_id=?", [uid]
+        if kind_f:
+            sql += " AND kind=?"; args.append(kind_f)
+        if q:
+            sql += " AND (LOWER(label) LIKE ? OR LOWER(COALESCE(group_name,'')) LIKE ?)"; args += [f"%{q}%", f"%{q}%"]
+        rows = _conn().execute(sql + " ORDER BY favorite DESC, use_count DESC, COALESCE(last_used_at, created_at) DESC LIMIT ?",
+                               (*args, int(os.getenv("SAVED_CHAT_LIST", "12")))).fetchall()
         card = card_for_user(uid) if card_enabled() else None
         return jsonify({"success": True, "linked": True, "items": [_view(dict(r)) for r in rows],
                         "card": ({"last4": card["last4"], "brand": card["brand"]} if card else None),
@@ -524,13 +678,14 @@ def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, se
                              (uid, kind, h)).fetchone()
         if ex:
             return jsonify({"success": True, "id": ex[0], "label": ex[1], "already": True})
-        if n >= int(os.getenv("SAVED_MAX_PER_USER", "20")):
-            return jsonify({"success": False, "code": "LIMIT", "error": "Your saved list is full. Remove one first."}), 400
+        why = over_limit(uid, kind)
+        if why or n >= int(os.getenv("SAVED_MAX_PER_USER", "200")):
+            return jsonify({"success": False, "code": "LIMIT", "error": why or "Your saved list is full. Remove one first."}), 400
         c = _conn()
         cur = c.execute(
             "INSERT INTO saved_beneficiaries (user_id, kind, label, target_enc, target_hash, target_mask, "
-            "operator_id, operator_name, biller_id, biller_name, last_used_at, product, meter_type) VALUES (?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,?,?)",
-            (uid, kind, label[:40], encrypt(target), h, mask, *extra, product, meter_type))
+            "operator_id, operator_name, biller_id, biller_name, last_used_at, product, meter_type, last_amount) VALUES (?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,?,?,?)",
+            (uid, kind, label[:40], encrypt(target), h, mask, *extra, product, meter_type, _amount_of(tx, p)))
         c.commit()
         return jsonify({"success": True, "id": cur.lastrowid, "label": label[:40], "already": False})
 
@@ -574,7 +729,7 @@ def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, se
         c.execute("UPDATE saved_beneficiaries SET last_used_at=CURRENT_TIMESTAMP WHERE id=?", (r["id"],))
         c.commit()
         target = _plain(decrypt(r["target_enc"]))
-        out = {"success": True, "kind": r["kind"], "label": r["label"]}
+        out = {"success": True, "kind": r["kind"], "label": r["label"], "last_amount": r.get("last_amount")}
         if r["kind"] == "airtime":
             out.update(national=target, operator_id=r["operator_id"], operator_name=r["operator_name"])
         elif r["kind"] == "data":
@@ -699,16 +854,40 @@ def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, se
         out = _view(r)
         out.update(target=target, product=r.get("product"), meter_type=r.get("meter_type"), renew_amount=r.get("renew_amount"),
                    renew_every=r.get("renew_every") or "", renew_day=r.get("renew_day"), remind_days=r.get("remind_days") or 2,
-                   renew_next=r.get("renew_next"), last_used_at=r.get("last_used_at"))
+                   renew_next=r.get("renew_next"), last_used_at=r.get("last_used_at"),
+                   use_count=r.get("use_count") or 0)
         return out
 
     @sv_bp.route("/api/saved/recipients", methods=["GET"])
     @login_required
     def web_list():
         _ensure()
-        rows = _conn().execute("SELECT * FROM saved_beneficiaries WHERE user_id=? "
-                               "ORDER BY favorite DESC, COALESCE(last_used_at, created_at) DESC LIMIT 100", (g.current_user_id,)).fetchall()
-        return jsonify({"success": True, "items": [_full(r) for r in rows], "max": int(os.getenv("SAVED_MAX_PER_USER", "20"))})
+        uid = g.current_user_id
+        sql, args = "SELECT * FROM saved_beneficiaries WHERE user_id=?", [uid]
+        kf, q, gp = (request.args.get(k, "").strip().lower()[:30] for k in ("kind", "q", "group"))
+        if kf:
+            sql += " AND kind=?"; args.append(kf)
+        if gp:
+            sql += " AND LOWER(COALESCE(group_name,''))=?"; args.append(gp)
+        if q:
+            sql += " AND (LOWER(label) LIKE ? OR LOWER(COALESCE(group_name,'')) LIKE ?)"; args += [f"%{q}%", f"%{q}%"]
+        rows = _conn().execute(sql + " ORDER BY favorite DESC, use_count DESC, COALESCE(last_used_at, created_at) DESC LIMIT 500", args).fetchall()
+        pref = _conn().execute("SELECT auto_remember FROM saved_prefs WHERE user_id=?", (uid,)).fetchone()
+        groups = [x[0] for x in _conn().execute("SELECT DISTINCT group_name FROM saved_beneficiaries WHERE user_id=? "
+                                                "AND group_name IS NOT NULL AND group_name!='' ORDER BY group_name", (uid,)).fetchall()]
+        return jsonify({"success": True, "items": [_full(r) for r in rows], "groups": groups,
+                        "limits": {k: limit_for(uid, k) for k in DEFAULT_LIMITS},
+                        "auto_remember": True if pref is None else bool(pref[0]), "max": int(os.getenv("SAVED_MAX_PER_USER", "200"))})
+
+    @sv_bp.route("/api/saved/prefs", methods=["POST"])
+    @login_required
+    def web_prefs():
+        d = request.get_json(silent=True) or {}
+        c = _conn()
+        c.execute("INSERT INTO saved_prefs (user_id, auto_remember) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET auto_remember=excluded.auto_remember",
+                  (g.current_user_id, 1 if d.get("auto_remember", True) else 0))
+        c.commit()
+        return jsonify({"success": True})
 
     @sv_bp.route("/api/saved/recipients", methods=["POST"])
     @login_required
@@ -716,9 +895,6 @@ def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, se
         """Save from a fulfilled purchase ({reference}) or by hand ({kind, target, label, product?, meter_type?})."""
         _ensure()
         uid, d = g.current_user_id, (request.get_json(silent=True) or {})
-        n = _conn().execute("SELECT COUNT(*) FROM saved_beneficiaries WHERE user_id=?", (uid,)).fetchone()[0]
-        if n >= int(os.getenv("SAVED_MAX_PER_USER", "20")):
-            return jsonify({"success": False, "error": f"You have {n} saved recipients. Remove one first."}), 400
         product = meter_type = ""
         operator_id = operator_name = biller_id = biller_name = None
         if d.get("reference"):
@@ -748,6 +924,9 @@ def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, se
         ex = _conn().execute("SELECT id FROM saved_beneficiaries WHERE user_id=? AND kind=? AND target_hash=?", (uid, kind, h)).fetchone()
         if ex:
             return jsonify({"success": True, "id": ex[0], "already": True})
+        why = over_limit(uid, kind)
+        if why:
+            return jsonify({"success": False, "error": why}), 400
         c = _conn()
         cur = c.execute(
             "INSERT INTO saved_beneficiaries (user_id, kind, label, target_enc, target_hash, target_mask, operator_id, operator_name, "
@@ -770,6 +949,8 @@ def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, se
             sets.append("label=?"); vals.append(label)
         if "favorite" in d:
             sets.append("favorite=?"); vals.append(1 if d.get("favorite") else 0)
+        if "group" in d:
+            sets.append("group_name=?"); vals.append(re.sub(r"[^\w .'\-]", "", str(d.get("group") or ""))[:30].strip() or None)
         if "renew_every" in d:
             every = str(d.get("renew_every") or "")
             if every not in ("", "monthly", "weekly"):
@@ -802,6 +983,41 @@ def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, se
         c.commit()
         return jsonify({"success": cur.rowcount > 0})
 
+    # ---- admin: raise or lower one customer's limit (enterprise accounts) -----------------------------
+    if admin_required:
+        @sv_bp.route("/api/admin/saved/limit", methods=["GET", "POST"])
+        @admin_required
+        def admin_saved_limit():
+            """GET ?user_id=  -> that account's limits and counts.  POST {user_id, kind ('*' = every type), max_items} sets an override
+            (max_items null or negative removes it)."""
+            _ensure()
+            c = _conn()
+            if request.method == "POST":
+                d = request.get_json(silent=True) or {}
+                try:
+                    uid = int(d.get("user_id"))
+                except (TypeError, ValueError):
+                    return jsonify({"success": False, "error": "user_id required"}), 400
+                kind = str(d.get("kind") or "*").lower()
+                if kind != "*" and kind not in DEFAULT_LIMITS:
+                    return jsonify({"success": False, "error": "unknown kind"}), 400
+                mx = d.get("max_items")
+                if mx is None or int(mx) < 0:
+                    c.execute("DELETE FROM saved_limits WHERE user_id=? AND kind=?", (uid, kind))
+                else:
+                    c.execute("INSERT INTO saved_limits (user_id, kind, max_items) VALUES (?,?,?) ON CONFLICT(user_id, kind) "
+                              "DO UPDATE SET max_items=excluded.max_items", (uid, kind, min(int(mx), 5000)))
+                c.commit()
+            else:
+                try:
+                    uid = int(request.args.get("user_id"))
+                except (TypeError, ValueError):
+                    return jsonify({"success": False, "error": "user_id required"}), 400
+            counts = {k: c.execute("SELECT COUNT(*) FROM saved_beneficiaries WHERE user_id=? AND kind=?", (uid, k)).fetchone()[0]
+                      for k in DEFAULT_LIMITS}
+            return jsonify({"success": True, "user_id": uid, "limits": {k: limit_for(uid, k) for k in DEFAULT_LIMITS}, "counts": counts})
+
     start_renewal_loop()
+    start_sweep_loop()
     app.register_blueprint(sv_bp)
     start_engagement_loop()
