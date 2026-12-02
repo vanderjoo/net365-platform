@@ -7,8 +7,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <meta name="apple-mobile-web-app-title" content="Net365" />
 <meta name="theme-color" content="#F3F6FB" />
-<title>Net365 — Recharge, Gift Cards, Wallet</title>
-<meta name="description" content="Recharge airtime, buy gift cards, schedule payments and manage your Net365 wallet." />
+<title>Net365 — Recharge, Bills, Wallet</title>
+<meta name="description" content="Recharge airtime, schedule payments and manage your Net365 wallet." />
 
 <!--
 NET365 MOBILE v5 — light fintech redesign
@@ -962,7 +962,7 @@ select.input{appearance:none;-webkit-appearance:none;
     <div class="greet">
       <small id="greetHello">Good morning</small>
       <h1 id="greetName">Welcome to Net365</h1>
-      <p>Recharge, gift cards, bills and your wallet — all in one app.</p>
+      <p>Recharge, bills and your wallet — all in one app.</p>
     </div>
 
     <div class="verify-banner" id="verifyBanner" role="status">
@@ -1002,7 +1002,6 @@ select.input{appearance:none;-webkit-appearance:none;
     <div class="tile-row">
       <button class="tile" onclick="showView('recharge')"><span class="ico c-blue"><i class="fas fa-mobile-screen-button"></i></span><b>Airtime</b><small>Recharge</small></button>
       <button class="tile" onclick="Net365Hub.open('data')"><span class="ico c-green"><i class="fas fa-globe"></i></span><b>Data</b><small>Buy data</small></button>
-      <button class="tile" onclick="window.location.href='/giftcards'"><span class="ico c-orange"><i class="fas fa-gift"></i></span><b>Gift Cards</b><small>Buy now</small></button>
       <button class="tile" onclick="Net365Hub.open()"><span class="ico c-purple"><i class="fas fa-lightbulb"></i></span><b>Bills</b><small>Pay bills</small></button>
     </div>
 
@@ -1010,7 +1009,6 @@ select.input{appearance:none;-webkit-appearance:none;
     <div class="section-title">Quick Services</div>
     <div class="svc-grid">
       <button class="svc" onclick="showView('recharge')"><span class="ico c-blue"><i class="fas fa-mobile-screen-button"></i></span><span class="t"><b>Airtime</b><small>Top up any network</small></span></button>
-      <button class="svc" onclick="window.location.href='/giftcards'"><span class="ico c-orange"><i class="fas fa-gift"></i></span><span class="t"><b>Gift Cards</b><small>Netflix, Spotify &amp; more</small></span></button>
       <button class="svc" onclick="window.location.href='/scheduler'"><span class="ico c-teal"><i class="fas fa-calendar-check"></i></span><span class="t"><b>Scheduled</b><small>Auto-pay &amp; reminders</small></span></button>
       <button class="svc" onclick="openRewards()"><span class="ico c-pink"><i class="fas fa-star"></i></span><span class="t"><b>Rewards</b><small>Refer &amp; earn</small></span></button>
       <button class="svc" onclick="Net365Hub.open('electricity')"><span class="ico c-purple"><i class="fas fa-bolt"></i></span><span class="t"><b>Electricity</b><small>Prepaid &amp; postpaid</small></span></button>
@@ -1046,6 +1044,7 @@ select.input{appearance:none;-webkit-appearance:none;
           <i class="fas fa-phone"></i>
           <input type="tel" id="phoneInput" class="phone-input" placeholder="08012345678" autocomplete="tel" inputmode="tel" oninput="onPhoneInput()" />
           <span class="n365-check" id="n365PhoneCheck"><i class="fas fa-check"></i></span>
+          <button type="button" onclick="net365PickPhoneContact()" aria-label="Pick from contacts" title="Pick from contacts" style="border:0;background:transparent;font-size:18px;cursor:pointer;padding:0 6px"><i class="fas fa-address-book"></i></button>
         </div>
       </div>
 
@@ -1116,6 +1115,8 @@ select.input{appearance:none;-webkit-appearance:none;
         <button class="pm-btn" data-method="paystack" onclick="selectPM('paystack')"><span class="pm-icon"><i class="fas fa-bolt"></i></span>Paystack<small>NGN</small></button>
         <button class="pm-btn" data-method="stripe" onclick="selectPM('stripe')"><span class="pm-icon"><i class="fas fa-credit-card"></i></span>Card<small>Stripe</small></button>
         <button class="pm-btn" data-method="flutterwave" onclick="selectPM('flutterwave')"><span class="pm-icon"><i class="fas fa-water"></i></span>Flutterwave<small>Africa</small></button>
+        <button class="pm-btn" id="opayPmBtn" data-method="opay" onclick="selectPM('opay')" style="display:none"><span class="pm-icon"><i class="fas fa-mobile-screen-button"></i></span>OPay<small>NGN</small></button>
+        <button class="pm-btn" id="monnifyPmBtn" data-method="monnify" onclick="selectPM('monnify')" style="display:none"><span class="pm-icon"><i class="fas fa-building-columns"></i></span>Monnify<small>NGN</small></button>
         <button class="pm-btn" data-method="wallet" onclick="selectPM('wallet')"><span class="pm-icon"><i class="fas fa-wallet"></i></span>Wallet<small id="walletSub">Sign in</small></button>
       </div>
 
@@ -1193,7 +1194,7 @@ select.input{appearance:none;-webkit-appearance:none;
     <div id="utilitiesSoon" class="coming" style="display:none">
       <div class="ico c-purple"><i class="fas fa-lightbulb"></i></div>
       <h2>Bill payments are coming soon</h2>
-      <p>Electricity and cable TV are being upgraded. Airtime recharge, gift cards and your wallet are fully available now.</p>
+      <p>Electricity and cable TV are being upgraded. Airtime recharge and your wallet are fully available now.</p>
       <button class="btn-hero inline" style="margin-top:18px" onclick="showView('recharge')"><i class="fas fa-mobile-screen-button"></i> Recharge airtime</button>
     </div>
     <div id="utilitiesLive">
@@ -1241,7 +1242,7 @@ select.input{appearance:none;-webkit-appearance:none;
     </div>
     <div class="user-menu-list">
       <button class="um-item" onclick="closeSheet('supportSheet'); openLiveChat();"><i class="fas fa-comments"></i> Live chat</button>
-      <button class="um-item" onclick="closeSheet('supportSheet'); window.location.href='mailto:support@net365co.com?subject=Net365%20Support';"><i class="fas fa-envelope"></i> Email support</button>
+      <button class="um-item" onclick="closeSheet('supportSheet'); window.location.href='mailto:info@net365co.com?subject=Net365%20Support';"><i class="fas fa-envelope"></i> Email support</button>
       <button class="um-item" onclick="closeSheet('supportSheet'); window.open('https://wa.me/2348150450890','_blank');"><i class="fab fa-whatsapp"></i> WhatsApp</button>
     </div>
   </div>
@@ -1325,6 +1326,22 @@ select.input{appearance:none;-webkit-appearance:none;
       <div class="amount-wrap"><span class="amount-symbol" id="addMoneySymbol">₦</span><input type="tel" id="addMoneyAmount" class="amount-input" placeholder="0" inputmode="decimal" /></div>
     </div>
     <button class="btn-hero" onclick="submitAddMoney()"><span id="addMoneyBtnLabel">Continue to checkout</span><span class="btn-hint">You'll be taken to the payment gateway</span></button>
+  </div>
+</div>
+
+<!-- ============ SEND MONEY (shown only when the server allows transfers) ============ -->
+<div class="sheet-backdrop" id="transferModal" onclick="if(event.target===this) closeSheet('transferModal')">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="transferTitle">
+    <div class="sheet-handle"></div>
+    <div class="sheet-relative">
+      <button class="sheet-close" onclick="closeSheet('transferModal')" aria-label="Close"><i class="fas fa-times"></i></button>
+      <div class="sheet-title" id="transferTitle">Send money</div>
+      <div class="sheet-sub">Send naira from your wallet to another Net365 user.</div>
+    </div>
+    <div class="field"><label class="field-label" for="transferRecipient">Recipient email or phone</label><input id="transferRecipient" class="input" placeholder="user@email.com or 0801..." autocomplete="off"></div>
+    <div class="field"><label class="field-label" for="transferAmount">Amount (₦)</label><div class="amount-wrap"><span class="amount-symbol">₦</span><input type="tel" id="transferAmount" class="amount-input" placeholder="0" inputmode="decimal"></div></div>
+    <div class="field"><label class="field-label" for="transferNote">Note (optional)</label><input id="transferNote" class="input" placeholder="What's this for?"></div>
+    <button class="btn-hero" id="transferBtn" onclick="submitTransfer()"><span>Send money</span></button>
   </div>
 </div>
 
@@ -1428,9 +1445,10 @@ select.input{appearance:none;-webkit-appearance:none;
       <button class="um-item" onclick="closeSheet('userMenuModal'); showView('transactions');"><i class="fas fa-list"></i> Transaction history</button>
       <button class="um-item" onclick="closeSheet('userMenuModal'); openRewards();"><i class="fas fa-star"></i> Rewards &amp; referrals</button>
       <button class="um-item" onclick="closeSheet('userMenuModal'); window.location.href='/scheduler';"><i class="fas fa-calendar-check"></i> Scheduled payments</button>
-      <button class="um-item" onclick="closeSheet('userMenuModal'); window.location.href='/giftcards';"><i class="fas fa-gift"></i> Gift cards</button>
       <button class="um-item" onclick="closeSheet('userMenuModal'); window.location.href='/business';"><i class="fas fa-briefcase"></i> Business tools</button>
       <button class="um-item" onclick="closeSheet('userMenuModal'); window.location.href='/?full=1';"><i class="fas fa-desktop"></i> Full platform</button>
+      <button class="um-item" onclick="closeSheet('userMenuModal'); window.location.href='/contact';"><i class="fas fa-address-card"></i> Contact us</button>
+      <div style="padding:10px 16px 4px;font-size:11.5px;opacity:.75;line-height:1.5">NET365 COMMUNICATIONS LTD · RC 9136328<br>40, Omoalade Alaafin Street, Pedro, Lagos<br>08036939103, 08150450890 · info@net365co.com</div>
       <button class="um-item danger" id="umLogout" style="display:none" onclick="doLogout()"><i class="fas fa-right-from-bracket"></i> Sign out</button>
     </div>
   </div>
@@ -2024,7 +2042,16 @@ function updatePayButton(){
 // ============================================================
 // PAYMENT METHOD
 // ============================================================
+// "OPay" stays hidden until the server says it is switched on and configured (OPAY_ENABLED).
+window.addEventListener('load', function(){
+  fetch(API_BASE + '/payment/methods', {headers:{'Accept':'application/json'}})
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(d){ var b = document.getElementById('opayPmBtn'); if (d && d.opay && b) b.style.display = ''; var m = document.getElementById('monnifyPmBtn'); if (d && d.monnify && m) m.style.display = ''; })
+    .catch(function(){});
+});
+
 function selectPM(method){
+  if ((method === 'opay' || method === 'monnify') && currentCurrency && currentCurrency !== 'NGN'){ toast('This option is for Nigerian Naira payments only', 'warning'); return; }
   selectedPaymentMethod = method;
   document.querySelectorAll('.pm-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.method === method);
@@ -2055,7 +2082,7 @@ function openPaymentModal(){
   document.getElementById('modalAirtime').textContent = `${currentSymbol}${amt.toFixed(2)}`;
   document.getElementById('modalFee').textContent = `${currentSymbol}${fee.toFixed(2)}`;
   document.getElementById('modalTotal').textContent = `${currentSymbol}${total.toFixed(2)}`;
-  const providerNames = {paystack:'Paystack',stripe:'Stripe',flutterwave:'Flutterwave',wallet:'Net365 Wallet'};
+  const providerNames = {paystack:'Paystack',opay:'OPay',monnify:'Monnify',stripe:'Stripe',flutterwave:'Flutterwave',wallet:'Net365 Wallet'};
   document.getElementById('modalProvider').textContent = providerNames[selectedPaymentMethod] || selectedPaymentMethod;
   document.getElementById('modalStatus').textContent = '';
 
@@ -2503,7 +2530,7 @@ async function submitAddMoney(){
       method:'POST',
       credentials:'include',
       headers:{'Content-Type':'application/json','Accept':'application/json'},
-      body:JSON.stringify({ amount, currency, return_url: window.location.origin + '/payment/success' })
+      body:JSON.stringify({ amount, currency, gateway: (window.N365_FUND_GW ? window.N365_FUND_GW() : undefined), return_url: window.location.origin + '/payment/success' })
     });
     const data = await res.json();
     if (!data.success) throw new Error(data.error || 'Could not initialize funding');
@@ -2521,7 +2548,27 @@ document.getElementById('addMoneyCurrency')?.addEventListener('change', function
 });
 
 // Wallet-to-wallet transfers are disabled and removed from the app.
-async function submitTransfer(){ toast('Transfers are not available','info'); }
+async function submitTransfer(){
+  if (!currentUser){ toast('Please sign in first','warning'); openSheet('authModal'); return; }
+  const rec = (document.getElementById('transferRecipient').value || '').trim();
+  const amount = parseFloat(document.getElementById('transferAmount').value);
+  const note = (document.getElementById('transferNote').value || '').trim() || 'Wallet transfer';
+  if (!rec){ toast('Enter the recipient email or phone','warning'); return; }
+  if (!amount || amount <= 0){ toast('Enter a valid amount','warning'); return; }
+  const btn = document.getElementById('transferBtn'); btn.disabled = true;
+  try{
+    const url = rec.includes('@') ? '/api/auth/user/by-email?email=' + encodeURIComponent(rec) : '/api/auth/user/by-phone?phone=' + encodeURIComponent(rec);
+    const u = await (await fetch(url, {credentials:'include'})).json();
+    if (!u.success || !u.user){ toast('User not found','error'); return; }
+    const res = await fetch('/api/wallet/transfer', { method:'POST', credentials:'include', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ to_user_id: u.user.id, amount, description: note, currency: 'NGN' }) });
+    const d = await res.json();
+    if (!d.success) throw new Error(d.error || 'Transfer failed');
+    toast('Sent successfully','success'); closeSheet('transferModal');
+    try { if (typeof loadDashboard === 'function') loadDashboard(); } catch(e){}
+  } catch(e){ toast(e.message || 'Transfer failed','error'); }
+  finally { btn.disabled = false; }
+}
 
 // ============================================================
 // REFERRAL
@@ -3769,7 +3816,7 @@ document.addEventListener('DOMContentLoaded', () => {
     var nb = el('button', 'go', 'Report a problem'); nb.addEventListener('click', form); body.appendChild(nb);
     var box = el('div'); body.appendChild(box);
     api('/api/support/tickets').then(function (r) {
-      if (r.status === 401) { box.appendChild(el('p', 'm', 'Please sign in to see your reports. You can also email support@net365co.com.')); nb.disabled = true; return; }
+      if (r.status === 401) { box.appendChild(el('p', 'm', 'Please sign in to see your reports. You can also email info@net365co.com.')); nb.disabled = true; return; }
       var ts = (r.data && r.data.tickets) || [];
       setBadge(r.data && r.data.waiting_for_you || 0);
       if (!ts.length) { box.appendChild(el('p', 'm', 'You have no reports yet.')); return; }
@@ -3938,9 +3985,17 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function payNow(btn, errEl, path, body) {
     if (S.busy) return; S.busy = true; btn.disabled = true; var old = btn.textContent; btn.textContent = 'Preparing payment...'; errEl.style.display = 'none';
+    if (!body.gateway && S.gw && S.gw !== 'paystack') body.gateway = S.gw;
+    if (window.__net365FeeAck != null) body.fee_ack = window.__net365FeeAck;
     post(path, body).then(function (r) {
       S.busy = false;
       if (needSignIn(r)) return;
+      if (r.status === 409 && r.data && r.data.code === 'FEE_CONFIRM') {
+        window.__net365FeeAck = r.data.fee; btn.disabled = false;
+        var _tot = Number(r.data.total).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        btn.textContent = 'Confirm and pay \u20a6' + _tot;
+        showErr(errEl, 'A service fee of \u20a6' + Number(r.data.fee).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' is added. You will pay \u20a6' + _tot + ' in total. Tap the button again to confirm.'); return;
+      }
       if (r.status === 409 && r.data && r.data.code === 'NETWORK_MISMATCH') {
         btn.disabled = false; btn.textContent = old;
         if (window.confirm('\u26a0\ufe0f ' + r.data.error + '\n\nPress OK to continue with ' + r.data.chosen + ', or Cancel to change the network.')) { body.confirm_network = true; return payNow(btn, errEl, path, body); }
@@ -3965,6 +4020,30 @@ document.addEventListener('DOMContentLoaded', () => {
     add(l1, el('span', 'm', 'Receipt email'), sumE); add(l2, el('span', 'm', 'Phone number'), sumP);
     add(edit, field('Receipt email', email), field('Phone number', phone));
     add(box, l1, l2, chg, edit);
+    /* Payment options: Paystack always; OPay and Monnify only when the admin has switched them on. */
+    var gwBox = el('div', 'ln'); gwBox.style.cssText = 'flex-wrap:wrap;gap:6px;display:none'; add(gwBox, el('span', 'm', 'Pay with'));
+    var GWS = [['paystack', 'Card / Paystack'], ['opay', 'OPay'], ['monnify', 'Monnify']], gwBtns = {};
+    S.gw = S.gw || 'paystack';
+    function gwPaint() { Object.keys(gwBtns).forEach(function (k) { var on = S.gw === k; gwBtns[k].style.cssText = 'padding:6px 10px;border-radius:8px;cursor:pointer;font-size:13px;border:1px solid ' + (on ? '#2563eb' : '#cbd5e1') + ';background:' + (on ? '#2563eb' : 'transparent') + ';color:' + (on ? '#fff' : 'inherit'); }); }
+    GWS.forEach(function (g) { var b = el('button', null, g[1]); b.type = 'button'; b.style.display = g[0] === 'paystack' || g[0] === 'monnify' && false ? '' : 'none'; b.addEventListener('click', function () { S.gw = g[0]; gwPaint(); }); gwBtns[g[0]] = b; gwBox.appendChild(b); });
+    gwPaint(); add(box, gwBox);
+    try { fetch('/api/payment/methods', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) {
+      var off = (d && d.off) || [];
+      if (d && d.opay) gwBtns.opay.style.display = ''; if (d && d.monnify) gwBtns.monnify.style.display = '';
+      off.forEach(function (n) { if (gwBtns[n]) gwBtns[n].style.display = 'none'; });
+      ((d && d.order) || []).slice().reverse().forEach(function (n) { if (gwBtns[n]) gwBox.insertBefore(gwBtns[n], gwBox.children[1] || null); });
+      var vis = Object.keys(gwBtns).filter(function (k) { return gwBtns[k].style.display !== 'none'; });
+      if (!vis.length) vis = ['paystack'];
+      S.gw = vis.indexOf(S.gw) >= 0 ? S.gw : vis[0];
+      gwPaint();
+      if (vis.length < 2) return;
+      gwBox.style.display = 'flex';
+      return fetch('/api/payment/preferred', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (p) {
+        var m = p && p.method, b = m && gwBtns[m];
+        if (b && b.style.display !== 'none') { gwBox.insertBefore(b, gwBox.children[1]); var t = el('small', null, ' · last used'); t.style.opacity = '.8'; b.appendChild(t); S.gw = m; }
+        gwPaint();
+      });
+    }).catch(function () {}); } catch (e) { /* Paystack only */ }
     function fill() { phone.value = phone.value || userPhone(); email.value = email.value || userEmail(); show(); }
     function show() { sumE.textContent = email.value || 'Not set'; sumP.textContent = phone.value || 'Not set'; if (!email.value || !phone.value) open(true); }
     function open(on) { edit.style.display = on ? 'block' : 'none'; chg.style.display = on ? 'none' : ''; }
@@ -4032,6 +4111,34 @@ document.addEventListener('DOMContentLoaded', () => {
       q.addEventListener('input', draw); draw();
     }).catch(function () { screen('Electricity', home); add(S.body, el('p', null, 'No connection. Please try again.')); });
   }
+  /* Net365 "My saved" picker: the customer's own saved numbers, meters and smartcards as one-tap chips (nothing to retype). */
+  var __svItems = null;
+  function savedPicker(kind, match, onPick) {
+    var box = document.createElement('div'); box.style.cssText = 'margin:0 0 12px';
+    function draw(items) {
+      items = (items || []).filter(function (i) { return i.kind === kind && (!match || match(i)); });
+      if (!items.length) return;
+      var t = document.createElement('div'); t.textContent = 'Your saved'; t.style.cssText = 'font-size:12px;opacity:.7;margin:0 0 6px'; box.appendChild(t);
+      var row = document.createElement('div'); row.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap'; box.appendChild(row);
+      items.slice(0, 5).forEach(function (i) {
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = '⭐ ' + String(i.label || i.masked || '').slice(0, 34);
+        b.style.cssText = 'border:1px solid rgba(128,128,128,.45);background:transparent;color:inherit;border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer';
+        b.addEventListener('click', function () { onPick(i); }); row.appendChild(b);
+      });
+      if (items.length > 5) {
+        var sel = document.createElement('select'); sel.style.cssText = 'margin-top:8px;max-width:100%;padding:6px;border-radius:8px';
+        var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'More saved (' + (items.length - 5) + ')...'; sel.appendChild(o0);
+        items.slice(5).forEach(function (i, k) { var o = document.createElement('option'); o.value = String(k + 5); o.textContent = String(i.label || i.masked || ''); sel.appendChild(o); });
+        sel.addEventListener('change', function () { if (sel.value !== '') onPick(items[Number(sel.value)]); sel.value = ''; });
+        box.appendChild(sel);
+      }
+    }
+    (__svItems ? Promise.resolve(__svItems) : fetch('/api/saved/recipients', { credentials: 'include', headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { __svItems = (j && j.items) || []; return __svItems; }))
+      .then(draw).catch(function () {});
+    return box;
+  }
+
   function elecForm(d) {
     screen(d.name, elecList);
     var verified = false;
@@ -4039,7 +4146,7 @@ document.addEventListener('DOMContentLoaded', () => {
     amount.min = '0'; amount.inputMode = 'numeric';
     var info = el('div'), err = errBox(), checkBtn = el('button', 'sec', 'Check meter'), payBtn = el('button', 'go', 'Pay'); payBtn.disabled = true;
     function reset() { verified = false; payBtn.disabled = true; while (info.firstChild) info.removeChild(info.firstChild); }
-    add(S.body, field('Meter type', meterType), field('Meter number', meter), field('Amount', amount), checkBtn, info, contact.node, payBtn, err);
+    add(S.body, savedPicker('electricity', function (i) { return !i.product || i.product === d.key; }, function (i) { if (i.meter_type) meterType.value = i.meter_type; meter.value = i.target; if (i.last_amount) { amount.value = i.last_amount; amount.dispatchEvent(new Event('input')); } reset(); checkBtn.click(); }), field('Meter type', meterType), field('Meter number', meter), field('Amount', amount), checkBtn, info, contact.node, payBtn, err);
     [meterType, meter].forEach(function (x) { x.addEventListener('input', reset); x.addEventListener('change', reset); });
     var min = 500;
     function upd() { var v = Number(amount.value); payBtn.textContent = v > 0 ? 'Pay ' + money(v) : 'Pay'; payBtn.disabled = !(verified && v >= min); }
@@ -4091,7 +4198,7 @@ document.addEventListener('DOMContentLoaded', () => {
     var acct = textInput('text', 'Smartcard / IUC number', 16), contact = contactBlock();
     var payBtn = el('button', 'go', 'Pay ' + money(plan.price)), chk = el('button', 'sec', 'Check smartcard'); payBtn.disabled = card;
     add(S.body, el('p', null, plan.name + ' - ' + money(plan.price)));
-    if (card) { add(S.body, field('Smartcard number', acct), chk, info); acct.addEventListener('input', function () { verified = false; payBtn.disabled = true; while (info.firstChild) info.removeChild(info.firstChild); }); }
+    if (card) { add(S.body, savedPicker('tv', function (i) { return !i.product || i.product === prod[0]; }, function (i) { acct.value = i.target; acct.dispatchEvent(new Event('input')); chk.click(); }), field('Smartcard number', acct), chk, info); acct.addEventListener('input', function () { verified = false; payBtn.disabled = true; while (info.firstChild) info.removeChild(info.firstChild); }); }
     add(S.body, contact.node, payBtn, err);
     chk.addEventListener('click', function () {
       err.style.display = 'none'; chk.disabled = true; chk.textContent = 'Checking...';
@@ -4108,7 +4215,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function dataForm(net, plan) {
     screen(net[1] + ' data', function () { dataNetworks(); });
     var phone = textInput('tel', '08012345678', 15), contact = contactBlock(), err = errBox(), payBtn = el('button', 'go', 'Pay ' + money(plan.price)); phone.value = userPhone();
-    add(S.body, el('p', null, plan.name + ' - ' + money(plan.price)), field('Number to credit with data', phone), contact.node, payBtn, err);
+    add(S.body, el('p', null, plan.name + ' - ' + money(plan.price)), savedPicker('data', function (i) { return !i.product || i.product === net[0]; }, function (i) { phone.value = '0' + String(i.target || '').replace(/^\+?234/, '').replace(/^0/, ''); phone.dispatchEvent(new Event('input')); }), field('Number to credit with data', phone), contact.node, payBtn, err);
     loadContact().then(function () { if (!phone.value) phone.value = userPhone(); });
     payBtn.addEventListener('click', function () { var bad = contact.check(); if (bad) { showErr(err, bad); return; } payNow(payBtn, err, '/api/services/checkout', { service: 'data', product: net[0], variation_code: plan.code, phone: phone.value || contact.phone(), email: contact.email() }); });
   }
@@ -4171,19 +4278,46 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  /* Visitors from outside Nigeria: electricity, TV, data and exam pins only work for meters, smartcards and numbers in Nigeria,
+     so ask before showing them. Display only, never a block: many customers abroad pay these for family at home. */
+  function ngOk() { try { return localStorage.getItem('n365_ng_ok') === '1'; } catch (e) { return false; } }
+  function setNgOk() { try { localStorage.setItem('n365_ng_ok', '1'); } catch (e) { } }
+  function needsGate() { var v = S.cfg && S.cfg.visitor; return !!(v && v.international && !ngOk()); }
+  function gate(svc, pre) {
+    var v = S.cfg.visitor;
+    screen('Bills & Services', null);
+    add(S.body, el('p', null, 'You seem to be in ' + (v.name || v.country) + '.'),
+      el('p', 'm', 'Electricity, cable TV, data and exam pins only work for meters, smartcards and numbers in Nigeria. Are you paying for someone in Nigeria?'));
+    var yes = el('button', 'go', 'Yes, in Nigeria'), no = el('button', 'sec', 'No, show my options'), me = el('button', 'sec', "I'm in Nigeria");
+    yes.addEventListener('click', function () { setNgOk(); if (svc) go(svc, pre); else home(); });
+    no.addEventListener('click', function () { close(); });
+    me.addEventListener('click', function () { setNgOk(); try { localStorage.setItem('n365_country', 'NG'); } catch (e) { } S.cfg = null; loadCfg().then(function () { if (svc) go(svc, pre); else home(); }); });
+    add(S.body, yes, no, me);
+  }
   /* ---------------------------------------------------------------- entry points */
   function loadCfg() {
     if (S.cfg) return Promise.resolve(S.cfg);
-    return api('/api/hub/config').then(function (r) { if (r.ok && r.data.success) S.cfg = r.data; return S.cfg; }).catch(function () { return null; });
+    var cc = ''; try { cc = localStorage.getItem('n365_country') || ''; } catch (e) { }
+    return api('/api/hub/config' + (cc ? '?country=' + encodeURIComponent(cc) : '')).then(function (r) { if (r.ok && r.data.success) S.cfg = r.data; return S.cfg; }).catch(function () { return null; });
   }
   function open(svc) {
     build(); S.root.classList.add('on'); screen('Bills & Services', null); add(S.body, el('p', 'm', 'Loading...')); loadContact();
     loadCfg().then(function (cfg) {
       if (!cfg) { screen('Bills & Services', null); add(S.body, el('p', null, 'Could not load services. Please check your connection and try again.')); return; }
-      if (svc) go(svc); else home();
+      if (needsGate()) gate(svc); else if (svc) go(svc); else home();
     });
   }
   /* Elements marked data-hub="insurance" (etc.) stay hidden until that service is switched on. */
+  /* Any icon, card or button that opens a service (onclick="Net365Hub.open('data')" and so on) is hidden while that service is OFF,
+     so the admin switch removes it from the home screen too, including items added to the page later. */
+  function hideOff() {
+    var sv = S.cfg && S.cfg.services; if (!sv) return;
+    Array.prototype.forEach.call(document.querySelectorAll('[onclick*="Net365Hub.open("]'), function (n) {
+      var m = /Net365Hub\.open\('([a-z]+)'/.exec(n.getAttribute('onclick') || '');
+      if (m && sv[m[1]] === 'off') n.style.display = 'none';
+    });
+  }
+  var _hideTimer = null;
   function revealTiles() {
     loadCfg().then(function (cfg) {
       if (!cfg) return;
@@ -4191,6 +4325,11 @@ document.addEventListener('DOMContentLoaded', () => {
         var st = cfg.services[n.getAttribute('data-hub')];
         if (st && st !== 'off') n.style.display = '';
       });
+      hideOff();
+      try {
+        new MutationObserver(function () { clearTimeout(_hideTimer); _hideTimer = setTimeout(hideOff, 150); })
+          .observe(document.body, { childList: true, subtree: true });
+      } catch (e) { }
     });
   }
   window.Net365Hub = { open: open, reveal: revealTiles };
@@ -4453,7 +4592,7 @@ body.pg.pg-light #n365h .i,body.pg.pg-light #n365h select,body.pg.pg-light #n365
     if (a === 'proceed') CTX.proceed();
     else if (a === 'open') CTX.open(x || 'airtime', cur.code);
     else if (a === 'gift') CTX.open('giftcards', cur.code);
-    else if (a === 'here') { CTX.reply('Okay. I will use <b>' + esc(name(cur.code)) + '</b> for what you ask next. Try “mobile data” or “gift cards”.'); }
+    else if (a === 'here') { CTX.reply('Okay. I will use <b>' + esc(name(cur.code)) + '</b> for what you ask next. Try “mobile data” or “airtime”.'); }
     else if (a === 'country') { set(x); CTX.reply('Location set to <b>' + esc(name(x)) + '</b>.'); }
   });
   (function () {
@@ -4473,14 +4612,14 @@ body.pg.pg-light #n365h .i,body.pg.pg-light #n365h select,body.pg.pg-light #n365
       if (shown.length) {
         html += '<div class="ng-note">Providers Net365 can top up in ' + esc(name(cc)) + (hasData ? ' (cyan ones also sell data bundles)' : '') + ':</div><div class="ng-ops">' + shown.map(function (o) { return '<span' + (o.data ? ' class="d"' : '') + '>' + esc(o.name) + '</span>'; }).join('') + '</div>';
         html += '<span class="ng-note">These are mobile networks. Net365 does not list fixed home internet providers for ' + esc(name(cc)) + '.</span>';
-        html += acts([btn('open', 'Recharge a ' + name(cc) + ' number', 'airtime'), btn('gift', 'Gift cards')]);
+        html += acts([btn('open', 'Recharge a ' + name(cc) + ' number', 'airtime')]);
       } else {
-        html += '<span class="ng-note">I could not find any providers for ' + esc(name(cc)) + ' on Net365.</span>' + acts([btn('gift', 'Gift cards')]);
+        html += '<span class="ng-note">I could not find any providers for ' + esc(name(cc)) + ' on Net365.</span>' + '';
       }
       ctx.reply(html);
     }).catch(function () {
       if (seq !== SEQ) return;
-      ctx.reply(intro + '<span class="ng-note">I could not load the provider list just now.</span>' + acts([btn('open', 'Open Recharge', 'airtime'), btn('gift', 'Gift cards')]));
+      ctx.reply(intro + '<span class="ng-note">I could not load the provider list just now.</span>' + acts([btn('open', 'Open Recharge', 'airtime')]));
     });
   }
   var SEQ = 0;
@@ -4508,7 +4647,7 @@ body.pg.pg-light #n365h .i,body.pg.pg-light #n365h select,body.pg.pg-light #n365
     for (var i = 0; i < NG_ONLY.length; i++) {
       if (NG_ONLY[i][1].test(text)) {
         if (ngSignal) return false;
-        ctx.reply('<b>' + esc(NG_ONLY[i][2]) + ' is a Nigerian service.</b> You seem to be in ' + esc(nm) + '. Are you paying for someone in Nigeria?' + acts([btn('proceed', 'Yes, pay in Nigeria'), btn('open', 'Show what I can pay in ' + nm, 'airtime'), btn('gift', 'Gift cards')]));
+        ctx.reply('<b>' + esc(NG_ONLY[i][2]) + ' is a Nigerian service.</b> You seem to be in ' + esc(nm) + '. Are you paying for someone in Nigeria?' + acts([btn('proceed', 'Yes, pay in Nigeria'), btn('open', 'Show what I can pay in ' + nm, 'airtime')]));
         return true;
       }
     }
@@ -4520,9 +4659,9 @@ body.pg.pg-light #n365h .i,body.pg.pg-light #n365h select,body.pg.pg-light #n365
   /* chips that fit the country */
   function chips() {
     return cur.code === 'NG' ? ['Pay electricity', 'Pay Aba Power', 'DStv', 'Buy data', 'Share & Gift', 'What did I spend?']
-      : ['Recharge a phone', 'Mobile data', 'Gift someone', 'Gift cards', 'Pay electricity in Nigeria', 'What did I spend?'];
+      : ['Recharge a phone', 'Mobile data', 'Gift someone', 'Pay electricity in Nigeria', 'What did I spend?'];
   }
-  function placeholder() { return cur.code === 'NG' ? null : 'Try “mobile data”, “gift cards” or “Starlink”…'; }
+  function placeholder() { return cur.code === 'NG' ? null : 'Try “mobile data”, “airtime” or “Starlink”…'; }
 
   /* Location under the Ask box: detected automatically (connection, then timezone and language). The customer only sees
      where we think they are and can correct it; a correction is remembered and "Use my location" goes back to automatic. */
@@ -4635,7 +4774,7 @@ body.pg.pg-light #n365h .i,body.pg.pg-light #n365h select,body.pg.pg-light #n365
   }
   function hubOpen(svc, label) { reply('Opening <b>' + esc(label) + '</b>. You review the price before you pay.'); if (window.Net365Hub) window.Net365Hub.open(svc); else window.location.href = '/utilities?svc=' + svc; }
   function go(url, msg) { reply(msg); setTimeout(function () { window.location.href = url; }, 600); }
-  function geoOpen(kind, cc) { if (kind === 'giftcards') { go('/giftcards', 'Opening <b>Gift Cards</b>.'); return; } if (typeof setManualCountry === 'function') { try { setManualCountry(cc); } catch (e) { } } reply('Opening <b>Recharge</b> for ' + esc(window.Net365Geo.country().name) + '.'); showView('recharge'); }
+  function geoOpen(kind, cc) { if (kind === 'giftcards') { go('/', 'Opening <b>Gift Cards</b>.'); return; } if (typeof setManualCountry === 'function') { try { setManualCountry(cc); } catch (e) { } } reply('Opening <b>Recharge</b> for ' + esc(window.Net365Geo.country().name) + '.'); showView('recharge'); }
   function run(text, skipGeo) {
     text = String(text || '').trim(); if (!text) return;
     if (!skipGeo && window.Net365QA) window.Net365QA.begin(text);
@@ -4652,7 +4791,7 @@ body.pg.pg-light #n365h .i,body.pg.pg-light #n365h select,body.pg.pg-light #n365
       case 'data': hubOpen('data', 'Data'); break;
       case 'education': hubOpen('education', 'Education'); break;
       case 'insurance': hubOpen('insurance', 'Insurance'); break;
-      case 'giftcard': go('/giftcards', 'Opening <b>Gift Cards</b>.'); break;
+      case 'giftcard': go('/', 'Opening <b>Home</b>.'); break;
       case 'airtime': reply('Opening <b>Recharge</b>.'); showView('recharge'); break;
       case 'history': reply(user() && PULSE.loaded ? 'You have spent <b>' + esc(money(PULSE.thisM)) + '</b> on bills this month. Opening your insights.' : 'Opening your insights.'); showView('transactions'); break;
       case 'fund': reply('Opening <b>Add money</b>.'); if (typeof onFundWallet === 'function') onFundWallet(); else showView('wallet'); break;
@@ -5127,7 +5266,7 @@ function mxLoadAcct() {
   var NG_STATES = ['Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta', 'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'FCT Abuja', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi', 'Kogi', 'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau', 'Rivers', 'Sokoto', 'Taraba', 'Yobe', 'Zamfara'];
   /* Usual electricity distribution company by state. A hint only: the meter's own provider is checked before any payment. */
   var DISCO = { 'Lagos': 'Eko or Ikeja Electric', 'FCT Abuja': 'Abuja Electricity', 'Nasarawa': 'Abuja Electricity', 'Niger': 'Abuja Electricity', 'Kogi': 'Abuja Electricity', 'Delta': 'Benin Electricity', 'Edo': 'Benin Electricity', 'Ondo': 'Benin Electricity', 'Ekiti': 'Benin Electricity', 'Rivers': 'Port Harcourt Electricity', 'Bayelsa': 'Port Harcourt Electricity', 'Akwa Ibom': 'Port Harcourt Electricity', 'Cross River': 'Port Harcourt Electricity', 'Enugu': 'Enugu Electricity', 'Anambra': 'Enugu Electricity', 'Imo': 'Enugu Electricity', 'Ebonyi': 'Enugu Electricity', 'Oyo': 'Ibadan Electricity', 'Osun': 'Ibadan Electricity', 'Kwara': 'Ibadan Electricity', 'Kano': 'Kano Electricity', 'Katsina': 'Kano Electricity', 'Jigawa': 'Kano Electricity', 'Kaduna': 'Kaduna Electricity', 'Sokoto': 'Kaduna Electricity', 'Kebbi': 'Kaduna Electricity', 'Zamfara': 'Kaduna Electricity', 'Plateau': 'Jos Electricity', 'Bauchi': 'Jos Electricity', 'Gombe': 'Jos Electricity', 'Benue': 'Jos Electricity', 'Adamawa': 'Yola Electricity', 'Taraba': 'Yola Electricity', 'Borno': 'Yola Electricity', 'Yobe': 'Yola Electricity' };
-  var SVC = [['airtime', 'Airtime'], ['data', 'Data'], ['electricity', 'Electricity'], ['tv', 'Cable TV'], ['giftcards', 'Gift cards']];
+  var SVC = [['airtime', 'Airtime'], ['data', 'Data'], ['electricity', 'Electricity'], ['tv', 'Cable TV']];
   var DIAL = [['+234', 'NG'], ['+233', 'GH'], ['+254', 'KE'], ['+27', 'ZA'], ['+256', 'UG'], ['+255', 'TZ'], ['+237', 'CM'], ['+225', 'CI'], ['+221', 'SN'], ['+250', 'RW'], ['+44', 'GB'], ['+91', 'IN'], ['+61', 'AU'], ['+971', 'AE'], ['+33', 'FR'], ['+49', 'DE'], ['+39', 'IT'], ['+34', 'ES'], ['+31', 'NL'], ['+353', 'IE']];
   var S = { def: null, tab: 'id', me: null, reqs: [], loaded: false, edit: false, made: null, gift: { q: '', results: null, sel: null, ops: null, msg: '' }, request: null, busy: false };
   var root = null, lastFocus = null;
@@ -5288,7 +5427,7 @@ function mxLoadAcct() {
     if (S.unavailable) return unavailable();
     if (!S.me) return '<div class="nss-empty"><b>Create your identity first</b><p>A request tells people where and for whom the recharge is.</p><button type="button" class="nss-btn" data-a="go-id">Create identity</button></div>';
     var cc = S.me.country, c = CUR[cc] || '', made = S.made, out = '';
-    var opts = SVC.filter(function (s) { return (cc === 'NG' || s[0] === 'airtime' || s[0] === 'data' || s[0] === 'giftcards'); }).map(function (s) { return '<option value="' + s[0] + '">' + s[1] + '</option>'; }).join('');
+    var opts = SVC.filter(function (s) { return (cc === 'NG' || s[0] === 'airtime' || s[0] === 'data'); }).map(function (s) { return '<option value="' + s[0] + '">' + s[1] + '</option>'; }).join('');
     out += '<form class="nss-form" data-f="req" autocomplete="off"><h3>Ask for a one-time recharge</h3><p class="nss-sub">Creates a single-use code and QR for <b>' + esc(S.me.name) + '</b> in ' + esc(where(S.me)) + '. It expires in 7 days and you can cancel it any time.</p>' +
       '<div class="nss-grid"><label>Service<select name="service">' + opts + '</select></label><label>Amount' + (c ? ' (' + c + ')' : '') + '<input name="amount" type="number" min="1" step="1" inputmode="numeric" placeholder="2000"></label></div>' +
       '<label class="nss-wide">Note for the payer (optional)<input name="note" maxlength="140" placeholder="Airtime for this week"></label><div class="nss-err" id="nssErr" role="alert"></div>' +
@@ -5344,7 +5483,6 @@ function mxLoadAcct() {
     }
     if (cc === 'NG' && want('electricity')) tiles += '<button type="button" class="nss-svc" data-a="svc" data-s="electricity"><b>Electricity</b><span>' + (DISCO[p.state] ? 'Usually ' + esc(DISCO[p.state]) + ' in ' + esc(p.state) : 'Pick the distribution company') + '. The meter is checked before you pay.</span></button>';
     if (cc === 'NG' && want('tv')) tiles += '<button type="button" class="nss-svc" data-a="svc" data-s="tv"><b>Cable TV</b><span>DStv, GOtv and more</span></button>';
-    if (want('giftcards')) tiles += '<button type="button" class="nss-svc" data-a="svc" data-s="giftcards"><b>Gift cards</b><span>Works from anywhere</span></button>';
     var hint = cur ? '<p class="nss-sub">Services are in <b>' + esc(cur) + '</b>. The rate from your wallet and the final price are shown before you confirm. Bundles and prices come live from the provider for ' + esc(cname(cc)) + '.</p>' : '<p class="nss-sub">Prices come live from the provider for ' + esc(cname(cc)) + ' and are shown before you confirm.</p>';
     return '<section class="nss-person-card"><div><h3>' + esc(p.name) + '</h3><p class="nss-sub">' + esc(where(p)) + (p.network ? ' · ' + esc(p.network) : '') + '</p></div><button type="button" class="nss-btn ghost sm" data-a="clear">Change person</button></section>' + hint +
       '<h3 class="nss-h3">What you can send ' + esc(p.name) + '</h3><div class="nss-svcs">' + tiles + '</div>' +
@@ -5371,7 +5509,7 @@ function mxLoadAcct() {
   /* ---------- hand over to the normal flows ---------- */
   function proceed(svc) {
     var p = S.gift.sel || (S.request && S.request.beneficiary); if (!p && svc !== 'giftcards') return;
-    if (svc === 'giftcards') { close(); window.location.href = '/giftcards'; return; }
+    if (svc === 'giftcards') { close(); window.location.href = '/'; return; }
     if (svc === 'electricity' || svc === 'tv' || svc === 'education') {
       close(); toast('Enter the meter or smartcard number. You confirm the price before paying.', 'info');
       if (window.Net365Hub && window.Net365Hub.open) window.Net365Hub.open(svc); else window.location.href = '/utilities?svc=' + svc; return;
@@ -5595,7 +5733,7 @@ var MXV=[
     tx:['See my transactions',function(){ showView('transactions'); }], help:['Contact support',function(){ openSheet('supportSheet'); }], wallet:['Open my wallet',function(){ showView('wallet'); }],
     profile:['Open my profile',function(){ showProfile(); }], settings:['Open my profile',function(){ showProfile(); }], bulk:['Bulk recharge','@/?full=1'], refer:['Referrals',function(){ openRewards(); }],
     login:['Sign in',function(){ onAvatarTap(); }], sync:['Refresh my balance',function(){ nxSyncBalance(true).then(function(){ toast('Balance refreshed','success'); }); }],
-    sched:['Scheduled payments','@/scheduler'], bots:['Pay by chat','@/bots?src=qa'], gift:['Gift cards','@/giftcards'], recharge:['Recharge a number',function(){ showView('recharge'); }], util:['Pay bills',function(){ if(window.Net365Hub) Net365Hub.open(); else showView('utilities'); }]
+    sched:['Scheduled payments','@/scheduler'], bots:['Pay by chat','@/bots?src=qa'], recharge:['Recharge a number',function(){ showView('recharge'); }], util:['Pay bills',function(){ if(window.Net365Hub) Net365Hub.open(); else showView('utilities'); }]
   };
   var Q=[
     ['paid', /(paid|debited|deducted|charged|money (?:gone|left)).*(not|no|never|didn'?t|nothing).*(receiv|arriv|deliver|get|got|credit|show|come|came)|nothing (came|arrived|was received|was delivered)|(paid|debited|deducted|charged).*(but|yet)|(not|never|didn'?t|haven'?t).*(receiv|arriv|deliver|credit).*(airtime|data|token|value|bill|recharge)|(airtime|data|token|recharge).*(not|never|hasn'?t|didn'?t).*(arriv|deliver|come|received|credit)|\bpending\b|still processing/i,
@@ -5641,7 +5779,7 @@ var MXV=[
     ['countries', /which countries|what countries|countries do you|where (do|can) you (work|operate)|international|send.*(ghana|kenya|uganda|india|philippines)/i,
       'Where Net365 works','Net365 tops up mobile networks in many countries. Use the location shown under this box and the list of providers for that country appears when you ask for mobile data or a recharge there.',['recharge','gift']],
     ['what', /what (is|does) net365|what can (i|you) (do|pay|buy)|what do you (do|sell|offer)|services/i,
-      'What you can do here','Buy <b>airtime and data</b>, pay <b>electricity</b> and <b>cable TV</b>, buy gift cards, set up repeat payments, and recharge many numbers at once. You can also do it all by chat on WhatsApp or Telegram.',['recharge','util','bots']]
+      'What you can do here','Buy <b>airtime and data</b>, pay <b>electricity</b> and <b>cable TV</b>, set up repeat payments, and recharge many numbers at once. You can also do it all by chat on WhatsApp or Telegram.',['recharge','util','bots']]
   ];
   var CHIPS=[['Paid but nothing arrived','my airtime was not received but I was debited'],['Where is my token?','where is my electricity token'],['I used the wrong number','I sent it to the wrong number'],['Refund','how do I get a refund'],['Balance looks wrong','my balance does not match'],['Talk to support','talk to support']];
   function build(q){
@@ -5770,7 +5908,133 @@ var MXV=[
   function mark(){ try { var p = location.pathname.replace(/\/+$/, '') || '/'; localStorage.setItem('n365_return', JSON.stringify({ to: p, t: Date.now() })); } catch (e) {} }
   window.addEventListener('beforeunload', mark); window.addEventListener('pagehide', mark);
 })();
+
+/* Pick a number from the phone's address book (Android Chrome and other browsers with the Contact Picker API).
+   Elsewhere the button falls back to the existing contact list / import. Google or other online address books are not read. */
+async function net365PickPhoneContact(fallback) {
+  try {
+    if (navigator.contacts && navigator.contacts.select) {
+      const picked = await navigator.contacts.select(['name', 'tel'], { multiple: false });
+      const tel = picked && picked[0] && picked[0].tel && picked[0].tel[0];
+      if (tel) {
+        var v = String(tel).replace(/[\s\-()]/g, '');
+        if (/^\+?234/.test(v)) v = '0' + v.replace(/^\+?234/, '');
+        var inp = document.getElementById('phoneInput'); inp.value = v;
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        if (typeof onPhoneInput === 'function') onPhoneInput();
+      }
+      return;
+    }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  if (typeof fallback === 'function') fallback();
+  else if (typeof showToast === 'function') showToast('Your browser cannot open the address book. Type the number, or use Chrome on Android.', 'info');
+}
 </script>
 
+
+<script>
+/* Wallet funding: choose Paystack, OPay or Monnify for Naira wallets; Send money link when the server allows transfers. */
+(function(){
+  var gw = null, meths = null;
+  window.N365_FUND_GW = function(){ var c = document.getElementById('addMoneyCurrency'); return (c && c.value !== 'NGN') ? undefined : gw; };
+  var L = { paystack: 'Card / bank', opay: 'OPay', monnify: 'Monnify' };
+  function render(){
+    var modal = document.getElementById('addMoneyModal'); if (!modal) return;
+    var row = document.getElementById('fundGwRow');
+    if (!row) { row = document.createElement('div'); row.id = 'fundGwRow'; row.className = 'field';
+      var amt = modal.querySelector('.amount-wrap'); if (!amt) return; amt.parentNode.parentNode.insertBefore(row, amt.parentNode); }
+    var c = document.getElementById('addMoneyCurrency'), isNgn = !c || c.value === 'NGN', list = [];
+    if (meths) {
+      var off = meths.off || [], order = (meths.order || []).filter(function(n){ return L[n]; });
+      ['paystack','opay','monnify'].forEach(function(n){ if (order.indexOf(n) < 0) order.push(n); });
+      order.forEach(function(n){ if (off.indexOf(n) >= 0) return; if (n === 'opay' && !meths.opay) return; if (n === 'monnify' && !meths.monnify) return; list.push(n); });
+    }
+    if (!isNgn || list.length < 2) { row.style.display = 'none'; gw = (isNgn && list.length === 1) ? list[0] : null; return; }
+    if (!gw || list.indexOf(gw) < 0) gw = list[0];
+    row.style.display = '';
+    row.innerHTML = '<label class="field-label">Pay with</label><div style="display:flex;gap:8px;flex-wrap:wrap;">'
+      + list.map(function(n){ var on = n === gw; return '<button type="button" data-fgw="' + n + '" style="padding:10px 14px;border-radius:12px;font-weight:600;font-size:14px;border:2px solid ' + (on ? '#4f46e5' : 'rgba(127,127,127,.35)') + ';background:' + (on ? 'rgba(79,70,229,.12)' : 'transparent') + ';color:inherit;">' + L[n] + '</button>'; }).join('') + '</div>';
+    Array.prototype.forEach.call(row.querySelectorAll('button'), function(b){ b.onclick = function(){ gw = b.getAttribute('data-fgw'); render(); }; });
+  }
+  fetch('/api/payment/methods', { credentials: 'same-origin' }).then(function(r){ return r.json(); }).then(function(d){ meths = d; render(); }).catch(function(){});
+  var cur = document.getElementById('addMoneyCurrency'); if (cur) cur.addEventListener('change', render);
+  var o = window.openSheet; if (typeof o === 'function') window.openSheet = function(id){ var r = o.apply(this, arguments); if (id === 'addMoneyModal') render(); return r; };
+  fetch('/api/app/config', { credentials: 'include' }).then(function(r){ return r.json(); }).then(function(c){
+    if (!c || !c.wallet_enabled || !c.transfers_enabled) return;
+    var modal = document.getElementById('addMoneyModal'); if (!modal || document.getElementById('sendMoneyLink')) return;
+    var hero = modal.querySelector('.btn-hero'); if (!hero) return;
+    var b = document.createElement('button'); b.id = 'sendMoneyLink'; b.type = 'button'; b.className = 'btn-hero';
+    b.style.cssText = 'margin-top:10px;background:transparent;color:#4f46e5;border:2px solid #4f46e5;';
+    b.innerHTML = '<span>Send money to another Net365 user</span>';
+    b.onclick = function(){ closeSheet('addMoneyModal'); openSheet('transferModal'); };
+    hero.parentNode.insertBefore(b, hero.nextSibling);
+  }).catch(function(){});
+})();
+</script>
+
+<script>
+/* Net365 Quick Recharge rail: saved + recent numbers as tap-to-fill tiles, "Pay again" with the last amount, and one-tap "Save this number".
+   Fails silently: the number box and amount box work exactly as before without it. */
+(function () {
+  var inp = document.getElementById('phoneInput'); if (!inp || !inp.parentNode) return;
+  var AUTHED = false, PREFIX = '0', RKEY = 'n365_recent_air', saved = [], wrap = null;
+  function nat(v) { v = String(v || '').replace(/\D/g, ''); if (v.indexOf('234') === 0) v = v.slice(3); return v.replace(/^0/, ''); }
+  function recent() { try { return JSON.parse(localStorage.getItem(RKEY) || '[]'); } catch (e) { return []; } }
+  function remember(n) { if (n.length !== 10) return; try { var r = recent().filter(function (x) { return x.n !== n; }); r.unshift({ n: n, t: Date.now() }); localStorage.setItem(RKEY, JSON.stringify(r.slice(0, 6))); } catch (e) {} }
+  function fill(n, amt) {
+    inp.value = PREFIX + n; try { if (typeof onPhoneInput === 'function') onPhoneInput(); } catch (e) {}
+    var a = document.getElementById('amountInput');
+    if (a && amt) { a.value = amt; try { if (typeof updateBreakdown === 'function') updateBreakdown(); else if (typeof onAmountInput === 'function') onAmountInput(); } catch (e) {} a.dispatchEvent(new Event('input')); }
+    paint();
+  }
+  function mk(t, css, txt) { var e = document.createElement(t); if (css) e.style.cssText = css; if (txt != null) e.textContent = txt; return e; }
+  function initials(s) { s = String(s || '?').replace(/[^\w ]/g, '').trim(); var p = s.split(/\s+/); return ((p[0] || '?')[0] + (p[1] ? p[1][0] : '')).toUpperCase(); }
+  var COLORS = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
+  function paint() {
+    if (wrap) wrap.remove();
+    var cur = nat(inp.value), savedSet = {}, tiles = [];
+    saved.forEach(function (i) { savedSet[nat(i.target)] = 1; tiles.push({ n: nat(i.target), label: i.label || i.masked, sub: i.masked || '', amt: i.last_amount, saved: true, id: i.id }); });
+    (AUTHED ? recent() : []).forEach(function (r) { if (!savedSet[r.n]) tiles.push({ n: r.n, label: '0' + r.n.slice(0, 3) + ' ••• ' + r.n.slice(-4), sub: 'Recent', saved: false }); });
+    if (!AUTHED || !tiles.length) {          // signed out, or nothing saved yet: show clearly fake example numbers, never anyone's real number
+      tiles = [{ n: '8030000001', label: 'Example: Mum', sub: '0803 ••• 0001', saved: true, sample: true }, { n: '8050000002', label: 'Example: Office', sub: '0805 ••• 0002', saved: true, sample: true }, { n: '9010000003', label: 'Example: Friend', sub: '0901 ••• 0003', saved: true, sample: true }];
+    }
+    var canSave = AUTHED && cur.length === 10 && !savedSet[cur];
+    wrap = mk('div', 'margin:10px 0 12px;padding:12px;border-radius:16px;border:1px solid rgba(128,128,128,.28);background:rgba(128,128,128,.07)');
+    var head = mk('div', 'display:flex;align-items:center;justify-content:space-between;margin-bottom:8px');
+    head.appendChild(mk('b', 'font-size:13px', '⚡ Saved & recent' + (!AUTHED || !saved.length ? ' (examples)' : '')));
+    if (canSave) { var sv = mk('button', 'border:0;background:#ff6a1a;color:#fff;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer', '+ Save this number'); sv.type = 'button'; sv.onclick = save; head.appendChild(sv); }
+    wrap.appendChild(head);
+    if (AUTHED && saved[0] && saved[0].last_amount) {
+      var top = saved[0], pa = mk('button', 'display:flex;width:100%;align-items:center;gap:10px;text-align:left;border:0;border-radius:12px;padding:10px 12px;margin-bottom:8px;background:linear-gradient(135deg,#ff6a1a,#ff3b30);color:#fff;cursor:pointer');
+      pa.type = 'button'; var tx = mk('div', 'flex:1'); tx.appendChild(mk('div', 'font-weight:700;font-size:14px', 'Pay again · ₦' + Number(top.last_amount).toLocaleString('en-NG'))); tx.appendChild(mk('div', 'font-size:12px;opacity:.9', String(top.label || top.masked)));
+      pa.appendChild(tx); pa.appendChild(mk('span', 'font-size:18px', '➜')); pa.onclick = function () { fill(nat(top.target), top.last_amount); }; wrap.appendChild(pa);
+    }
+    var row = mk('div', 'display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch');
+    tiles.slice(0, 10).forEach(function (t, k) {
+      var b = mk('button', 'flex:0 0 auto;min-width:92px;max-width:120px;display:flex;flex-direction:column;align-items:center;gap:4px;border:1.5px solid ' + (t.n === cur ? '#ff6a1a' : 'rgba(128,128,128,.3)') + ';background:' + (t.n === cur ? 'rgba(255,106,26,.14)' : 'transparent') + ';color:inherit;border-radius:14px;padding:8px 6px;cursor:pointer'); b.type = 'button';
+      b.appendChild(mk('span', 'width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:13px;background:' + COLORS[k % COLORS.length], t.saved ? initials(t.label) : '🕘'));
+      b.appendChild(mk('span', 'font-size:12px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', String(t.label).slice(0, 18)));
+      b.appendChild(mk('span', 'font-size:11px;opacity:.7', t.amt ? '₦' + Number(t.amt).toLocaleString('en-NG') : t.sub));
+      b.onclick = function () { fill(t.n, t.amt); }; row.appendChild(b);
+    });
+    wrap.appendChild(row);
+    var host = inp.parentNode; host.parentNode.insertBefore(wrap, host.nextSibling);
+  }
+  function save() {
+    var n = nat(inp.value); if (n.length !== 10) return;
+    var name = (window.prompt('Name this number (e.g. Mum)', '') || '').trim(); if (!name) return;
+    fetch('/api/saved/recipients', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'airtime', target: n, label: name, name: 'Airtime' }) })
+      .then(function (r) { return r.json(); }).then(function (j) { if (j && j.success) load(); else alert((j && j.error) || 'Could not save.'); }).catch(function () {});
+  }
+  function load() {
+    fetch('/api/saved/recipients', { credentials: 'include', headers: { 'Accept': 'application/json' } }).then(function (r) { AUTHED = r.ok; return r.ok ? r.json() : null; })
+      .then(function (j) { saved = ((j && j.items) || []).filter(function (i) { return i.kind === 'airtime'; }); paint(); }).catch(function () { paint(); });
+  }
+  inp.addEventListener('input', function () { clearTimeout(inp.__t); inp.__t = setTimeout(paint, 250); });
+  inp.addEventListener('change', function () { remember(nat(inp.value)); });
+  window.addEventListener('pagehide', function () { remember(nat(inp.value)); });
+  load();
+})();
+</script>
 </body>
 </html>

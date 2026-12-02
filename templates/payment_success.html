@@ -409,6 +409,13 @@
   body[data-mode="play"] .game { background:rgba(255,255,255,.12); border-radius:26px; border-color:rgba(255,255,255,.28); }
   body[data-mode="play"] .arena { height:260px; border-radius:22px; }
   body[data-mode="play"] .bolt { width:58px; height:58px; font-size:32px; }
+  /* Boost ads from shops: address, directions and an on-device distance */
+  .ad-loc { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; margin:-4px 4px 10px; padding:8px 12px; border-radius:12px;
+            background:rgba(255,255,255,.06); font-size:12.5px; color:inherit; }
+  .ad-loc-addr { opacity:.9; }
+  .ad-loc-actions { display:flex; gap:10px; margin-left:auto; }
+  .ad-loc-link, .ad-loc-dist { color:inherit; font-weight:700; text-decoration:underline; background:none; border:0; padding:0; font:inherit; cursor:pointer; }
+  .ad-loc-out { width:100%; opacity:.85; }
 </style>
 </head>
 <body data-mode="{{ mode or 'pro' }}">
@@ -470,6 +477,21 @@
   </div>
   {% endif %}
 
+
+  <!-- ── AD CREDITS EARNED (only when this payment earned some) ── -->
+  {% if ad_credits and ad_credits.earned %}
+  <div class="rewards" style="border-color:rgba(53,217,255,.3)">
+    <div class="rewards-top">
+      <div class="lvl-badge" style="font-size:24px">📣</div>
+      <div>
+        <div class="rewards-title">You earned {{ ad_credits.earned }} ad view{{ '' if ad_credits.earned == 1 else 's' }}</div>
+        <div class="rewards-sub">Use them to promote your business on Net365{% if ad_credits.hold_hours %} · ready in {{ ad_credits.hold_hours }}h{% endif %}</div>
+      </div>
+      <div class="earned" style="color:#67e8f9">{{ ad_credits.available }}<small>AVAILABLE</small></div>
+    </div>
+    <div class="footer-actions" style="margin-top:12px"><a class="btn-ghost" href="{{ frontend_url }}/marketplace"><i class="fas fa-bullhorn"></i> Promote my business</a></div>
+  </div>
+  {% endif %}
 
   <!-- ── REWARDS ─────────────────────────────── -->
   {% if rewards %}
@@ -600,6 +622,17 @@
         {% endif %}
       </div>
 
+      {% if ad.location %}
+      <div class="ad-loc" style="margin:14px 0 0" data-lat="{{ ad.location.lat if ad.location.lat is not none else '' }}" data-lng="{{ ad.location.lng if ad.location.lng is not none else '' }}">
+        <span class="ad-loc-addr"><i class="fas fa-location-dot"></i> {{ ad.location.address }}{% if ad.location.city %}, {{ ad.location.city }}{% endif %}</span>
+        <span class="ad-loc-actions">
+          {% if ad.location.directions %}<a href="{{ ad.location.directions }}" target="_blank" rel="noopener noreferrer" class="ad-loc-link"><i class="fas fa-diamond-turn-right"></i> Directions</a>{% endif %}
+          {% if ad.location.lat is not none %}<button type="button" class="ad-loc-dist" onclick="showAdDistance(this)">Show distance</button>{% endif %}
+        </span>
+        <span class="ad-loc-out" aria-live="polite"></span>
+      </div>
+      {% endif %}
+
       {% if ad.advertiser_name %}
         <div style="margin-top:14px;font-size:11px;color:var(--ad-text);opacity:.5;">
           From {{ ad.advertiser_name }}
@@ -634,6 +667,16 @@
       </div>
       <i class="fas fa-chevron-right ad-compact-arrow"></i>
     </a>
+    {% if s.location %}
+    <div class="ad-loc" data-lat="{{ s.location.lat if s.location.lat is not none else '' }}" data-lng="{{ s.location.lng if s.location.lng is not none else '' }}">
+      <span class="ad-loc-addr"><i class="fas fa-location-dot"></i> {{ s.location.address }}{% if s.location.city %}, {{ s.location.city }}{% endif %}</span>
+      <span class="ad-loc-actions">
+        {% if s.location.directions %}<a href="{{ s.location.directions }}" target="_blank" rel="noopener noreferrer" class="ad-loc-link"><i class="fas fa-diamond-turn-right"></i> Directions</a>{% endif %}
+        {% if s.location.lat is not none %}<button type="button" class="ad-loc-dist" onclick="showAdDistance(this)">Show distance</button>{% endif %}
+      </span>
+      <span class="ad-loc-out" aria-live="polite"></span>
+    </div>
+    {% endif %}
     {% endif %}
 
     {% if ads.tertiary %}
@@ -646,6 +689,16 @@
       <span>💡 {{ t.headline }}</span>
       <i class="fas fa-arrow-right"></i>
     </a>
+    {% if t.location %}
+    <div class="ad-loc" data-lat="{{ t.location.lat if t.location.lat is not none else '' }}" data-lng="{{ t.location.lng if t.location.lng is not none else '' }}">
+      <span class="ad-loc-addr"><i class="fas fa-location-dot"></i> {{ t.location.address }}{% if t.location.city %}, {{ t.location.city }}{% endif %}</span>
+      <span class="ad-loc-actions">
+        {% if t.location.directions %}<a href="{{ t.location.directions }}" target="_blank" rel="noopener noreferrer" class="ad-loc-link"><i class="fas fa-diamond-turn-right"></i> Directions</a>{% endif %}
+        {% if t.location.lat is not none %}<button type="button" class="ad-loc-dist" onclick="showAdDistance(this)">Show distance</button>{% endif %}
+      </span>
+      <span class="ad-loc-out" aria-live="polite"></span>
+    </div>
+    {% endif %}
     {% endif %}
   {% endif %}
 
@@ -745,6 +798,23 @@
     // Play mode (children): never open outside links.
     if (document.body.dataset.mode === 'play') { return; }
     if (url) { window.open(url, '_blank', 'noopener,noreferrer'); }
+  }
+
+  // "Show distance": the browser asks permission and the distance is worked out right here.
+  // Your position is never sent to Net365 and is not stored.
+  function showAdDistance(btn) {
+    const box = btn.closest('.ad-loc'), out = box.querySelector('.ad-loc-out');
+    const lat = parseFloat(box.dataset.lat), lng = parseFloat(box.dataset.lng);
+    if (!navigator.geolocation || isNaN(lat) || isNaN(lng)) { out.textContent = 'Distance is not available on this device.'; return; }
+    out.textContent = 'Checking…';
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      const R = 6371, rad = x => x * Math.PI / 180;
+      const dLat = rad(lat - pos.coords.latitude), dLng = rad(lng - pos.coords.longitude);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(pos.coords.latitude)) * Math.cos(rad(lat)) * Math.sin(dLng / 2) ** 2;
+      const km = 2 * R * Math.asin(Math.sqrt(a));
+      out.textContent = km < 1 ? 'About ' + Math.max(50, Math.round(km * 1000 / 50) * 50) + ' m away (straight line)' : 'About ' + km.toFixed(1) + ' km away (straight line)';
+      btn.style.display = 'none';
+    }, function () { out.textContent = 'Location was not shared, so no distance is shown.'; }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
   }
 
   // Hero ad CTA clicks

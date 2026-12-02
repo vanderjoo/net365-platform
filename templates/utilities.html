@@ -696,6 +696,28 @@ body #n365h .e{color:var(--bad)}
       try { if (typeof showLoginScreen === 'function') showLoginScreen(); else if (typeof fromUserMenuAuth === 'function') fromUserMenuAuth(); } catch (e) { /* page has its own sign-in */ }
     }); S.body.appendChild(b); return true;
   }
+  /* Pay-with picker: Card/Paystack always, plus Monnify and OPay when the admin has switched them on. Last used shown first. */
+  function gwPicker() {
+    var box = el('div'); box.style.cssText = 'display:none;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0';
+    var lab = el('span', null, 'Pay with'); lab.style.cssText = 'font-size:13px;opacity:.75'; box.appendChild(lab);
+    var GWS = [['paystack', '\ud83d\udcb3 Card / Paystack'], ['opay', '\ud83d\udfe2 OPay'], ['monnify', '\ud83c\udfe6 Monnify']], btns = {};
+    S.gw = S.gw || 'paystack';
+    function paint() { Object.keys(btns).forEach(function (k) { var on = S.gw === k; btns[k].style.cssText = 'padding:8px 12px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;border:1.5px solid ' + (on ? 'var(--ember)' : 'var(--line)') + ';background:' + (on ? 'rgba(255,106,26,.14)' : 'var(--panel-2)') + ';color:inherit;display:' + (btns[k].dataset.hide === '1' ? 'none' : 'inline-block'); }); }
+    GWS.forEach(function (g) { var b = el('button', null, g[1]); b.type = 'button'; b.dataset.hide = g[0] === 'paystack' ? '0' : '1'; b.addEventListener('click', function () { S.gw = g[0]; paint(); }); btns[g[0]] = b; box.appendChild(b); });
+    paint();
+    fetch('/api/payment/methods', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) {
+      if (d && d.opay) btns.opay.dataset.hide = '0'; if (d && d.monnify) btns.monnify.dataset.hide = '0';
+      ((d && d.off) || []).forEach(function (n) { if (btns[n]) btns[n].dataset.hide = '1'; });
+      ((d && d.order) || []).slice().reverse().forEach(function (n) { if (btns[n]) box.insertBefore(btns[n], box.children[1] || null); });
+      var vis = Object.keys(btns).filter(function (k) { return btns[k].dataset.hide !== '1'; }); if (!vis.length) vis = ['paystack'];
+      if (vis.indexOf(S.gw) < 0) S.gw = vis[0];
+      return fetch('/api/payment/preferred', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (p) {
+        var m = p && p.method; if (m && btns[m] && btns[m].dataset.hide !== '1') { box.insertBefore(btns[m], box.children[1]); S.gw = m; }
+        paint(); if (vis.length > 1) box.style.display = 'flex';
+      });
+    }).catch(function () {});
+    return box;
+  }
   function payNow(btn, errEl, path, body) {
     if (S.busy) return; S.busy = true; btn.disabled = true; var old = btn.textContent; btn.textContent = 'Preparing payment...'; errEl.style.display = 'none';
     if (!body.gateway && S.gw && S.gw !== 'paystack') body.gateway = S.gw;
@@ -726,7 +748,7 @@ body #n365h .e{color:var(--bad)}
     var ic = el('i', 'fas fa-circle-check'); tl.appendChild(ic); tl.appendChild(document.createTextNode(label || 'Delivered to')); add(head, tl, chg);
     add(l1, el('span', null, 'Phone'), v1); add(l2, el('span', null, 'Receipt email'), v2);
     add(edit, field('Phone number', phone), field('Receipt email', email));
-    add(box, head, l1, l2, edit, note);
+    add(box, head, l1, l2, edit, note, gwPicker());
     var ready = false, opened = false;
     function show() {
       v1.textContent = prettyPhone(phone.value) || 'Not set'; v2.textContent = email.value || 'Not set';
@@ -739,7 +761,7 @@ body #n365h .e{color:var(--bad)}
     [phone, email].forEach(function (i) { i.addEventListener('input', show); });
     show();
     getContact().then(function (c) { if (!phone.value) phone.value = prettyPhone(c.phone).replace(/\s/g, ''); if (!email.value) email.value = c.email || ''; ready = true; show(); });
-    return { node: box, phone: function () { return phone.value.replace(/[\s-]/g, ''); }, email: function () { return email.value.trim(); },
+    return { node: box, set: function (p) { phone.value = String(p || ''); show(); }, phone: function () { return phone.value.replace(/[\s-]/g, ''); }, email: function () { return email.value.trim(); },
       check: function () {
         var p = phone.value.replace(/[\s-]/g, '').replace(/^\+?234/, '0');
         if (!/^0\d{10}$/.test(p)) { opened = true; show(); return 'Enter a valid 11-digit phone number.'; }
@@ -792,6 +814,34 @@ body #n365h .e{color:var(--bad)}
       q.addEventListener('input', draw); draw();
     }).catch(function () { screen('Electricity', home); add(S.body, el('p', null, 'No connection. Please try again.')); });
   }
+  /* Net365 "My saved" picker: the customer's own saved numbers, meters and smartcards as one-tap chips (nothing to retype). */
+  var __svItems = null;
+  function savedPicker(kind, match, onPick) {
+    var box = document.createElement('div'); box.style.cssText = 'margin:0 0 12px';
+    function draw(items) {
+      items = (items || []).filter(function (i) { return i.kind === kind && (!match || match(i)); });
+      if (!items.length) return;
+      var t = document.createElement('div'); t.textContent = 'Your saved'; t.style.cssText = 'font-size:12px;opacity:.7;margin:0 0 6px'; box.appendChild(t);
+      var row = document.createElement('div'); row.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap'; box.appendChild(row);
+      items.slice(0, 5).forEach(function (i) {
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = '⭐ ' + String(i.label || i.masked || '').slice(0, 34);
+        b.style.cssText = 'border:1px solid rgba(128,128,128,.45);background:transparent;color:inherit;border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer';
+        b.addEventListener('click', function () { onPick(i); }); row.appendChild(b);
+      });
+      if (items.length > 5) {
+        var sel = document.createElement('select'); sel.style.cssText = 'margin-top:8px;max-width:100%;padding:6px;border-radius:8px';
+        var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'More saved (' + (items.length - 5) + ')...'; sel.appendChild(o0);
+        items.slice(5).forEach(function (i, k) { var o = document.createElement('option'); o.value = String(k + 5); o.textContent = String(i.label || i.masked || ''); sel.appendChild(o); });
+        sel.addEventListener('change', function () { if (sel.value !== '') onPick(items[Number(sel.value)]); sel.value = ''; });
+        box.appendChild(sel);
+      }
+    }
+    (__svItems ? Promise.resolve(__svItems) : fetch('/api/saved/recipients', { credentials: 'include', headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { __svItems = (j && j.items) || []; return __svItems; }))
+      .then(draw).catch(function () {});
+    return box;
+  }
+
   function elecForm(d) {
     screen(d.name, elecList);
     var pref = 'auto', verified = false;
@@ -807,7 +857,7 @@ body #n365h .e{color:var(--bad)}
       opts.forEach(function (o) { var c = el('button', 'chip', o[1]); c.type = 'button'; c.setAttribute('data-p', o[0]); c.addEventListener('click', function () { setPref(o[0]); }); chips.appendChild(c); });
       S.body.appendChild(chips); setPref('auto');
     } else add(S.body, el('p', 'm', 'Processed by ' + (PNAME[d.providers[0]] || d.providers[0]) + '.'));
-    add(S.body, field('Meter type', meterType), field('Meter number', meter), field('Phone number (for your receipt)', phone), field('Amount', amount), checkBtn, info, payBtn, err);
+    add(S.body, savedPicker('electricity', function (i) { return !i.product || i.product === d.key; }, function (i) { if (i.meter_type) meterType.value = i.meter_type; meter.value = i.target; if (i.last_amount) { amount.value = i.last_amount; amount.dispatchEvent(new Event('input')); } reset(); checkBtn.click(); }), field('Meter type', meterType), field('Meter number', meter), field('Phone number (for your receipt)', phone), field('Amount', amount), checkBtn, info, gwPicker(), payBtn, err);
     [meterType, meter].forEach(function (x) { x.addEventListener('input', reset); x.addEventListener('change', reset); });
     var min = 500;
     function upd() { var v = Number(amount.value); payBtn.textContent = v > 0 ? 'Pay ' + money(v) : 'Pay'; payBtn.disabled = !(verified && v >= min); }
@@ -854,7 +904,7 @@ body #n365h .e{color:var(--bad)}
     var acct = textInput('text', 'Smartcard / IUC number', 16), cc = contactCard('Receipt goes to');
     var payBtn = el('button', 'go', 'Pay ' + money(plan.price)), chk = el('button', 'sec', 'Check smartcard'); payBtn.disabled = card;
     add(S.body, el('p', null, plan.name + ' - ' + money(plan.price)));
-    if (card) { add(S.body, field('Smartcard number', acct), chk, info); acct.addEventListener('input', function () { verified = false; payBtn.disabled = true; while (info.firstChild) info.removeChild(info.firstChild); }); }
+    if (card) { add(S.body, savedPicker('tv', function (i) { return !i.product || i.product === prod[0]; }, function (i) { acct.value = i.target; acct.dispatchEvent(new Event('input')); chk.click(); }), field('Smartcard number', acct), chk, info); acct.addEventListener('input', function () { verified = false; payBtn.disabled = true; while (info.firstChild) info.removeChild(info.firstChild); }); }
     add(S.body, cc.node, payBtn, err);
     chk.addEventListener('click', function () {
       err.style.display = 'none'; chk.disabled = true; chk.textContent = 'Checking...';
@@ -871,7 +921,7 @@ body #n365h .e{color:var(--bad)}
   function dataForm(net, plan) {
     screen(net[1] + ' data', function () { dataNetworks(); });
     var cc = contactCard('Data goes to'), err = errBox(), payBtn = el('button', 'go', 'Pay ' + money(plan.price));
-    add(S.body, el('p', null, plan.name + ' - ' + money(plan.price)), cc.node, payBtn, err);
+    add(S.body, el('p', null, plan.name + ' - ' + money(plan.price)), savedPicker('data', function (i) { return !i.product || i.product === net[0]; }, function (i) { cc.set(String(i.target || '').replace(/^\+?234/, '0')); }), cc.node, payBtn, err);
     payBtn.addEventListener('click', function () { var m = cc.check(); if (m) { showErr(err, m); return; } payNow(payBtn, err, '/api/services/checkout', { service: 'data', product: net[0], variation_code: plan.code, phone: cc.phone(), email: cc.email() }); });
   }
 
@@ -1042,7 +1092,7 @@ body #n365h .e{color:var(--bad)}
     if (a === 'proceed') CTX.proceed();
     else if (a === 'open') CTX.open(x || 'airtime', cur.code);
     else if (a === 'gift') CTX.open('giftcards', cur.code);
-    else if (a === 'here') { CTX.reply('Okay. I will use <b>' + esc(name(cur.code)) + '</b> for what you ask next. Try “mobile data” or “gift cards”.'); }
+    else if (a === 'here') { CTX.reply('Okay. I will use <b>' + esc(name(cur.code)) + '</b> for what you ask next. Try “mobile data” or “airtime”.'); }
     else if (a === 'country') { set(x); CTX.reply('Location set to <b>' + esc(name(x)) + '</b>.'); }
   });
   (function () {
@@ -1062,14 +1112,14 @@ body #n365h .e{color:var(--bad)}
       if (shown.length) {
         html += '<div class="ng-note">Providers Net365 can top up in ' + esc(name(cc)) + (hasData ? ' (cyan ones also sell data bundles)' : '') + ':</div><div class="ng-ops">' + shown.map(function (o) { return '<span' + (o.data ? ' class="d"' : '') + '>' + esc(o.name) + '</span>'; }).join('') + '</div>';
         html += '<span class="ng-note">These are mobile networks. Net365 does not list fixed home internet providers for ' + esc(name(cc)) + '.</span>';
-        html += acts([btn('open', 'Recharge a ' + name(cc) + ' number', 'airtime'), btn('gift', 'Gift cards')]);
+        html += acts([btn('open', 'Recharge a ' + name(cc) + ' number', 'airtime')]);
       } else {
-        html += '<span class="ng-note">I could not find any providers for ' + esc(name(cc)) + ' on Net365.</span>' + acts([btn('gift', 'Gift cards')]);
+        html += '<span class="ng-note">I could not find any providers for ' + esc(name(cc)) + ' on Net365.</span>' + '';
       }
       ctx.reply(html);
     }).catch(function () {
       if (seq !== SEQ) return;
-      ctx.reply(intro + '<span class="ng-note">I could not load the provider list just now.</span>' + acts([btn('open', 'Open Recharge', 'airtime'), btn('gift', 'Gift cards')]));
+      ctx.reply(intro + '<span class="ng-note">I could not load the provider list just now.</span>' + acts([btn('open', 'Open Recharge', 'airtime')]));
     });
   }
   var SEQ = 0;
@@ -1097,7 +1147,7 @@ body #n365h .e{color:var(--bad)}
     for (var i = 0; i < NG_ONLY.length; i++) {
       if (NG_ONLY[i][1].test(text)) {
         if (ngSignal) return false;
-        ctx.reply('<b>' + esc(NG_ONLY[i][2]) + ' is a Nigerian service.</b> You seem to be in ' + esc(nm) + '. Are you paying for someone in Nigeria?' + acts([btn('proceed', 'Yes, pay in Nigeria'), btn('open', 'Show what I can pay in ' + nm, 'airtime'), btn('gift', 'Gift cards')]));
+        ctx.reply('<b>' + esc(NG_ONLY[i][2]) + ' is a Nigerian service.</b> You seem to be in ' + esc(nm) + '. Are you paying for someone in Nigeria?' + acts([btn('proceed', 'Yes, pay in Nigeria'), btn('open', 'Show what I can pay in ' + nm, 'airtime')]));
         return true;
       }
     }
@@ -1109,9 +1159,9 @@ body #n365h .e{color:var(--bad)}
   /* chips that fit the country */
   function chips() {
     return cur.code === 'NG' ? ['Pay electricity', 'Pay Aba Power', 'DStv', 'Buy data', 'What did I spend?', 'Fund my wallet']
-      : ['Recharge a phone', 'Mobile data', 'Gift cards', 'What did I spend?', 'Fund my wallet', 'Pay electricity in Nigeria'];
+      : ['Recharge a phone', 'Mobile data', 'What did I spend?', 'Fund my wallet', 'Pay electricity in Nigeria'];
   }
-  function placeholder() { return cur.code === 'NG' ? null : 'Try “mobile data”, “gift cards” or “Starlink”…'; }
+  function placeholder() { return cur.code === 'NG' ? null : 'Try “mobile data”, “airtime” or “Starlink”…'; }
 
   /* "Location: Canada" picker under the Ask box */
   function mount(host, after) {
@@ -1819,7 +1869,7 @@ function parseCommand(q){
 }
 function reply(html){ var r = $('reply'); r.innerHTML = html; r.classList.add('on'); }
 function tagsHtml(pairs){ return '<div class="tags">' + pairs.filter(function(p){ return p[1]; }).map(function(p){ return '<span class="tag"><em>' + esc(p[0]) + '</em>' + esc(p[1]) + '</span>'; }).join('') + '</div>'; }
-function geoOpen(kind, cc){ if (kind === 'giftcards'){ reply('Opening <b>Gift Cards</b>.'); setTimeout(function(){ window.location.href = '/giftcards'; }, 500); return; } reply('Taking you to <b>Recharge</b> on the home page.'); setTimeout(function(){ window.location.href = '/'; }, 500); }
+function geoOpen(kind, cc){ if (kind === 'giftcards'){ reply('Opening <b>Gift Cards</b>.'); setTimeout(function(){ window.location.href = '/'; }, 500); return; } reply('Taking you to <b>Recharge</b> on the home page.'); setTimeout(function(){ window.location.href = '/'; }, 500); }
 function runCommand(text, skipGeo){
   text = String(text || '').trim(); if (!text) return;
   if (!skipGeo && window.Net365Geo && window.Net365Geo.handle(text, { reply: reply, proceed: function(){ runCommand(text, true); }, open: geoOpen })) return;
