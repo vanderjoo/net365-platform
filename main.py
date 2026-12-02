@@ -8469,6 +8469,11 @@ class ReloadlyWebApp:
                     utility_down=_utility_provider_down, admin_required=admin_required,
                 )
                 try:
+                    from net365_recdesk import init_recdesk
+                    init_recdesk(self.app, db, admin_required)
+                except Exception:
+                    logger.exception("Money-at-risk desk could not start")
+                try:
                     from net365_momentum import init_momentum
                     init_momentum(self.app, db, admin_required, decrypt_payload=decrypt_payload)
                 except Exception:

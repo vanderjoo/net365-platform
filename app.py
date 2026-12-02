@@ -8466,8 +8466,18 @@ class ReloadlyWebApp:
                     decrypt_payload=decrypt_payload, server_fee_for=server_fee_for,
                     finalize=self._finalize_transaction,
                     limit_check=lambda uid, amt: _purchase_limit_error(uid, amt, "NGN"),
-                    utility_down=_utility_provider_down,
+                    utility_down=_utility_provider_down, admin_required=admin_required,
                 )
+                try:
+                    from net365_recdesk import init_recdesk
+                    init_recdesk(self.app, db, admin_required)
+                except Exception:
+                    logger.exception("Money-at-risk desk could not start")
+                try:
+                    from net365_momentum import init_momentum
+                    init_momentum(self.app, db, admin_required, decrypt_payload=decrypt_payload)
+                except Exception:
+                    logger.exception("Net365 Momentum could not start (payment-success messages stay classic)")
                 from net365_network_memory import init_network_memory
                 init_network_memory(
                     self.app, db, login_required,
@@ -8667,6 +8677,18 @@ class ReloadlyWebApp:
             logger.warning(f"Ad credits not loaded: {e}")
         self.setup_routes()
         self._start_pending_sweeper()
+        # Gift cards are switched off unless GIFTCARDS_ENABLED=true (payment partners such as Monnify do not support them).
+        # Nothing public can reach the page, the API or the bot endpoints for gift cards while it is off. Admin routes are untouched.
+        def _giftcards_off_guard():
+            if os.getenv("GIFTCARDS_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"):
+                return None
+            p = (request.path or "").lower()
+            if p.startswith("/giftcards") or p.startswith("/api/giftcards") or p.startswith("/api/whatsapp/giftcards"):
+                if p.startswith("/api/"):
+                    return jsonify({"success": False, "enabled": False, "error": "This service is not available."}), 404
+                return "Not found", 404
+            return None
+        self.app.before_request(_giftcards_off_guard)
         self.app.before_request(_wallet_policy_guard)
 
         def _public_app_config():
@@ -11304,6 +11326,15 @@ class ReloadlyWebApp:
             resp = send_from_directory(os.path.join(_pwa_dir, "icons"), filename)
             resp.headers["Cache-Control"] = "public, max-age=604800"
             return resp
+
+        @self.app.route("/contact")
+        @self.app.route("/contact-us")
+        def contact_page():
+            """Public company contact page (no login). Same details as the website footer and the Monnify dashboard."""
+            base = os.path.dirname(os.path.abspath(__file__))
+            if os.path.exists(os.path.join(base, "contact.html")):
+                return send_from_directory(base, "contact.html")
+            return "Contact page not found", 404
 
         @self.app.route("/giftcards")
         def giftcards_page():
@@ -17671,7 +17702,10 @@ class ReloadlyWebApp:
             d = request.json or {}
             product = str(d.get("product") or "").lower()
             code = re.sub(r"\s", "", str(d.get("billers_code") or ""))
-            if not _np.enabled() or product not in ("dstv", "gotv", "startimes", "jamb") or not _np.svc_switch_on(_np.service_of(product)) or not re.fullmatch(r"\d{6,16}", code):
+            if not _np.enabled() or product not in ("dstv", "gotv", "startimes", "jamb") or not _np.svc_switch_on(_np.service_of(product)):
+                logger.warning("services_verify refused: product=%r enabled=%s", product, _np.enabled())
+                return jsonify({"success": False, "error": "This TV or exam service cannot be checked right now. Please choose the provider again."}), 400
+            if not re.fullmatch(r"\d{6,16}", code):
                 return jsonify({"success": False, "error": "Enter a valid smartcard / profile number"}), 400
             v = _np.verify_account(product, code, str(d.get("variation_code") or ""))
             status = 200 if v.get("ok") else (503 if v.get("unavailable") else 422)

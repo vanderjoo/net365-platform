@@ -702,6 +702,28 @@ def init_saved(app, *, login_required, db, encrypt, decrypt, decrypt_payload, se
         c.commit()
         return jsonify({"success": True, "label": label})
 
+    @sv_bp.route("/api/whatsapp/saved/setnumber", methods=["POST"])
+    @W.bot_required
+    def sv_setnumber():
+        """Attach the smartcard / meter number to a saved item that has none (the customer has just typed and verified it)."""
+        _ensure()
+        d = body()
+        link, uid = _link_user(W._wa(d))
+        if not uid:
+            return jsonify({"success": False}), 403
+        c = _conn()
+        row = c.execute("SELECT kind FROM saved_beneficiaries WHERE id=? AND user_id=?", (d.get("id"), uid)).fetchone()
+        target = re.sub(r"\s+", "", str(d.get("target") or ""))
+        if not row or row[0] not in ("tv", "electricity", "education") or not re.fullmatch(r"\d{6,16}", target):
+            return jsonify({"success": False, "error": "invalid"}), 400
+        h = _hash(row[0], target)
+        if c.execute("SELECT 1 FROM saved_beneficiaries WHERE user_id=? AND kind=? AND target_hash=? AND id<>?", (uid, row[0], h, d.get("id"))).fetchone():
+            return jsonify({"success": True, "duplicate": True})
+        c.execute("UPDATE saved_beneficiaries SET target_enc=?, target_hash=?, target_mask=? WHERE id=? AND user_id=?",
+                  (encrypt(target), h, W._mask_account(target), d.get("id"), uid))
+        c.commit()
+        return jsonify({"success": True})
+
     @sv_bp.route("/api/whatsapp/saved/delete", methods=["POST"])
     @W.bot_required
     def sv_delete():

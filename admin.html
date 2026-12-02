@@ -115,6 +115,10 @@
             cursor: pointer;
             transition: var(--transition);
         }
+        .ads-head { display:flex; align-items:center; gap:6px; }
+        .ads-group { margin:2px 0 6px 10px; padding-left:8px; border-left:2px solid var(--border-color,#e2e8f0); }
+        .ads-group .admin-tab { font-size:13px; padding-top:7px; padding-bottom:7px; }
+        .ads-head.has-active { color: var(--primary); font-weight:600; }
         .admin-tab:hover { background: var(--bg-primary); color: var(--text-primary); }
         .admin-tab.active { background: var(--primary); color: white; }
         .admin-tab .badge { background: var(--danger); color: white; font-size: 9px; padding: 2px 6px; border-radius: 999px; margin-left: 4px; }
@@ -579,27 +583,38 @@
                 <button class="admin-tab" data-tab="bonus" onclick="switchTab('bonus')">
                     <i class="fas fa-gift"></i> Bonus/Commission
                 </button>
-                <button class="admin-tab" data-tab="ads" onclick="switchTab('ads')">
+                <button class="admin-tab ads-head" id="adsHead" type="button" onclick="adsToggle()">
+                    <i class="fas fa-rectangle-ad"></i> Ads &amp; Promotions <span class="badge" id="adsTotalBadge" style="display:none">0</span> <i class="fas fa-chevron-down ads-caret" id="adsCaret" style="margin-left:auto;font-size:11px"></i>
+                </button>
+                <div id="adsGroup" class="ads-group" style="display:none">
+                <button class="admin-tab ads-sub" data-tab="ads" onclick="switchTab('ads')">
                     <i class="fas fa-bullhorn"></i> Receipt Ads <span class="badge" id="pendingAdBadge">0</span>
                 </button>
-                <button class="admin-tab" data-tab="promotions" onclick="switchTab('promotions')">
-                    <i class="fas fa-megaphone"></i> Promotions <span class="badge" id="promoCount">0</span>
-                </button>
-                <button class="admin-tab" data-tab="success-ads" onclick="switchTab('success-ads')">
+                <button class="admin-tab ads-sub" data-tab="success-ads" onclick="switchTab('success-ads')">
                     <i class="fas fa-image"></i> Success Page Ads
                 </button>
-                <button class="admin-tab" data-tab="adengine" onclick="switchTab('adengine')">
+                <button class="admin-tab ads-sub" data-tab="homeads" onclick="switchTab('homeads')">
+                    <i class="fas fa-rectangle-ad"></i> Home Adverts
+                </button>
+                <button class="admin-tab ads-sub" data-tab="promotions" onclick="switchTab('promotions')">
+                    <i class="fas fa-megaphone"></i> Promotions <span class="badge" id="promoCount">0</span>
+                </button>
+                <button class="admin-tab ads-sub" data-tab="messages" onclick="switchTab('messages')">
+                    <i class="fas fa-bullhorn"></i> Messages
+                </button>
+                <button class="admin-tab ads-sub" data-tab="adengine" onclick="switchTab('adengine')">
                     <i class="fas fa-chart-line"></i> Ad Engine
                 </button>
-                <button class="admin-tab" data-tab="adcredits" onclick="switchTab('adcredits')">
-                    <i class="fas fa-coins"></i> Ad Credits <span class="badge" id="boostPendingBadge">0</span>
-                </button>                
-                <button class="admin-tab" data-tab="adserve" onclick="switchTab('adserve')">
+                <button class="admin-tab ads-sub" data-tab="adserve" onclick="switchTab('adserve')">
                     <i class="fas fa-layer-group"></i> Ad Serving
                 </button>
-                <button class="admin-tab" data-tab="brands" onclick="switchTab('brands')">
+                <button class="admin-tab ads-sub" data-tab="adcredits" onclick="switchTab('adcredits')">
+                    <i class="fas fa-coins"></i> Ad Credits <span class="badge" id="boostPendingBadge">0</span>
+                </button>                
+                <button class="admin-tab ads-sub" data-tab="brands" onclick="switchTab('brands')">
                     <i class="fas fa-palette"></i> Brand Colors
                 </button>
+                </div>
                 <button class="admin-tab" data-tab="sms" onclick="switchTab('sms')">
                     <i class="fas fa-sms"></i> SMS Provider
                 </button>
@@ -632,12 +647,6 @@
                 </button>
                 <button class="admin-tab" data-tab="routing" onclick="switchTab('routing')">
                     <i class="fas fa-route"></i> Provider Routing
-                </button>
-                <button class="admin-tab" data-tab="messages" onclick="switchTab('messages')">
-                    <i class="fas fa-bullhorn"></i> Messages
-                </button>
-                <button class="admin-tab" data-tab="homeads" onclick="switchTab('homeads')">
-                    <i class="fas fa-rectangle-ad"></i> Home Adverts
                 </button>
                 <button class="admin-tab" data-tab="askq" onclick="switchTab('askq')">
                     <i class="fas fa-circle-question"></i> Ask Net365 <span class="badge" id="askOpenBadge" style="display:none">0</span>
@@ -813,6 +822,22 @@
             </div>
 
             <div class="tab-panel" id="tab-recovery">
+                <div class="panel" id="rdPanel">
+                    <h3><i class="fas fa-triangle-exclamation"></i> Money at risk <button class="btn btn-sm btn-secondary" style="float:right" onclick="rdLoad()"><i class="fas fa-sync"></i> Refresh</button></h3>
+                    <p style="color:var(--text-secondary);font-size:13px;margin:0 0 12px;">Customer money that is paid but not delivered, oldest first. Act on the top of the list. Everything here is read from live orders.</p>
+                    <div id="rdNotes" style="margin-bottom:12px"></div>
+                    <div id="rdKpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px"></div>
+                    <div id="rdAge" style="margin-bottom:14px"></div>
+                    <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">
+                        <thead><tr style="text-align:left;border-bottom:1px solid var(--border-color,#e2e8f0);"><th style="padding:8px;">Order</th><th>Service</th><th>Amount</th><th>Status</th><th>Waiting</th><th>Supplier</th><th>Channel</th><th></th></tr></thead>
+                        <tbody id="rdRows"><tr><td colspan="8" style="padding:12px;">Loading...</td></tr></tbody></table></div>
+                    <h4 style="margin:18px 0 8px;font-size:14px">Where problems come from (last 14 days)</h4>
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px">
+                        <div><div style="font-size:12px;opacity:.7;margin-bottom:4px">By service</div><div id="rdBySvc"></div></div>
+                        <div><div style="font-size:12px;opacity:.7;margin-bottom:4px">By supplier</div><div id="rdByProv"></div></div>
+                        <div><div style="font-size:12px;opacity:.7;margin-bottom:4px">Problem rate by day</div><div id="rdByDay" style="display:flex;align-items:flex-end;gap:3px;height:70px"></div></div>
+                    </div>
+                </div>
                 <div class="panel">
                     <h3><i class="fas fa-life-ring"></i> Refunds &amp; Recovery</h3>
                     <p style="color:var(--text-secondary);font-size:13px;margin-bottom:14px;">
@@ -2938,6 +2963,27 @@
             }
         }
 
+
+        /* Ads & Promotions: one menu button that opens the ad pages (the pages and their badges are unchanged) */
+        const ADS_TABS = ['ads', 'success-ads', 'homeads', 'promotions', 'messages', 'adengine', 'adserve', 'adcredits', 'brands'];
+        function adsToggle(force) {
+            const g = document.getElementById('adsGroup'); if (!g) return;
+            const open = typeof force === 'boolean' ? force : g.style.display === 'none';
+            g.style.display = open ? '' : 'none';
+            const c = document.getElementById('adsCaret'); if (c) c.className = 'fas ' + (open ? 'fa-chevron-up' : 'fa-chevron-down') + ' ads-caret';
+            try { sessionStorage.setItem('adsMenuOpen', open ? '1' : '0'); } catch (e) { }
+        }
+        function adsSync() {
+            const inAds = ADS_TABS.indexOf(currentTab) >= 0;
+            const h = document.getElementById('adsHead'); if (h) h.classList.toggle('has-active', inAds);
+            if (inAds) adsToggle(true);
+            let n = 0;
+            ['pendingAdBadge', 'boostPendingBadge', 'promoCount'].forEach(id => { const e = document.getElementById(id); n += e ? (parseInt(e.textContent, 10) || 0) : 0; });
+            const t = document.getElementById('adsTotalBadge'); if (t) { t.textContent = n; t.style.display = n ? '' : 'none'; }
+        }
+        setInterval(adsSync, 4000);
+        document.addEventListener('DOMContentLoaded', () => { try { if (sessionStorage.getItem('adsMenuOpen') === '1') adsToggle(true); } catch (e) { } adsSync(); });
+
         function switchTab(tab) {
             currentTab = tab;
             document.querySelectorAll('.tab-panel').forEach(el => el.classList.remove('active'));
@@ -2946,6 +2992,7 @@
             document.querySelectorAll('.admin-tab').forEach(el => el.classList.remove('active'));
             const tabBtn = document.querySelector(`.admin-tab[data-tab="${tab}"]`);
             if (tabBtn) tabBtn.classList.add('active');
+            try { adsSync(); } catch (e) { }
 
             if (tab === 'overview' && typeof ovLoad === 'function') ovLoad(true);
             if (tab === 'companies') { loadCompanies(); loadBotSummary(); }
@@ -2965,7 +3012,7 @@
             if (tab === 'homeads') loadHomeAds();
             if (tab === 'askq') loadAsk();
             if (tab === 'membership') loadMembership();
-            if (tab === 'recovery') loadRecovery();
+            if (tab === 'recovery') { loadRecovery(); if (typeof rdLoad === 'function') rdLoad(); }
             if (tab === 'success-ads') loadSuccessAds();
             if (tab === 'adengine') loadAdEngine();
             if (tab === 'adcredits') loadAdCredits();
@@ -4154,6 +4201,57 @@
             } catch (e) { showToast('Could not save', 'error'); }
             loadRecovery();
         }
+
+        /* ---------- Money-at-risk desk (Refunds & Recovery) ---------- */
+        function rdNaira(v) { return '\u20a6' + Math.round(Number(v || 0)).toLocaleString(); }
+        function rdAge(m) { if (m == null) return '-'; if (m < 60) return m + ' min'; if (m < 1440) return Math.floor(m / 60) + ' h ' + (m % 60) + ' m'; return Math.floor(m / 1440) + ' d ' + Math.floor((m % 1440) / 60) + ' h'; }
+        function rdEsc(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+        function rdBars(rows, key) {
+            if (!rows || !rows.length) return '<span style="opacity:.6;font-size:12px">No orders yet.</span>';
+            return rows.slice(0, 8).map(r => {
+                const w = Math.max(2, Math.min(100, r.rate * 4)); const col = r.rate >= 10 ? '#c93434' : r.rate >= 5 ? '#d97706' : '#16a34a';
+                return `<div style="font-size:12px;margin:5px 0"><div style="display:flex;justify-content:space-between"><span>${rdEsc(r[key])}</span><span><b style="color:${col}">${r.rate}%</b> &middot; ${r.problems}/${r.orders}</span></div><div style="height:6px;background:rgba(128,128,128,.2);border-radius:4px"><div style="height:6px;width:${w}%;background:${col};border-radius:4px"></div></div></div>`;
+            }).join('');
+        }
+        async function rdLoad() {
+            const rows = document.getElementById('rdRows'); if (!rows) return;
+            try {
+                const d = await adminFetch('/api/admin/recdesk?days=14');
+                if (!d.success) throw new Error(d.error || 'failed');
+                document.getElementById('rdNotes').innerHTML = (d.notes || []).map(n => `<div style="padding:8px 12px;margin-bottom:6px;border-radius:8px;background:rgba(217,119,6,.12);font-size:13px">${rdEsc(n)}</div>`).join('');
+                const open = (d.refund_queues || []).reduce((a, q) => a + q.by_status.filter(x => ['due', 'queued', 'review', 'failed'].includes(x.status)).reduce((b, x) => b + x.count, 0), 0);
+                const tile = (t, v, sub, col) => `<div style="border:1px solid var(--border-color,#e2e8f0);border-radius:10px;padding:12px"><div style="font-size:12px;opacity:.7">${t}</div><div style="font-size:22px;font-weight:700;color:${col || 'inherit'}">${v}</div><div style="font-size:12px;opacity:.7">${sub}</div></div>`;
+                document.getElementById('rdKpis').innerHTML =
+                    tile('Paid, not delivered', rdNaira(d.stuck.amount), d.stuck.count + ' order(s)', d.stuck.count ? '#c93434' : '#16a34a') +
+                    tile('Unconfirmed checkouts', d.unconfirmed.count, rdNaira(d.unconfirmed.amount) + ' open over 30 min', d.unconfirmed.count ? '#d97706' : 'inherit') +
+                    tile('Refunds waiting', open, 'in the refund queues below', open ? '#d97706' : 'inherit') +
+                    tile('Refunded, last 7 days', rdNaira(d.refunded_7d.amount), d.refunded_7d.count + ' order(s)');
+                const tot = Math.max(1, d.stuck.count);
+                document.getElementById('rdAge').innerHTML = '<div style="font-size:12px;opacity:.7;margin-bottom:4px">How long they have waited</div><div style="display:flex;height:22px;border-radius:6px;overflow:hidden;background:rgba(128,128,128,.2)">' +
+                    d.stuck.buckets.map((b, i) => `<div title="${b.label}: ${b.count} order(s), ${rdNaira(b.amount)}" style="width:${100 * b.count / tot}%;background:${['#16a34a', '#d97706', '#ea580c', '#c93434'][i]}"></div>`).join('') + '</div><div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin-top:6px">' +
+                    d.stuck.buckets.map((b, i) => `<span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${['#16a34a', '#d97706', '#ea580c', '#c93434'][i]}"></span> ${b.label}: <b>${b.count}</b> (${rdNaira(b.amount)})</span>`).join('') + '</div>';
+                rows.innerHTML = d.stuck.items.length ? d.stuck.items.map(o => {
+                    const col = o.bucket === 'over24' ? '#c93434' : o.bucket === 'h1_24' ? '#ea580c' : 'inherit';
+                    return `<tr style="border-bottom:1px solid var(--border-color,#e2e8f0)"><td style="padding:8px;font-family:monospace">${rdEsc(o.reference)}</td><td>${rdEsc(o.service)}</td><td><b>${rdNaira(o.amount)}</b></td><td>${rdEsc(o.status)}</td><td style="color:${col};font-weight:600">${rdAge(o.age_min)}</td><td>${rdEsc(o.provider)}</td><td>${rdEsc(o.channel || 'site')}</td><td style="white-space:nowrap"><button class="btn btn-sm btn-primary" onclick="rdRetry('${rdEsc(o.reference)}')">Retry</button> <button class="btn btn-sm btn-secondary" onclick="rdView('${rdEsc(o.reference)}')">View</button></td></tr>`;
+                }).join('') : '<tr><td colspan="8" style="padding:14px;color:#16a34a">Nothing is waiting. Every paid order has been delivered.</td></tr>';
+                document.getElementById('rdBySvc').innerHTML = rdBars(d.by_service, 'service');
+                document.getElementById('rdByProv').innerHTML = rdBars(d.by_provider, 'provider');
+                const mx = Math.max(5, ...((d.by_day || []).map(x => x.rate)));
+                document.getElementById('rdByDay').innerHTML = (d.by_day || []).map(x => `<div title="${x.day}: ${x.rate}% (${x.problems}/${x.orders})" style="flex:1;min-width:6px;height:${Math.max(3, 100 * x.rate / mx)}%;background:${x.rate >= 10 ? '#c93434' : x.rate >= 5 ? '#d97706' : '#16a34a'};border-radius:3px 3px 0 0"></div>`).join('');
+            } catch (e) {
+                rows.innerHTML = '<tr><td colspan="8" style="padding:12px;color:#c93434;">Could not load the desk (' + rdEsc(e.message) + '). Make sure net365_recdesk.py is on the server, then reload.</td></tr>';
+            }
+        }
+        async function rdRetry(ref) {
+            if (!confirm('Retry delivery for ' + ref + '? The customer is never charged twice.')) return;
+            try {
+                const d = await adminFetch('/api/admin/retry-fulfillment/' + encodeURIComponent(ref), { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+                showToast(d.success ? 'Delivery retried' : (d.error || 'Could not retry'), d.success ? 'success' : 'error');
+                setTimeout(rdLoad, 1200);
+            } catch (e) { showToast(e.message, 'error'); }
+        }
+        function rdView(ref) { try { switchTab('transactions'); setTimeout(() => txOpen(ref), 500); } catch (e) { } }
+
         async function loadRecovery() {
             try {
                 const d = await adminFetch('/api/admin/recovery');
