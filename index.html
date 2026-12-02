@@ -9211,16 +9211,9 @@ if(ref&&g){g.href='/api/auth/google/login?ref='+encodeURIComponent(ref);}}catch(
   function payNow(btn, errEl, path, body) {
     if (S.busy) return; S.busy = true; btn.disabled = true; var old = btn.textContent; btn.textContent = 'Preparing payment...'; errEl.style.display = 'none';
     if (!body.gateway && S.gw && S.gw !== 'paystack') body.gateway = S.gw;
-    if (window.__net365FeeAck != null) body.fee_ack = window.__net365FeeAck;
     post(path, body).then(function (r) {
       S.busy = false;
       if (needSignIn(r)) return;
-      if (r.status === 409 && r.data && r.data.code === 'FEE_CONFIRM') {
-        window.__net365FeeAck = r.data.fee; btn.disabled = false;
-        var _tot = Number(r.data.total).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        btn.textContent = 'Confirm and pay \u20a6' + _tot;
-        showErr(errEl, 'A service fee of \u20a6' + Number(r.data.fee).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' is added. You will pay \u20a6' + _tot + ' in total. Tap the button again to confirm.'); return;
-      }
       if (r.status === 409 && r.data && r.data.code === 'NETWORK_MISMATCH') {
         btn.disabled = false; btn.textContent = old;
         if (window.confirm('\u26a0\ufe0f ' + r.data.error + '\n\nPress OK to continue with ' + r.data.chosen + ', or Cancel to change the network.')) { body.confirm_network = true; return payNow(btn, errEl, path, body); }
