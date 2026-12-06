@@ -167,6 +167,10 @@ def record(provider, service, ok, reference=None):
     service = str(service or "").lower()
     if provider not in PROVIDERS or service not in SERVICES:
         return
+    # a processor we held back ourselves has not failed: keep it out of the automatic scores
+    if not ok and (_manual_block("reloadly", service) if provider == "reloadly"
+                   else all(_manual_block(s, service) for s in ("vtpass", "monnify", "flutterwave"))):
+        return
     try:
         conn = _conn()
         try:
@@ -224,6 +228,15 @@ def is_down(provider, service):
     return bool((flags.get(provider) or {}).get("down")) or _auto_down(provider, service)
 
 
+def _manual_block(provider, service):
+    """Manual lock / maintenance from net365_orchestration (False when that module is not loaded)."""
+    try:
+        import net365_orchestration as orch
+        return orch.blocked(provider, service)
+    except Exception:
+        return False
+
+
 def order(service):
     """Providers to try for this service, best first. Switched-OFF processors are left out entirely, so the list is empty
     only when the admin has switched every capable processor off."""
@@ -243,6 +256,9 @@ def order(service):
             ranked = capable
     else:
         ranked = capable
+    # manual control: the "vtpass" slot stays while at least one of its suppliers may take this service
+    ranked = [p for p in ranked if not (_manual_block("reloadly", service) if p == "reloadly"
+                                        else all(_manual_block(s, service) for s in ("vtpass", "monnify", "flutterwave")))]
     healthy = [p for p in ranked if not is_down(p, service)]
     down = [p for p in ranked if p not in healthy]
     return healthy + down

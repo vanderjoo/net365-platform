@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Net365 Business — Gift Cards & Subscriptions Command Center</title>
+  <title>Net365 Business — Bulk SMS & Receipt Advertising</title>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
   <style>
     /* =========================================================
@@ -1042,9 +1042,6 @@
       <button class="theme-toggle" onclick="toggleTheme()" title="Toggle Theme" aria-label="Toggle theme">
         <i class="fas fa-moon"></i>
       </button>
-      <button class="btn btn-primary btn-sm" onclick="openGiftCardWidget()">
-        <i class="fas fa-gift"></i> Buy Gift Cards
-      </button>
     </div>
   </nav>
 
@@ -1055,7 +1052,7 @@
     <section class="nx-command" aria-label="Business command center">
       <div class="nx-kicker"><span class="pulse"></span> Net365 Business Grid · Operational</div>
       <h1>Scale payments, messaging &amp; reach — enterprise grade.</h1>
-      <p>One command center for bulk SMS, receipt advertising, gift cards, subscriptions and partner integrations. Built for teams that move millions of transactions and millions of messages.</p>
+      <p>One command center for bulk SMS, receipt advertising, subscriptions and partner integrations. Built for teams that move millions of transactions and millions of messages.</p>
       <div class="nx-command-actions">
         <button class="btn btn-primary" onclick="scrollToCampaign()"><i class="fas fa-paper-plane"></i> Start SMS campaign</button>
         <button class="btn btn-ghost" onclick="document.getElementById('adMarketplace').scrollIntoView({behavior:'smooth'})"><i class="fas fa-bullhorn"></i> Advertise on receipts</button>
@@ -1075,113 +1072,6 @@
       <div class="nx-metric"><div class="label">Campaigns</div><div class="value" id="nxCampaignCount">0</div><div class="sub">This session</div></div>
       <div class="nx-metric"><div class="label">SMS Sent</div><div class="value" id="nxSmsCount">0</div><div class="sub">This session</div></div>
       <div class="nx-metric"><div class="label">Wallet Balance</div><div class="value" id="nxBalance">—</div><div class="sub">Connect to live wallet data</div></div>
-    </section>
-
-    <!-- ========================================================= -->
-    <!-- ===== GIFT CARDS & SUBSCRIPTIONS — MAKEOVER SECTION ===== -->
-    <!-- ========================================================= -->
-
-    <!-- Gift Card Hero -->
-    <div class="giftcard-hero">
-      <div class="giftcard-hero-left">
-        <div class="gift-badge"><i class="fas fa-star"></i> Featured Service</div>
-        <h2>Gift Cards &amp; Subscriptions, reimagined for business.</h2>
-        <p>Access thousands of global brands directly from your Net365 dashboard. Purchase gift cards, streaming subscriptions, and digital vouchers — all with enterprise-grade security and instant delivery.</p>
-        <div class="giftcard-hero-actions">
-          <button class="btn btn-primary" onclick="openGiftCardWidget()"><i class="fas fa-shopping-cart"></i> Browse Catalog</button>
-          <button class="btn btn-outline" onclick="document.getElementById('giftcardCustomizer').scrollIntoView({behavior:'smooth'})"><i class="fas fa-sliders-h"></i> Customize Plugin</button>
-        </div>
-      </div>
-      <div class="giftcard-hero-right">
-        <div class="preview-label"><i class="fas fa-eye"></i> Popular Right Now</div>
-        <div class="giftcard-mini-cards">
-          <div class="giftcard-mini-card">
-            <div class="icon" style="background:rgba(255,59,48,.12);">🎬</div>
-            <div class="info"><h4>Netflix Gift Card</h4><span>Streaming · Instant delivery</span></div>
-            <i class="fas fa-chevron-right arrow"></i>
-          </div>
-          <div class="giftcard-mini-card">
-            <div class="icon" style="background:rgba(53,217,255,.12);">🎵</div>
-            <div class="info"><h4>Spotify Premium</h4><span>Music · 1–12 months</span></div>
-            <i class="fas fa-chevron-right arrow"></i>
-          </div>
-          <div class="giftcard-mini-card">
-            <div class="icon" style="background:rgba(57,229,140,.12);">🛒</div>
-            <div class="info"><h4>Amazon Gift Card</h4><span>Shopping · Global</span></div>
-            <i class="fas fa-chevron-right arrow"></i>
-          </div>
-          <div class="giftcard-mini-card">
-            <div class="icon" style="background:rgba(255,122,0,.12);">📺</div>
-            <div class="info"><h4>Showmax Subscription</h4><span>Streaming · Africa</span></div>
-            <i class="fas fa-chevron-right arrow"></i>
-          </div>
-        </div>
-        <div style="margin-top:16px;">
-          <button class="btn btn-ghost btn-sm" style="width:100%;justify-content:center;" onclick="openGiftCardWidget()">
-            <i class="fas fa-external-link-alt"></i> Open Full Catalog
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Plugin Customizer Section (simulated full plugin page) -->
-    <section id="giftcardCustomizer" class="plugin-customizer-section">
-      <div class="plugin-customizer-card">
-        <div class="plugin-customizer-header">
-          <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
-            <div>
-              <div class="plugin-breadcrumb">
-                <span>Configure plugin</span>
-                <i class="fas fa-chevron-right" style="font-size:10px;"></i>
-                <span class="active">Customize plugin</span>
-                <i class="fas fa-chevron-right" style="font-size:10px;"></i>
-                <span>Finish</span>
-              </div>
-              <h3>Plugin Customization</h3>
-            </div>
-          </div>
-          <a href="#" class="back-link" onclick="showToast('Back to configure step — not available in this demo.','info'); return false;"><i class="fas fa-arrow-left"></i></a>
-        </div>
-        <p class="plugin-customizer-sub">Set your plugin position and color, then click Save to apply the settings.</p>
-
-        <!-- Position -->
-        <div class="plugin-option-group">
-          <label><i class="fas fa-info-circle"></i> Position on your website</label>
-          <div class="desc">Choose if you want it to be center, left or right aligned</div>
-          <div class="plugin-option-buttons" id="positionOptions">
-            <button class="plugin-option-btn" data-value="left"><i class="fas fa-align-left"></i> Left</button>
-            <button class="plugin-option-btn" data-value="center"><i class="fas fa-align-center"></i> Center</button>
-            <button class="plugin-option-btn active" data-value="full"><i class="fas fa-arrows-alt-h"></i> Full Page</button>
-            <button class="plugin-option-btn" data-value="right"><i class="fas fa-align-right"></i> Right</button>
-          </div>
-        </div>
-
-        <!-- Theme -->
-        <div class="plugin-option-group">
-          <label><i class="fas fa-info-circle"></i> Theme</label>
-          <div class="desc">Choose the color that will define the theme of your plugin</div>
-          <div class="plugin-option-buttons" id="themeOptions">
-            <button class="plugin-option-btn active" data-value="blue" style="background:rgba(53,217,255,.15);border-color:#35d9ff;color:#7dd3fc;">Blue</button>
-            <button class="plugin-option-btn" data-value="mint" style="background:rgba(57,229,140,.1);border-color:#39e58c;color:#8ff0bb;">Mint</button>
-            <button class="plugin-option-btn" data-value="custom"><i class="fas fa-pen"></i> Custom</button>
-          </div>
-        </div>
-
-        <!-- Services -->
-        <div class="plugin-option-group">
-          <label><i class="fas fa-info-circle"></i> Services</label>
-          <div class="desc">Choose the service(s) that you will like to use</div>
-          <div class="plugin-service-chips" id="serviceOptions">
-            <div class="plugin-service-chip active" data-value="giftcards">Giftcards</div>
-            <div class="plugin-service-chip" data-value="airtime">Airtime</div>
-            <div class="plugin-service-chip" data-value="data">Data Bundles</div>
-          </div>
-        </div>
-
-        <button class="plugin-save-btn" onclick="savePluginCustomization()">
-          <i class="fas fa-save" style="margin-right:8px;"></i> Save
-        </button>
-      </div>
     </section>
 
     <!-- ========================================================= -->
@@ -1226,12 +1116,6 @@
         <div class="service-desc">Internet service provider payments at scale.</div>
         <span class="badge badge-coming">Coming Soon</span>
       </div>
-      <div class="service-card" onclick="openGiftCardWidget()">
-        <span class="service-icon">🎁</span>
-        <div class="service-name">Gift Cards &amp; Subscriptions</div>
-        <div class="service-desc">Browse and buy from Reloadly's live global catalog.</div>
-        <span class="badge badge-available">Available</span>
-      </div>
       <div class="service-card" onclick="document.getElementById('adMarketplace').scrollIntoView({behavior:'smooth'})">
         <span class="service-icon">🧾</span>
         <div class="service-name">Receipt Advertising</div>
@@ -1267,7 +1151,7 @@
           <li><i class="fas fa-check"></i> Priority support &amp; analytics</li>
           <li><i class="fas fa-check"></i> Bulk contact import</li>
         </ul>
-        <a class="btn btn-primary" style="width:100%;justify-content:center;" href="mailto:support@net365co.com?subject=Net365%20Growth%20Plan%20Enquiry">Enquire about Growth</a>
+        <a class="btn btn-primary" style="width:100%;justify-content:center;" href="mailto:info@net365co.com?subject=Net365%20Growth%20Plan%20Enquiry">Enquire about Growth</a>
       </div>
 
       <div class="tier-card">
@@ -1280,7 +1164,7 @@
           <li><i class="fas fa-check"></i> Dedicated account manager</li>
           <li><i class="fas fa-check"></i> API access &amp; white-label options</li>
         </ul>
-        <a class="btn btn-purple" style="width:100%;justify-content:center;" href="mailto:support@net365co.com?subject=Net365%20Enterprise%20Partnership%20Enquiry"><i class="fas fa-envelope"></i> Talk to Sales</a>
+        <a class="btn btn-purple" style="width:100%;justify-content:center;" href="mailto:info@net365co.com?subject=Net365%20Enterprise%20Partnership%20Enquiry"><i class="fas fa-envelope"></i> Talk to Sales</a>
       </div>
     </div>
 
@@ -1413,7 +1297,6 @@
               <option value="data">Data</option>
               <option value="utility">Utility bills</option>
               <option value="topup">Wallet top-up</option>
-              <option value="giftcard">Gift cards</option>
             </select>
           </div>
           <div class="form-group">
@@ -1464,10 +1347,18 @@
         Whether you're sending 1,000 SMS or 10 million, or you want your brand on every receipt in Nigeria, our team will help you scale.
       </p>
       <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
-        <a class="btn btn-primary" href="mailto:support@net365co.com?subject=Net365%20Business%20Partnership%20Enquiry"><i class="fas fa-envelope"></i> Contact Sales</a>
+        <a class="btn btn-primary" href="mailto:info@net365co.com?subject=Net365%20Business%20Partnership%20Enquiry"><i class="fas fa-envelope"></i> Contact Sales</a>
         <a href="/marketplace" class="btn btn-ghost"><i class="fas fa-store"></i> Explore Ad Marketplace</a>
       </div>
     </div>
+    <!-- ===== CONTACT DETAILS (keep in step with the account menu in mobile.html) ===== -->
+    <address class="panel" id="contactDetails" style="font-style:normal;text-align:center;line-height:2;">
+      <h3 style="justify-content:center;"><i class="fas fa-address-card"></i> Contact us</h3>
+      <div><strong>NET365 COMMUNICATIONS LTD</strong> · RC 9136328</div>
+      <div><i class="fas fa-location-dot"></i> 40, Omoalade Alaafin Street, Pedro, Lagos</div>
+      <div><i class="fas fa-phone"></i> <a style="color:inherit" href="tel:+2348036939103">08036939103</a>, <a style="color:inherit" href="tel:+2348150450890">08150450890</a></div>
+      <div><i class="fas fa-envelope"></i> <a style="color:inherit" href="mailto:ceo@net365co.com">ceo@net365co.com</a></div>
+    </address>
   </div>
 
 
@@ -1504,9 +1395,6 @@
       document.getElementById('smsStudio').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
-    // ---------- GIFT CARDS: open the dedicated full-page store ----------
-    function openGiftCardWidget() { window.location.href = '/giftcards'; }
-
     // ---------- TOAST ----------
     function showToast(message, type = 'info') {
       const container = document.getElementById('toastContainer');
@@ -1526,34 +1414,6 @@
       const div = document.createElement('div');
       div.textContent = str == null ? '' : String(str);
       return div.innerHTML;
-    }
-
-    // =========================================================
-    // PLUGIN CUSTOMIZER INTERACTIONS
-    // =========================================================
-    document.querySelectorAll('#positionOptions .plugin-option-btn').forEach(btn => {
-      btn.addEventListener('click', function() {
-        document.querySelectorAll('#positionOptions .plugin-option-btn').forEach(b => b.classList.remove('active'));
-        this.classList.add('active');
-      });
-    });
-    document.querySelectorAll('#themeOptions .plugin-option-btn').forEach(btn => {
-      btn.addEventListener('click', function() {
-        document.querySelectorAll('#themeOptions .plugin-option-btn').forEach(b => b.classList.remove('active'));
-        this.classList.add('active');
-      });
-    });
-    document.querySelectorAll('#serviceOptions .plugin-service-chip').forEach(chip => {
-      chip.addEventListener('click', function() {
-        this.classList.toggle('active');
-      });
-    });
-
-    function savePluginCustomization() {
-      const position = document.querySelector('#positionOptions .plugin-option-btn.active')?.dataset.value || 'full';
-      const theme = document.querySelector('#themeOptions .plugin-option-btn.active')?.dataset.value || 'blue';
-      const services = [...document.querySelectorAll('#serviceOptions .plugin-service-chip.active')].map(c => c.dataset.value);
-      showToast(`✅ Plugin settings saved — Position: ${position}, Theme: ${theme}, Services: ${services.join(', ') || 'none'}`, 'success');
     }
 
     // ---------- RECEIPT AD MARKETPLACE ----------

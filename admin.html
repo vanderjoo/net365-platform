@@ -930,6 +930,8 @@
                     <div id="vtpassMaster" style="border:1px solid var(--border-color,#e2e8f0);border-radius:10px;padding:14px;margin-bottom:12px;">Loading VTpass switch...</div>
                     <div id="gatewayPanel" style="border:1px solid var(--border-color,#e2e8f0);border-radius:10px;padding:14px;margin-bottom:12px;">Loading payment gateways...</div>
                     <div id="alertsPanel" style="border:1px solid var(--border-color,#e2e8f0);border-radius:10px;padding:14px;margin-bottom:12px;">Loading alerts...</div>
+                <div class="panel" id="orchPanel" style="margin-bottom:14px;">Loading all providers...</div>
+                <div class="panel" id="monPanel" style="margin-bottom:14px;">Loading provider health...</div>
                     <div id="supplierPanel" style="border:1px solid var(--border-color,#e2e8f0);border-radius:10px;padding:14px;margin-bottom:12px;">Loading suppliers...</div>
                     <div id="routingProviders" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:16px;"></div>
                     <div style="overflow-x:auto;">
@@ -960,11 +962,23 @@
             <!-- TAB: ASK NET365 QUESTIONS -->
             <div class="tab-panel" id="tab-askq">
                 <div class="panel">
-                    <h3><i class="fas fa-circle-question"></i> Ask Net365: customer questions</h3>
-                    <p style="color:var(--text-secondary);font-size:13px;margin-bottom:12px;">Every question typed into the Ask box, what Net365 answered, and whether the customer said it helped. When Net365 has no reliable answer it tells the customer you will get back to them, and the question lands here. Your reply appears in the Ask box if they are online, in their notification bell, and by email.</p>
+                    <h3><i class="fas fa-circle-question"></i> Ask Net365: questions and ratings</h3>
+                    <p style="color:var(--text-secondary);font-size:13px;margin-bottom:12px;">Questions from the website, WhatsApp and Telegram, how each was answered and how customers rated it. Anything that needs a person is under "Needs an answer".</p>
+                    <div id="aqAI" style="font-size:13px;margin-bottom:10px;"></div>
                     <div id="aqCounts" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;font-size:13px;"></div>
-                    <label style="font-size:13px;">Show <select id="aqFilter" onchange="loadAsk()" style="padding:6px;border-radius:8px;"><option value="open">Needs an answer</option><option value="wrong">Marked wrong or "No" by the customer</option><option value="all">Everything</option></select></label>
+                    <div id="aqStats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px;font-size:13px;"></div>
+                    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:13px;">
+                        <label>Show <select id="aqFilter" onchange="loadAsk()" style="padding:6px;border-radius:8px;"><option value="open">Needs an answer</option><option value="wrong">Marked wrong or rated badly</option><option value="all">Everything</option></select></label>
+                        <label>Channel <select id="aqChannel" onchange="loadAsk()" style="padding:6px;border-radius:8px;"><option value="">All</option><option value="web">Website</option><option value="whatsapp">WhatsApp</option><option value="telegram">Telegram</option></select></label>
+                        <input id="aqSearch" type="search" placeholder="Search questions" maxlength="80" onkeydown="if(event.key==='Enter')loadAsk()" style="padding:6px;border-radius:8px;">
+                        <button class="btn btn-sm" onclick="loadAsk()">Refresh</button>
+                        <button class="btn btn-sm" onclick="aqCsv()">Download CSV</button>
+                        <button class="btn btn-sm" onclick="aqInsights()">✨ What do customers need?</button>
+                    </div>
+                    <div id="aqInsights" style="display:none;white-space:pre-line;border:1px solid var(--border-color,#e2e8f0);border-radius:12px;padding:12px;margin-top:12px;font-size:13px;"></div>
                     <div id="aqList" style="margin-top:12px;display:grid;gap:12px;"></div>
+                    <details style="margin-top:16px;font-size:13px;"><summary style="cursor:pointer;">Answers you have taught Ask Net365</summary><div id="aqKnow" style="margin-top:8px;display:grid;gap:8px;"></div></details>
+                    <details style="margin-top:10px;font-size:13px;"><summary style="cursor:pointer;">Order ratings (after a purchase)</summary><div id="aqOrders" style="margin-top:8px;overflow-x:auto;"></div></details>
                 </div>
             </div>
 
@@ -1148,6 +1162,49 @@
                     <div id="dailyTrend" style="display:flex;align-items:flex-end;gap:4px;height:120px;overflow-x:auto;"></div>
                 </div>
 
+                <div class="panel" id="botVisitorsPanel">
+                    <h3><i class="fas fa-robot"></i> Bot Visitors (Telegram &amp; WhatsApp)</h3>
+                    <div class="metric-grid" id="bvCards"></div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:16px 0 8px">
+                        <strong>Insights</strong>
+                        <div style="display:flex;gap:8px">
+                            <select id="bvDays" onchange="loadBotInsights()" aria-label="Report period">
+                                <option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option>
+                            </select>
+                            <button class="btn btn-sm btn-primary" onclick="printBotReport()"><i class="fas fa-print"></i> Print / PDF</button>
+                        </div>
+                    </div>
+                    <div id="bvInsights" style="margin-bottom:18px">Loading...</div>
+                    <strong>Revenue and profit per channel</strong>
+                    <div id="bvMoney" style="margin:8px 0 18px">Loading...</div>
+                    <div class="filters">
+                        <input type="text" id="bvSearch" placeholder="Name, username or phone" onchange="loadBotVisitors(0)" />
+                        <select id="bvPlatform" onchange="loadBotVisitors(0)">
+                            <option value="">Both bots</option><option value="telegram">Telegram</option><option value="whatsapp">WhatsApp</option>
+                        </select>
+                        <select id="bvSegment" onchange="loadBotVisitors(0)">
+                            <option value="">Everyone</option><option value="unregistered">Not registered</option><option value="registered">Registered</option>
+                            <option value="unfinished">Unfinished payment</option><option value="paid">Has paid</option>
+                        </select>
+                        <input type="date" id="bvStart" title="Seen on or after" onchange="loadBotVisitors(0)" />
+                        <input type="date" id="bvEnd" title="First seen on or before" onchange="loadBotVisitors(0)" />
+                        <button class="btn btn-sm btn-info" onclick="loadBotVisitors(0)"><i class="fas fa-sync"></i> Refresh</button>
+                        <button class="btn btn-sm btn-primary" id="bvExportBtn" onclick="exportBotVisitors()"><i class="fas fa-download"></i> Export</button>
+                    </div>
+                    <div style="overflow-x:auto;">
+                        <table>
+                            <thead><tr><th>Visitor</th><th>Platform</th><th>Phone</th><th>First seen (UTC)</th><th>Last seen (UTC)</th><th>Interactions</th><th>Last activity</th><th>Status</th></tr></thead>
+                            <tbody id="bvRows"><tr><td colspan="8">Loading...</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+                        <button class="btn btn-sm" id="bvPrev" onclick="loadBotVisitors(bvOffset - 50)">Previous</button>
+                        <button class="btn btn-sm" id="bvNext" onclick="loadBotVisitors(bvOffset + 50)">Next</button>
+                        <span id="bvCount" style="color:var(--text-secondary);font-size:12px"></span>
+                    </div>
+                    <div id="bvDetail" style="margin-top:12px"></div>
+                </div>
+
                 <div class="panel">
                     <h3><i class="fas fa-list"></i> Visitor Log</h3>
                     <div class="filters">
@@ -1243,7 +1300,7 @@
                                 </tr>
                             </thead>
                             <tbody id="companyTableBody">
-                                <tr><td colspan="9"><div class="empty-state">Loading organizations…</div></td></tr>
+                                <tr><td colspan="8"><div class="empty-state">Loading organizations…</div></td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -3007,7 +3064,7 @@
             if (tab === 'transactions') showTxSub('center');
             if (tab === 'promos') loadPromos();
             if (tab === 'chat') { loadChatConversations(); startAdminChatPolling(); }
-            if (tab === 'routing') { loadQuickRecharge(); loadRouting(); loadVtpassMaster(); loadSupplierPanel(); loadGatewayPanel(); loadAlertsPanel(); }
+            if (tab === 'routing') { loadQuickRecharge(); loadRouting(); loadVtpassMaster(); loadSupplierPanel(); loadGatewayPanel(); loadAlertsPanel(); loadOrchestration(); loadMonitor(); }
             if (tab === 'messages') loadCampaigns();
             if (tab === 'homeads') loadHomeAds();
             if (tab === 'askq') loadAsk();
@@ -3320,6 +3377,23 @@
 
         // ---- customer drawer
         function udCloseDrawer() { udEl('udDrawer').classList.remove('open'); udEl('udDrawerBg').style.display = 'none'; }
+        async function udChatCall(path, body, okMsg, uid) {
+            try {
+                const r = await adminFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+                if (r && r.success) { showToast(okMsg, 'success'); udOpen(uid); } else showToast((r && r.error) || 'Could not do that.', 'error');
+            } catch (e) { showToast('Could not do that.', 'error'); }
+        }
+        function udChatUnlink(uid, wa) {
+            if (!confirm('Unlink this chat from the customer? The customer is told in the chat and by email, and must link again with their email and PIN.')) return;
+            const reason = prompt('Reason (kept in the audit log):', 'Customer request') || '';
+            udChatCall('/api/admin/chatlinks/unlink', { user_id: uid, wa_number: wa, reason, notify: true }, 'Chat unlinked.', uid);
+        }
+        function udChatUnlinkAll(uid) {
+            if (!confirm('Unlink ALL chats for this customer?')) return;
+            const reason = prompt('Reason (kept in the audit log):', 'Customer request') || '';
+            udChatCall('/api/admin/chatlinks/unlink-all', { user_id: uid, reason, notify: true }, 'All chats unlinked.', uid);
+        }
+        function udChatUnlock(uid, wa) { udChatCall('/api/admin/chatlinks/unlock', { user_id: uid, wa_number: wa, reason: 'PIN lock cleared by admin' }, 'PIN lock cleared.', uid); }
         async function udOpen(id) {
             document.querySelectorAll('.ud-pop').forEach(p => p.classList.remove('open'));
             udEl('udDrawerBg').style.display = 'block'; const dr = udEl('udDrawer'); dr.classList.add('open'); dr.innerHTML = '<div class="ud-skel" style="height:120px"></div><div class="ud-skel"></div><div class="ud-skel"></div><div class="ud-skel"></div>';
@@ -3343,7 +3417,7 @@
                     ${svc.length ? `<div style="margin-top:12px">${svc.map(s => `<div class="ud-bar-row"><span style="width:100px">${escapeHtml(s.service)}</span><i style="width:${Math.max(4, s.n / svMax * 55)}%"></i><span class="ud-dim">${s.n} · ${udNgn(s.amount)}</span></div>`).join('')}</div>` : ''}</div>
                 <div class="ud-sec"><h4>Where and how they use Net365</h4><div class="ud-grid">${fact('Main channel', udChan(u.primary_channel))}${fact('Location', udFlag(u.country_iso) + ' ' + escapeHtml(u.location || 'unknown'))}${fact('Last seen', udAgo(u.last_seen))}${fact('Last purchase', u.last_tx ? udAgo(u.last_tx) : 'never')}${fact('Joined', udAgo(u.created_at))}${fact('Device', escapeHtml([u.device, u.os, u.browser].filter(Boolean).join(' · ') || 'unknown'))}</div>
                     ${Object.keys(u.channels || {}).length ? `<div style="margin-top:10px">${Object.entries(u.channels).map(([c, n]) => `<div class="ud-bar-row"><span style="width:100px">${udChan(c)}</span><i style="width:${Math.max(4, n / chMax * 55)}%"></i><span class="ud-dim">${n} purchases</span></div>`).join('')}</div>` : ''}
-                    ${(d.chats || []).length ? `<div class="ud-sub" style="margin-top:8px;max-width:none">Linked chats: ${d.chats.map(c => (c.channel === 'telegram' ? '✈️ Telegram ' : '💬 WhatsApp ') + escapeHtml(c.id) + (c.active ? '' : ' (off)') + (c.last_used ? ' · used ' + udAgo(c.last_used) : '')).join(' · ')}</div>` : ''}
+                    ${(d.chats || []).length ? `<div class="ud-sub" style="margin-top:8px;max-width:none">Linked chats:${d.chats.map(c => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px">${c.channel === 'telegram' ? '✈️ Telegram ' : '💬 WhatsApp '}${escapeHtml(c.id)}${c.active ? '' : ' (off)'}${c.last_used ? ' · used ' + udAgo(c.last_used) : ''}<button class="btn btn-sm btn-warning" onclick="udChatUnlink(${u.id},'${escapeHtml(c.id)}')">Unlink</button><button class="btn btn-sm btn-outline" onclick="udChatUnlock(${u.id},'${escapeHtml(c.id)}')">Reset PIN lock</button></div>`).join('')}${d.chats.length > 1 ? `<div style="margin-top:6px"><button class="btn btn-sm btn-warning" onclick="udChatUnlinkAll(${u.id})">Unlink all chats</button></div>` : ''}</div>` : `<div class="ud-sub" style="margin-top:8px;max-width:none">No Telegram or WhatsApp chat is linked. The customer links one in the chat with their email and PIN.</div>`}
                     ${u.master_phone ? `<div class="ud-sub" style="margin-top:6px;max-width:none">Bot/gate phone: ${escapeHtml(u.master_phone)} ${u.master_verified ? '✓' : '(not verified)'}</div>` : ''}</div>
                 <div class="ud-sec"><h4>Recent transactions</h4>${(d.transactions || []).map(t => `<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px dashed var(--border-color);font-size:12.5px"><div><div>${escapeHtml(t.description || t.tx_type || 'Payment')}</div><div class="ud-sub" style="max-width:none">${udAgo(t.created_at)} · ${escapeHtml(t.status || '')}${t.pay_line ? ' · ' + escapeHtml(t.pay_line) : ''}</div></div><div class="ud-money">${escapeHtml(t.currency || 'NGN')} ${udFmt(t.amount)}</div></div>`).join('') || '<div class="ud-dim">No transactions yet.</div>'}</div>
                 ${(d.events || []).length ? `<div class="ud-sec"><h4>Account activity</h4>${d.events.slice(0, 12).map(e => `<div style="font-size:12.5px;padding:4px 0"><span class="ud-dim">${udAgo(e.created_at)}</span> · ${escapeHtml(String(e.event_type).replace(/_/g, ' '))} ${e.details ? `<span class="ud-dim">${escapeHtml(String(e.details).slice(0, 80))}</span>` : ''}</div>`).join('')}</div>` : ''}
@@ -3489,7 +3563,7 @@
         function txRender(fresh) {
             const d = TX.d, rows = TX.rows; fresh = fresh || [];
             let h = '<table class="ud-t"><thead><tr><th>Time</th><th>Reference</th><th>Customer</th><th>What</th><th>Amount</th><th>Status</th><th>Gateway</th><th>Channel</th><th>Paid by</th></tr></thead><tbody>';
-            if (!rows.length) h += '<tr><td colspan="9"><div class="empty-state" style="padding:36px;text-align:center">No payments match these filters.</div></td></tr>';
+            if (!rows.length) h += '<tr><td colspan="8"><div class="empty-state" style="padding:36px;text-align:center">No payments match these filters.</div></td></tr>';
             rows.forEach(r => {
                 h += `<tr class="row ${fresh.includes(r.reference) ? 'tx-new' : ''}" onclick="txOpen('${escapeHtml(r.reference)}')"><td style="white-space:nowrap">${udAgo(r.created_at)}<div class="ud-sub">${escapeHtml(String(r.created_at || '').slice(5, 16))} UTC</div></td>
                 <td><code style="font-size:11px">${escapeHtml(r.reference)}</code></td>
@@ -3946,6 +4020,160 @@
             try { await adminFetch(`/api/admin/campaigns/${id}`, { method: 'DELETE' }); } catch (e) { }
             loadCampaigns();
         }
+        let orchData = null;
+        const orchSvc = { airtime: 'Airtime', data: 'Data', tv: 'Cable TV', education: 'Exam pins', electricity: 'Electricity', insurance: 'Insurance' };
+        const orchLabel = id => ((orchData.processors.find(p => p.id === id)) || {}).label || id;
+        const orchOpt = (v, t) => `<option value="${escapeHtml(v)}">${escapeHtml(t)}</option>`;
+        const orchTable = (heads, rows) => `<div style="overflow-x:auto"><table><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${heads.length}">Nothing recorded yet.</td></tr>`}</tbody></table></div>`;
+
+        async function loadOrchestration(days) {
+            const box = document.getElementById('orchPanel'); if (!box) return;
+            days = days || (document.getElementById('orchDays') || {}).value || 7;
+            let d;
+            try { d = await adminFetch('/api/admin/orchestration?days=' + days); } catch (e) { d = { success: false, error: e.message }; }
+            if (!d || !d.success) { box.innerHTML = `<span style="color:#c93434">Could not load all providers: ${escapeHtml((d && d.error) || 'check that net365_orchestration.py is on the server')}</span>`; return; }
+            orchData = d;
+            const ready = d.processors.filter(p => p.configured);
+            const controls = d.controls.map(c => `<div style="border:2px solid #d97706;border-radius:8px;padding:8px 10px;margin-bottom:6px">
+                <b>${c.kind === 'lock' ? `${orchSvc[c.target] || c.target} LOCKED to ${escapeHtml(orchLabel(c.provider))}` : `${escapeHtml(orchLabel(c.provider))} in MAINTENANCE`}</b>
+                · ${c.expires_at ? 'until ' + escapeHtml(c.expires_at) + ' UTC' : 'until released'} · ${escapeHtml(c.reason)} · ${escapeHtml(c.created_by || '')}
+                <button class="btn btn-sm btn-success" onclick="orchRelease(${c.id})">Release</button></div>`).join('') || '<div style="margin-bottom:6px">No manual control is active: routing is automatic.</div>';
+            const status = p => !p.configured ? 'Not set up' : !p.switched_on ? 'Off' : p.paused ? 'Paused' : 'On';
+            const procRows = d.processors.map(p => `<tr><td><b>${escapeHtml(p.label)}</b></td><td>${status(p)}</td><td>${p.services.map(s => orchSvc[s] || s).join(', ') || '-'}</td><td>${p.discount_pct === null ? '-' : p.discount_pct + '%'}</td></tr>`);
+            const secs = v => v === null ? '-' : v + 's';
+            const perfRows = d.performance.map(r => `<tr style="${r.network ? 'color:var(--text-secondary);font-size:12px' : ''}"><td>${orchSvc[r.service] || escapeHtml(r.service)}${r.network ? ' · ' + escapeHtml(r.network) : ''}</td>
+                <td>${escapeHtml(orchLabel(r.provider))}</td><td>${r.attempts}</td><td>${r.delivered}</td><td>${r.accepted}</td><td>${r.pending}</td><td>${r.provider_failed}</td><td>${r.other_failed}</td>
+                <td>${r.success_rate === null ? '-' : r.success_rate + '%'}${r.delivered + r.accepted + r.provider_failed < 20 ? ' <small>(few orders)</small>' : ''}</td><td>${secs(r.typical_seconds)} / ${secs(r.slow_seconds)}</td></tr>`);
+            const failRows = d.failures.map(f => `<tr><td>${escapeHtml(orchLabel(f.provider))}</td><td>${orchSvc[f.service] || escapeHtml(f.service)}</td><td>${escapeHtml(f.reason)}</td><td>${f.count}</td></tr>`);
+            const procOpts = ready.map(p => orchOpt(p.id, p.label)).join('');
+            const svcOpts = Object.entries(orchSvc).map(([v, t]) => orchOpt(v, t)).join('');
+            const netOpts = ['mtn', 'airtel', 'glo', '9mobile'].map(n => orchOpt(n, n.toUpperCase())).join('');
+            const timeOpts = [[15, '15 minutes'], [60, '1 hour'], [240, '4 hours'], [1440, '24 hours'], [0, 'Until I release it']].map(([v, t]) => orchOpt(v, t)).join('');
+            box.innerHTML = `<h3><i class="fas fa-route"></i> All providers</h3>
+                ${d.router_on ? '' : '<div style="color:#c93434">The provider router is OFF (PROVIDER_ROUTER_ENABLED): VTpass, Monnify and other router suppliers are not receiving orders.</div>'}
+                ${controls}${orchTable(['Processor', 'Status', 'Sells', 'Your discount setting'], procRows)}
+                <div style="margin:12px 0 6px"><b>Delivery performance</b> <select id="orchDays" onchange="loadOrchestration(this.value)">${[1, 7, 30].map(n => `<option value="${n}" ${String(n) === String(d.days) ? 'selected' : ''}>Last ${n} day${n > 1 ? 's' : ''}</option>`).join('')}</select></div>
+                ${orchTable(['Service', 'Processor', 'Attempts', 'Delivered', 'Accepted, unconfirmed', 'Pending', 'Provider failures', 'Other failures', 'Success', 'Time typical / slow'], perfRows)}
+                <div style="font-size:12px;color:var(--text-secondary)">Success = delivered or accepted, out of those plus provider failures. Pending orders and failures not caused by the provider are left out. Reloadly history starts when this was installed.</div>
+                <div style="margin:12px 0 6px"><b>Why orders failed</b></div>${orchTable(['Processor', 'Service', 'Reason', 'Count'], failRows)}
+                <div style="margin:14px 0 6px"><b>Manual control</b></div>
+                <div class="filters"><select id="orchKind" onchange="document.getElementById('orchService').style.display = this.value === 'lock' ? '' : 'none'"><option value="lock">Lock a service to one processor</option><option value="maintenance">Put a processor in maintenance</option></select>
+                    <select id="orchService">${svcOpts}</select><select id="orchProvider">${procOpts}</select><select id="orchMinutes">${timeOpts}</select>
+                    <input id="orchReason" type="text" maxlength="200" placeholder="Reason (required)"><button class="btn btn-sm btn-danger" onclick="orchApply()">Apply</button></div>
+                <div style="margin:10px 0 6px"><b>Check the route</b> <small>(sends nothing)</small></div>
+                <div class="filters"><select id="orchPvService">${svcOpts}</select><select id="orchPvNetwork">${netOpts}</select><button class="btn btn-sm btn-info" onclick="orchPreview()">Check</button></div>
+                <div id="orchPreviewOut" style="font-size:13px"></div>
+                <div style="margin:10px 0 6px"><b>Test order: real airtime</b> <small>(₦50 to ₦${d.test_max}, Reloadly up to ₦${d.reloadly_test_max || d.test_max}; costs money on live keys)</small></div>
+                <div class="filters"><select id="orchTProvider">${ready.filter(p => (p.id !== 'reloadly' || d.reloadly_test) && p.services.includes('airtime')).map(p => orchOpt(p.id, p.label)).join('')}</select><select id="orchTNetwork">${netOpts}</select>
+                    <input id="orchTPhone" type="tel" placeholder="Your test phone number"><input id="orchTAmount" type="number" min="50" max="${d.reloadly_test_max || d.test_max}" value="50" style="width:90px"><button class="btn btn-sm btn-primary" onclick="orchTest()">Send test</button></div>`;
+        }
+        const orchVal = id => document.getElementById(id).value;
+        const orchPost = (url, body) => adminFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+        function orchRefresh() { loadOrchestration(); loadSupplierPanel(); loadRouting(); }
+
+        async function orchApply() {
+            const kind = orchVal('orchKind'), service = orchVal('orchService'), provider = orchVal('orchProvider');
+            const what = kind === 'lock' ? `${orchSvc[service]} will use ONLY ${orchLabel(provider)}, with no standby.` + (['data', 'tv', 'education'].includes(service) ? ' Customers will see that processor\'s plan list and prices.' : '') : `${orchLabel(provider)} will take no new orders. Services only it sells will fail.`;
+            if (!confirm(what + '\n\nThis affects real customers: a paid order that cannot be sent goes to the refund path. Continue?')) return;
+            try {
+                const d = await orchPost('/api/admin/orchestration/control', { kind, service, provider, minutes: Number(orchVal('orchMinutes')), reason: orchVal('orchReason') });
+                showToast(d.success ? 'Applied' : (d.error || 'Could not apply'), d.success ? 'success' : 'error');
+                if (d.success) orchRefresh();
+            } catch (e) { showToast(e.message || 'Could not apply', 'error'); }
+        }
+        async function orchRelease(id) {
+            try { const d = await orchPost(`/api/admin/orchestration/control/${id}/release`); showToast(d.success ? 'Released' : 'Could not release', d.success ? 'success' : 'error'); }
+            catch (e) { showToast(e.message || 'Could not release', 'error'); }
+            orchRefresh();
+        }
+        async function orchPreview() {
+            const out = document.getElementById('orchPreviewOut');
+            try {
+                const d = await adminFetch(`/api/admin/orchestration/preview?service=${orchVal('orchPvService')}&network=${orchVal('orchPvNetwork')}`);
+                if (!d.success) throw new Error(d.error);
+                out.innerHTML = `<div>Slot order: ${d.slot_order.map(x => x === 'vtpass' ? 'Nigerian router' : 'Reloadly').join(' → ') || 'none'}${d.locked_to ? ' · locked to ' + escapeHtml(orchLabel(d.locked_to)) : ''}${d.reloadly_blocked ? ' · Reloadly held back' : ''}</div>
+                    <div>Router suppliers: ${d.suppliers.map(s => `${escapeHtml(orchLabel(s.provider))} (${s.eligible ? 'eligible, score ' + s.score : escapeHtml(s.why)})`).join('; ')}</div>`;
+            } catch (e) { out.textContent = e.message || 'Could not check'; }
+        }
+        async function orchTest() {
+            const body = { provider: orchVal('orchTProvider'), network: orchVal('orchTNetwork'), phone: orchVal('orchTPhone'), amount: Number(orchVal('orchTAmount')) };
+            body.confirm = prompt(`This buys real ₦${body.amount} airtime for ${body.phone} through ${orchLabel(body.provider)}. Type SEND to continue.`);
+            if (body.confirm === null) return;
+            try {
+                const d = await orchPost('/api/admin/orchestration/test', body);
+                if (!d.success) throw new Error(d.error);
+                alert(`${d.reference}: ${d.status}\n${d.message}${d.status === 'pending' ? '\nCheck with the provider before sending another.' : ''}`);
+                loadOrchestration();
+            } catch (e) { showToast(e.message || 'Test failed', 'error'); }
+        }
+        async function loadMonitor() {
+            const box = document.getElementById('monPanel'); if (!box) return;
+            let d;
+            try { d = await adminFetch('/api/admin/monitor?days=7'); } catch (e) { d = { success: false, error: e.message }; }
+            if (!d || !d.success) { box.innerHTML = `<span style="color:#c93434">Could not load provider health: ${escapeHtml((d && d.error) || 'check that net365_monitor.py is on the server')}</span>`; return; }
+            const col = { healthy: '#16a34a', degraded: '#d97706', down: '#c93434' };
+            const nets = ['mtn', 'airtel', 'glo', '9mobile'], s = d.settings, on = s.gapfill_enabled === '1';
+            const num = v => v === null || v === undefined ? '-' : v;
+            const rows = d.providers.map(p => `<tr><td><b>${escapeHtml(p.label)}</b></td>
+                <td style="color:${col[p.state] || '#64748b'};font-weight:700">${escapeHtml(String(p.state).toUpperCase())}</td>
+                <td>${num(p.uptime_24h)}${p.uptime_24h === null ? '' : '%'} / ${num(p.uptime_7d)}${p.uptime_7d === null ? '' : '%'}</td>
+                <td>${p.typical_ms === null ? '-' : p.typical_ms + ' ms'}</td>
+                <td>${p.breaker && p.breaker.state !== 'closed' ? `<b style="color:#c93434">${escapeHtml(p.breaker.state.toUpperCase())}</b>${p.breaker.retry_in ? ' · trial in ' + Math.ceil(p.breaker.retry_in / 60) + ' min' : ''}<div style="font-size:12px">${escapeHtml(p.breaker.reason || '')}</div><button class="btn btn-sm btn-success" onclick="monReset('${p.id}')">Put back in service</button>` : '<span style="color:#16a34a">In service</span>'}</td>
+                <td>${p.real_orders_24h ? p.real_orders_24h.orders + ' orders, ' + num(p.real_orders_24h.success_rate) + '% delivered' : 'no real orders'}</td>
+                <td>${p.gapfill.runs ? p.gapfill.delivered + ' of ' + p.gapfill.runs + ' delivered' : '-'}</td>
+                <td style="font-size:12px">${p.last_failure ? escapeHtml(p.last_failure.at) + ' UTC: ' + escapeHtml(p.last_failure.message || '') : 'none'}</td></tr>`).join('');
+            const runs = d.runs.map(r => `<div>${escapeHtml(r.created_at)} · ${escapeHtml(r.provider)} ${escapeHtml(r.network || '')} ₦${r.amount} · <b>${escapeHtml(r.status || '')}</b> ${escapeHtml(r.message || '')}</div>`).join('') || 'No gap-fillers yet.';
+            const events = d.events.map(r => `<div>${escapeHtml(r.created_at)} · ${escapeHtml(r.message)}</div>`).join('') || 'No outages recorded.';
+            box.innerHTML = `<h3 style="margin:0 0 6px">Provider health</h3>
+                <div style="font-size:13px;margin-bottom:8px">Free checks run every ${Math.round(d.interval / 60)} minutes with this server's own keys and cost nothing. They show whether a provider is reachable, fast and accepting our login. They do not prove an order is delivered: real orders and gap-fillers do that.
+                <button class="btn btn-sm btn-info" onclick="monProbe()">Check now</button>
+                <div style="margin-top:6px">Telegram alerts: ${d.alerts.ready ? `<b style="color:#16a34a">ready (${d.alerts.chats} chat${d.alerts.chats > 1 ? 's' : ''})</b> <button class="btn btn-sm btn-info" onclick="monAlertTest()">Send test alert</button>` : `<b style="color:#d97706">not set up</b>: add ${d.alerts.token ? '' : 'TELEGRAM_BOT_TOKEN and '}PROVIDER_ALERT_CHAT_IDS (your Telegram chat id) to the server environment`}</div></div>
+                <div style="overflow-x:auto"><table class="table" style="width:100%;font-size:13px"><thead><tr><th>Provider</th><th>Status</th><th>Reachable 24h / 7d</th><th>Typical speed</th><th>Circuit breaker</th><th>Real orders 24h</th><th>Gap-fillers 7d</th><th>Last failure</th></tr></thead><tbody>${rows}</tbody></table></div>
+                <div style="margin:12px 0 4px;border:2px solid ${on ? '#d97706' : '#cbd5e1'};border-radius:8px;padding:10px">
+                    <b>Live gap-fillers: ${on ? 'ON' : 'OFF'}</b> · spent today ₦${d.spent_today} of ₦${s.gapfill_daily_cap}
+                    <div style="font-size:13px;margin:4px 0">${d.gapfill_allowed ? 'When on, a small real airtime purchase goes to YOUR numbers below, only for a provider and network with no real order for the idle time, and only while it is not in maintenance or down.' : 'Disabled on this server (MONITOR_GAPFILL_ALLOWED=0).'}</div>
+                    <div class="filters">Amount ₦<input id="monAmt" type="number" min="50" max="200" value="${escapeHtml(s.gapfill_amount)}" style="width:80px">
+                    Daily cap ₦<input id="monCap" type="number" min="0" max="5000" value="${escapeHtml(s.gapfill_daily_cap)}" style="width:90px">
+                    Idle hours<input id="monIdle" type="number" min="0.5" max="48" step="0.5" value="${escapeHtml(s.gapfill_idle_hours)}" style="width:80px"></div>
+                    <div class="filters">${nets.map(n => `${n.toUpperCase()} <input id="monPh_${n}" type="tel" placeholder="${s.phones[n] || 'own number'}" style="width:130px">`).join(' ')}</div>
+                    <div style="font-size:12px;margin-bottom:6px">Numbers are shown as the last 4 digits only. Leave a box empty to keep the saved number.</div>
+                    <button class="btn btn-sm btn-primary" onclick="monSave()">Save settings</button>
+                    ${on ? '<button class="btn btn-sm btn-danger" onclick="monSwitch(false)">Switch OFF</button>' : (d.gapfill_allowed ? '<button class="btn btn-sm btn-danger" onclick="monSwitch(true)">Switch ON</button>' : '')}
+                </div>
+                <div style="font-size:13px"><b>Recent gap-fillers</b><div>${runs}</div><div style="margin-top:6px"><b>Recent outages</b></div>${events}</div>`;
+        }
+        function monBody() {
+            const b = { gapfill_amount: orchVal('monAmt'), gapfill_daily_cap: orchVal('monCap'), gapfill_idle_hours: orchVal('monIdle') };
+            ['mtn', 'airtel', 'glo', '9mobile'].forEach(n => { const v = orchVal('monPh_' + n); if (v) b['gapfill_phone_' + n] = v; });
+            return b;
+        }
+        async function monSend(body, done) {
+            try {
+                const d = await orchPost('/api/admin/monitor/settings', body);
+                if (!d.success) throw new Error(d.error);
+                showToast(done, 'success'); loadMonitor();
+            } catch (e) { showToast(e.message || 'Could not save', 'error'); }
+        }
+        function monSave() { monSend(monBody(), 'Saved'); }
+        function monSwitch(turnOn) {
+            if (!turnOn) return monSend({ gapfill_enabled: '0' }, 'Gap-fillers switched off');
+            const word = prompt('This lets Net365 spend real money on small airtime purchases to your own numbers, up to the daily cap. Type ENABLE to continue.');
+            if (word === null) return;
+            monSend({ ...monBody(), gapfill_enabled: '1', confirm: word }, 'Gap-fillers switched on');
+        }
+        async function monReset(id) {
+            if (!confirm('Put this provider back in service now? Customer orders will go to it immediately.')) return;
+            try { const d = await orchPost('/api/admin/monitor/breaker', { provider: id }); if (!d.success) throw new Error(d.error); showToast('Back in service', 'success'); loadMonitor(); loadOrchestration(); }
+            catch (e) { showToast(e.message || 'Could not reset', 'error'); }
+        }
+        async function monAlertTest() {
+            try { const d = await orchPost('/api/admin/monitor/alert-test', {}); if (!d.success) throw new Error(d.error); showToast('Test alert sent', 'success'); }
+            catch (e) { showToast(e.message || 'Could not send', 'error'); }
+        }
+        async function monProbe() {
+            try { const d = await orchPost('/api/admin/monitor/probe', {}); if (!d.success) throw new Error(d.error); showToast('Checked', 'success'); loadMonitor(); }
+            catch (e) { showToast(e.message || 'Could not check', 'error'); }
+        }
         async function loadSupplierPanel() {
             const box = document.getElementById('supplierPanel'); if (!box) return;
             let d = null;
@@ -4134,23 +4362,62 @@
         // ASK NET365 QUESTIONS + MEMBERSHIP (admin only)
         // ============================================
         const AQ_OUT = { action: 'Opened a screen', answered: 'Gave a ready answer', unanswered: 'Said it will get back to them', other: 'Other' };
+        const AQ_CH = { web: '🌐 Website', whatsapp: '🟢 WhatsApp', telegram: '✈️ Telegram' };
+        let aqRows = [];
+        function aqExtras(d) {
+            const c = d.counts, box = (title, lines) => `<div style="border:1px solid var(--border-color,#e2e8f0);border-radius:10px;padding:10px;"><b>${title}</b><br>${lines.length ? lines.join('<br>') : 'No data yet'}</div>`;
+            document.getElementById('aqAI').innerHTML = d.ai.on ? `✨ AI answers are <b style="color:#16a34a">on</b>. ${Number(c.ai_today)} of ${Number(d.ai.limit)} used today.` : '✨ AI answers are <b style="color:#c93434">off</b>. Set OPENROUTER_API_KEY on the web server and restart it.';
+            document.getElementById('aqStats').innerHTML =
+                box('By channel', d.channels.map(x => `${AQ_CH[x.channel] || escapeHtml(x.channel)}: ${Number(x.asked)} asked · 👍 ${Number(x.up || 0)} · 👎 ${Number(x.down || 0)}${x.stars ? ' · ★ ' + Number(x.stars) : ''}`)) +
+                box('What people ask about (AI)', d.topics.map(x => `${escapeHtml(String(x.topic).replace(/_/g, ' '))}: ${Number(x.n)}`)) +
+                box('Wanted but not offered yet', d.demand.map(x => `${escapeHtml(x.service)}: ${Number(x.n)}`));
+            document.getElementById('aqKnow').innerHTML = d.knowledge.length ? d.knowledge.map(k => `<div style="border:1px solid var(--border-color,#e2e8f0);border-radius:8px;padding:8px;"><b>${escapeHtml(k.question)}</b><div style="white-space:pre-line">${escapeHtml(k.answer)}</div><button class="btn btn-sm btn-danger" onclick="aqForget(${Number(k.id)})">Remove</button></div>`).join('') : 'None yet. Tick "Teach Net365" when you reply.';
+            const o = d.order_ratings;
+            document.getElementById('aqOrders').innerHTML = !o ? 'Order ratings are not available on this server.' : !o.length ? 'No order ratings yet.' :
+                '<table style="width:100%;border-collapse:collapse;"><tr style="text-align:left"><th>Order</th><th>Rating</th><th>Channel</th><th>Comment</th><th>Date</th></tr>' +
+                o.map(r => `<tr><td>${escapeHtml(String(r.reference || ''))}</td><td>${Number(r.rating)}${r.scale ? '/' + Number(r.scale) : ''}</td><td>${escapeHtml(String(r.channel || ''))}</td><td>${escapeHtml(String(r.comment || ''))}</td><td>${escapeHtml(String(r.created_at || ''))}</td></tr>`).join('') + '</table>';
+        }
+        async function aqForget(id) {
+            if (!confirm('Remove this taught answer?')) return;
+            try { await adminFetch('/api/admin/ask/knowledge/' + id + '/delete', { method: 'POST' }); } catch (e) { showToast('Could not remove', 'error'); }
+            loadAsk();
+        }
+        async function aqInsights() {
+            const box = document.getElementById('aqInsights'); box.style.display = 'block'; box.textContent = 'Reading recent questions…';
+            try {
+                const d = await adminFetch('/api/admin/ask/insights', { method: 'POST' });
+                box.textContent = d.success ? `AI summary of the last ${d.based_on} questions (check before acting):\n\n${d.summary}` : (d.error || 'Could not create the summary.');
+            } catch (e) { box.textContent = 'Could not create the summary.'; }
+        }
+        function aqCsv() {
+            if (!aqRows.length) { showToast('Nothing to download', 'error'); return; }
+            const cols = ['created_at', 'channel', 'country', 'question', 'outcome', 'status', 'topic', 'feedback', 'stars', 'ai_answer', 'admin_answer'];
+            const cell = v => { let t = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob(['\ufeff' + [cols.join(',')].concat(aqRows.map(r => cols.map(k => cell(r[k])).join(','))).join('\r\n')], { type: 'text/csv' }));
+            a.download = 'ask-net365.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        }
         async function loadAsk() {
             const list = document.getElementById('aqList'); if (!list) return;
             try {
-                const d = await adminFetch('/api/admin/ask?filter=' + document.getElementById('aqFilter').value); if (!d.success) throw new Error('x');
+                const d = await adminFetch('/api/admin/ask?filter=' + document.getElementById('aqFilter').value + '&channel=' + document.getElementById('aqChannel').value + '&search=' + encodeURIComponent(document.getElementById('aqSearch').value.trim())); if (!d.success) throw new Error('x');
+                aqRows = d.questions; aqExtras(d);
                 const c = d.counts;
-                document.getElementById('aqCounts').innerHTML = [['Needs an answer', c.open], ['No ready answer', c.unanswered], ['Customer said No', c.thumbs_down], ['Said Yes', c.thumbs_up], ['Total asked', c.total]]
+                document.getElementById('aqCounts').innerHTML = [['Needs an answer', c.open], ['No ready answer', c.unanswered], ['Customer said No', c.thumbs_down], ['Said Yes', c.thumbs_up], ['Average stars (' + Number(c.stars_count) + ' rated)', c.stars_avg == null ? '–' : c.stars_avg], ['Total asked', c.total]]
                     .map(x => `<div style="border:1px solid var(--border-color,#e2e8f0);border-radius:10px;padding:8px 12px;"><b style="font-size:18px">${x[1]}</b><br>${x[0]}</div>`).join('');
                 const bd = document.getElementById('askOpenBadge'); if (bd) { bd.textContent = c.open; bd.style.display = c.open ? '' : 'none'; }
                 list.innerHTML = d.questions.length ? d.questions.map(q => `<div style="border:1px solid var(--border-color,#e2e8f0);border-radius:12px;padding:12px;">
-                    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-secondary);"><span>${escapeHtml(q.who)}${q.contact ? ' · ' + escapeHtml(q.contact) : ' · no email'}${q.country ? ' · ' + escapeHtml(q.country) : ''}</span><span>${escapeHtml(q.created_at || '')}</span></div>
+                    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-secondary);"><span>${AQ_CH[q.channel] || ''} · ${escapeHtml(q.who)}${q.contact ? ' · ' + escapeHtml(q.contact) : ' · no email'}${q.country ? ' · ' + escapeHtml(q.country) : ''}</span><span>${escapeHtml(q.created_at || '')}</span></div>
                     <div style="font-size:15px;margin:6px 0;"><b>${escapeHtml(q.question)}</b></div>
                     <div style="font-size:12.5px;color:var(--text-secondary);">Net365 responded: <b>${AQ_OUT[q.outcome] || q.outcome}</b>${q.shown ? ' — ' + escapeHtml(q.shown.slice(0, 140)) : ''}${q.matched ? ' <i>(' + escapeHtml(q.matched) + ')</i>' : ''}</div>
+                    ${q.ai_answer ? `<div style="border-left:3px solid #7c3aed;padding:4px 10px;margin:6px 0;font-size:13px;white-space:pre-line;"><b>✨ AI answered</b>${q.topic ? ' · ' + escapeHtml(q.topic.replace(/_/g, ' ')) : ''}<br>${escapeHtml(q.ai_answer)}</div>` : ''}
+                    ${q.stars || q.comment ? `<div style="font-size:13px;">${q.stars ? '★ ' + Number(q.stars) + ' of 5' : ''} ${q.comment ? '“' + escapeHtml(q.comment) + '”' : ''}</div>` : ''}
                     <div style="font-size:12.5px;margin:4px 0;">Customer: ${q.feedback === 'down' ? '<b style="color:#c93434">said it did not help</b>' : q.feedback === 'up' ? '<b style="color:#16a34a">said it helped</b>' : 'no rating'} · You: ${q.admin_flag === 'wrong' ? '<b style="color:#c93434">marked wrong</b>' : q.admin_flag === 'correct' ? '<b style="color:#16a34a">marked correct</b>' : 'not reviewed'} · Status: <b>${escapeHtml(q.status)}</b></div>
                     ${q.admin_answer ? `<div style="background:rgba(22,163,74,.1);border-radius:8px;padding:8px;font-size:13px;margin:6px 0;white-space:pre-line;"><b>Your reply</b> (${escapeHtml(q.delivered || 'not delivered')}):<br>${escapeHtml(q.admin_answer)}</div>` : ''}
                     <textarea id="aqA${q.id}" rows="2" maxlength="1500" placeholder="Write the answer for this customer" style="width:100%;box-sizing:border-box;padding:8px;border-radius:8px;margin-top:6px;"></textarea>
                     <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:6px;font-size:13px;">
-                        <label><input type="checkbox" id="aqP${q.id}" checked> Show in their Ask box and notifications</label>
+                        <label><input type="checkbox" id="aqP${q.id}" checked> ${q.chat_possible ? 'Send to their chat' : 'Show in their Ask box and notifications'}</label>
+                        <label title="Future AI answers may reuse this reply for anyone. Leave out personal details."><input type="checkbox" id="aqT${q.id}"> Teach Net365 (reusable, no personal details)</label>
                         <label><input type="checkbox" id="aqE${q.id}" ${q.contact ? 'checked' : 'disabled'}> Email${q.contact ? '' : ' (no email known)'}</label>
                         <button class="btn btn-sm" onclick="aqSend(${q.id})">Send reply</button>
                         <button class="btn btn-sm" onclick="aqFlag(${q.id},'correct')">Answer was right</button>
@@ -4162,7 +4429,7 @@
         async function aqSend(id) {
             const a = document.getElementById('aqA' + id).value.trim(); if (!a) { showToast('Write the answer first', 'error'); return; }
             try {
-                const d = await adminFetch('/api/admin/ask/' + id + '/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: a, in_app: document.getElementById('aqP' + id).checked, email: document.getElementById('aqE' + id).checked }) });
+                const d = await adminFetch('/api/admin/ask/' + id + '/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: a, in_app: document.getElementById('aqP' + id).checked, email: document.getElementById('aqE' + id).checked, teach: document.getElementById('aqT' + id).checked }) });
                 showToast(d.success ? (d.warning || ('Sent: ' + d.delivered.join(', '))) : (d.error || 'Could not send'), d.success && !d.warning ? 'success' : 'error');
             } catch (e) { showToast('Could not send', 'error'); }
             loadAsk();
@@ -4309,11 +4576,215 @@
         }
 
         // ============================================
+        // BOT VISITORS (Telegram & WhatsApp)
+        // ============================================
+        let bvOffset = 0, bvList = [], bvRequest = 0;
+
+        function bvQuery(limit, offset) {
+            const p = new URLSearchParams({ limit, offset });
+            [['q', 'bvSearch'], ['platform', 'bvPlatform'], ['segment', 'bvSegment'], ['start_date', 'bvStart'], ['end_date', 'bvEnd']]
+                .forEach(([key, id]) => { const v = document.getElementById(id).value.trim(); if (v) p.set(key, v); });
+            return '/api/admin/bot-visitors?' + p;
+        }
+        const bvName = v => [v.first_name, v.last_name].filter(Boolean).join(' ') || (v.username ? '@' + v.username : 'Unknown');
+        const bvPhone = v => v.phone_number ? '+' + v.phone_number : 'Not shared';
+        const bvStatus = v => [
+            Date.now() - Date.parse(v.last_seen.replace(' ', 'T') + 'Z') < 7 * 864e5 ? 'Active' : 'Inactive',
+            v.registered_user_id ? 'Registered' : 'Not registered',
+            v.unfinished_payment ? 'Unfinished payment' : (v.has_paid ? 'Has paid' : '')
+        ].filter(Boolean).join(' · ');
+        const bvLabel = s => String(s || '').replace(/_/g, ' ');
+
+        async function loadBotVisitors(offset) {
+            bvOffset = Math.max(0, offset || 0);
+            const body = document.getElementById('bvRows');
+            const mine = ++bvRequest;
+            try {
+                const [s, d] = await Promise.all([adminFetch('/api/admin/bot-visitors/stats'), adminFetch(bvQuery(50, bvOffset))]);
+                if (mine !== bvRequest) return;
+                if (!s.success || !d.success) throw new Error(s.error || d.error || 'Could not load');
+                const t = s.stats;
+                document.getElementById('bvCards').innerHTML = [
+                    ['Total', t.total], ['Telegram', t.telegram], ['WhatsApp', t.whatsapp], ['New today', t.new_today],
+                    ['Active (7 days)', t.active_7d], ['Returning', t.returning_visitors], ['Registered', t.registered],
+                    ['Have paid', t.paid], ['Unfinished payment', t.unfinished]
+                ].map(([label, n]) => `<div class="metric-card"><div class="value">${Number(n).toLocaleString()}</div><div class="label">${label}</div></div>`).join('');
+                bvList = d.visitors;
+                body.innerHTML = bvList.length ? bvList.map((v, i) => `<tr>
+                    <td>${escapeHtml(bvName(v))}${v.username ? '<br><small>@' + escapeHtml(v.username) + '</small>' : ''}<div style="white-space:nowrap;margin-top:4px"><button class="btn btn-sm" onclick="showBotVisitor(${i})">Activity</button> <button class="btn btn-sm" onclick="deleteBotVisitor(${i})" title="Erase this person's record"><i class="fas fa-trash"></i></button></div></td>
+                    <td>${v.platform === 'telegram' ? 'Telegram' : 'WhatsApp'}</td>
+                    <td>${escapeHtml(bvPhone(v))}</td>
+                    <td>${escapeHtml(v.first_seen)}</td>
+                    <td>${escapeHtml(v.last_seen)}</td>
+                    <td>${Number(v.total_interactions)}</td>
+                    <td>${escapeHtml(bvLabel(v.last_activity))}</td>
+                    <td>${escapeHtml(bvStatus(v))}</td>
+                </tr>`).join('') : '<tr><td colspan="8">No bot visitors match.</td></tr>';
+                document.getElementById('bvCount').textContent = d.total ? `${bvOffset + 1}-${bvOffset + bvList.length} of ${d.total}` : '';
+                document.getElementById('bvPrev').disabled = bvOffset === 0;
+                document.getElementById('bvNext').disabled = bvOffset + bvList.length >= d.total;
+                document.getElementById('bvDetail').innerHTML = '';
+            } catch (e) {
+                if (e.message === 'unauthorized') { showGateAgain(); return; }
+                body.innerHTML = `<tr><td colspan="8">${escapeHtml(e.message)}</td></tr>`;
+            }
+        }
+
+        let bvInsightRequest = 0;
+        const BV_COLORS = { telegram: '#2a78d6', whatsapp: '#eb6834' };
+        const bvPct = (a, b) => b ? (100 * a / b).toFixed(1) + '%' : '-';
+        const bvBox = (title, inner) => `<div style="border:1px solid var(--border-color,#e2e8f0);border-radius:12px;padding:12px;min-width:0;break-inside:avoid"><div style="font-weight:700;margin-bottom:8px">${title}</div>${inner}</div>`;
+        const bvBar = (n, max, color) => `<div style="background:rgba(127,127,127,.15);border-radius:4px;height:10px"><div style="width:${max ? 100 * n / max : 0}%;height:10px;border-radius:4px;background:${color};print-color-adjust:exact;-webkit-print-color-adjust:exact"></div></div>`;
+        const bvTable = (heads, rows) => rows.length ? `<div style="overflow-x:auto"><table><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<div style="color:var(--text-secondary)">Nothing recorded in this period.</div>';
+
+        function bvColumns(items, label) {
+            const max = Math.max(1, ...items.map(i => i.parts.reduce((s, p) => s + p[0], 0)));
+            return `<div style="font-size:11px;color:var(--text-secondary)">Peak: ${max}</div><div style="display:flex;align-items:flex-end;gap:2px;height:110px" role="img" aria-label="${label}">${items.map(i =>
+                `<div title="${escapeHtml(i.tip)}" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%;min-width:0">${i.parts.map(p =>
+                    `<div style="height:${100 * p[0] / max}%;background:${p[1]};print-color-adjust:exact;-webkit-print-color-adjust:exact"></div>`).join('')}</div>`).join('')}</div>
+                <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-secondary)"><span>${items[0].axis}</span><span>${items[items.length - 1].axis}</span></div>`;
+        }
+
+        async function loadBotInsights() {
+            loadBotMoney();
+            const box = document.getElementById('bvInsights');
+            const mine = ++bvInsightRequest;
+            try {
+                const d = await adminFetch('/api/admin/bot-visitors/insights?days=' + document.getElementById('bvDays').value);
+                if (mine !== bvInsightRequest) return;
+                if (!d.success) throw new Error(d.error || 'Could not load');
+                const change = key => {
+                    if (!d.previous || !d.previous[key]) return 'no earlier period to compare';
+                    const c = Math.round(100 * (d.totals[key] - d.previous[key]) / d.previous[key]);
+                    return `${c > 0 ? '▲ ' : c < 0 ? '▼ ' : ''}${Math.abs(c)}% vs previous ${d.days} days`;
+                };
+                const kpis = [['New visitors', 'new'], ['Active visitors', 'active'], ['Interactions', 'interactions'], ['Payments confirmed', 'payments']]
+                    .map(([l, k]) => `<div class="metric-card"><div class="value">${d.totals[k].toLocaleString()}</div><div class="label">${l}</div><div style="font-size:11px;color:var(--text-secondary)">${change(k)}</div></div>`).join('');
+                const findings = d.findings.map(f => `<div style="border-left:4px solid #6366f1;padding:6px 10px;margin-bottom:8px"><strong>${escapeHtml(f.title)}</strong><div style="font-size:13px">${escapeHtml(f.detail)}</div>${
+                    f.segment ? `<button class="btn btn-sm" onclick="showBotSegment('${f.segment === 'unfinished' ? 'unfinished' : 'unregistered'}')">Show these visitors</button>` : ''}</div>`).join('');
+                const f = d.funnel;
+                const funnel = [['New visitors', f.visitors], ['Asked about a service', f.explored], ['Started a payment', f.started_payment], ['Paid', f.paid]]
+                    .map(([l, n]) => `<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;font-size:13px"><span>${l}</span><span>${n} (${bvPct(n, f.visitors)})</span></div>${bvBar(n, f.visitors, '#6366f1')}</div>`).join('');
+                const tg = d.channels.telegram, wa = d.channels.whatsapp;
+                const compare = bvTable(['New visitors in period', 'Telegram', 'WhatsApp'], [
+                    ['Visitors', tg.visitors, wa.visitors],
+                    ...[['Asked about a service', 'explored'], ['Started a payment', 'started_payment'], ['Paid', 'paid'], ['Came back another day', 'returned'], ['Linked account', 'registered']]
+                        .map(([l, k]) => [l, bvPct(tg[k], tg.visitors), bvPct(wa[k], wa.visitors)])]);
+                const legend = `<div style="font-size:12px;margin-bottom:4px">${Object.entries(BV_COLORS).map(([k, c]) => `<span style="margin-right:12px"><span style="color:${c}">■</span> ${k === 'telegram' ? 'Telegram' : 'WhatsApp'}</span>`).join('')}</div>`;
+                const daily = legend + bvColumns(d.daily.map(x => ({ axis: x.date.slice(5), tip: `${x.date}: Telegram ${x.telegram}, WhatsApp ${x.whatsapp}`, parts: [[x.whatsapp, BV_COLORS.whatsapp], [x.telegram, BV_COLORS.telegram]] })), 'New visitors per day');
+                const hours = bvColumns(d.hours.map((n, h) => ({ axis: `${String(h).padStart(2, '0')}:00`, tip: `${h}:00 - ${n} interactions`, parts: [[n, '#6366f1']] })), 'Interactions by hour of day');
+                const services = bvTable(['Service', 'People', 'Requests', 'Also paid'], d.services.map(s => [escapeHtml(bvLabel(s.service)), s.people, s.requests, bvPct(s.paid_people, s.people)]));
+                const sources = bvTable(['Source', 'New visitors', 'Paid', 'Linked account'], d.sources.map(s => [escapeHtml(s.source), s.visitors, bvPct(s.paid, s.visitors), bvPct(s.registered, s.visitors)]));
+                box.innerHTML = `<div class="metric-grid">${kpis}</div>
+                    <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))">
+                        ${bvBox('What this tells you', findings || 'Nothing to flag yet.')}${bvBox('Conversion funnel (new visitors)', funnel)}
+                        ${bvBox('Telegram vs WhatsApp', compare)}${bvBox('New visitors per day', daily)}
+                        ${bvBox('Services people ask about', services)}${bvBox('Busiest hours (Nigerian time)', hours)}
+                        ${bvBox('Where new visitors come from', sources)}
+                    </div>`;
+            } catch (e) {
+                if (e.message === 'unauthorized') { showGateAgain(); return; }
+                box.textContent = 'Could not load insights: ' + e.message;
+            }
+        }
+
+        let bvMoneyRequest = 0;
+        async function loadBotMoney() {
+            const box = document.getElementById('bvMoney');
+            const mine = ++bvMoneyRequest;
+            try {
+                const tz = typeof txTz === 'function' ? txTz() : 60;
+                const d = await adminFetch(`/api/admin/bot-visitors/money?days=${document.getElementById('bvDays').value}&tz=${tz}`);
+                if (mine !== bvMoneyRequest) return;
+                if (!d.success) throw new Error(d.error || 'Could not load');
+                const naira = n => n === null ? '-' : (n < 0 ? '-₦' : '₦') + Math.abs(n).toLocaleString('en-NG', { maximumFractionDigits: 2 });
+                const tg = d.channels.telegram, wa = d.channels.whatsapp;
+                const line = (label, key, fmt) => [label, fmt(tg[key]), fmt(wa[key])];
+                const count = n => Number(n).toLocaleString();
+                const main = bvTable(['', 'Telegram', 'WhatsApp'], [
+                    line('Successful sales', 'sales', count), line('Revenue', 'revenue', naira), line('Customer fees', 'fee', naira),
+                    line('Profit contribution (estimate)', 'contribution', naira), line('Active visitors', 'active_visitors', count),
+                    line('Visitors who bought', 'buyers', count), line('Revenue per active visitor', 'revenue_per_visitor', naira),
+                    line('Contribution per active visitor (estimate)', 'contribution_per_visitor', naira),
+                    ['Sales matched to a visitor', `${tg.matched_sales} of ${tg.sales}`, `${wa.matched_sales} of ${wa.sales}`]]);
+                const stuck = bvTable(['', 'Telegram', 'WhatsApp'], [
+                    ['Checkouts not completed', `${tg.pending_count} · ${naira(tg.pending_value)}`, `${wa.pending_count} · ${naira(wa.pending_value)}`],
+                    ['Paid but not delivered', `${tg.undelivered_count} · ${naira(tg.undelivered_value)}`, `${wa.undelivered_count} · ${naira(wa.undelivered_value)}`]])
+                    + `<div style="font-size:12px;margin-top:6px">Not-completed value includes retries, so it overstates lost sales.${
+                        d.first_purchase_sample ? ` Median time from first visit to first purchase: <strong>${d.hours_to_first_purchase} hours</strong> (${d.first_purchase_sample} new buyers).` : ''}</div>`;
+                const sources = bvTable(['Source', 'Buyers', 'Sales', 'Revenue', 'Contribution (est.)'], d.sources.map(s => [escapeHtml(s.source), s.buyers, s.sales, naira(s.revenue), naira(s.contribution)]));
+                const top = bvTable(['Customer', 'Channel', 'Sales', 'Revenue', 'Contribution (est.)'], d.top.map(c => [escapeHtml(c.name), c.platform === 'telegram' ? 'Telegram' : 'WhatsApp', c.sales, naira(c.revenue), naira(c.contribution)]));
+                box.innerHTML = `<div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px">Revenue is the face value of successful bot sales. Contribution is modelled the same way as Profitability Intelligence: fee + supplier margin − payment cost.${
+                        d.assumptions_customised ? '' : ' <strong>Supplier margins and gateway charges are still default estimates; set yours under Profitability Intelligence, Assumptions.</strong>'}</div>
+                    <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr))">
+                        ${bvBox('Telegram vs WhatsApp money', main)}${bvBox('Money not yet earned', stuck)}${bvBox('Profit by campaign source', sources)}
+                        <div class="bv-private">${bvBox('Top customers', top)}</div>
+                    </div>`;
+            } catch (e) {
+                if (e.message === 'unauthorized') { showGateAgain(); return; }
+                box.textContent = 'Could not load revenue: ' + e.message;
+            }
+        }
+
+        function showBotSegment(segment) {
+            ['bvSearch', 'bvPlatform', 'bvStart', 'bvEnd'].forEach(id => document.getElementById(id).value = '');
+            document.getElementById('bvSegment').value = segment;
+            loadBotVisitors(0);
+            document.getElementById('bvRows').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+
+        // Prints the summary only (no names or phone numbers); "Save as PDF" in the print window makes a file.
+        function printBotReport() {
+            const w = window.open('', '_blank');
+            if (!w) { showToast('Allow pop-ups to print the report', 'warning'); return; }
+            const period = document.getElementById('bvDays').selectedOptions[0].text;
+            w.document.write(`<!doctype html><meta charset="utf-8"><title>Net365 bot report</title><style>body{font:13px system-ui,sans-serif;margin:24px;color:#111}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:4px;border-bottom:1px solid #ddd}button,.bv-private{display:none}.metric-grid{display:flex;gap:24px;margin-bottom:12px}.value{font-size:22px;font-weight:700}</style><h2>Net365 bot visitor report</h2><p>${escapeHtml(period)}, generated ${todayStamp()}</p>${document.getElementById('bvInsights').innerHTML}<h3>Revenue and profit per channel</h3>${document.getElementById('bvMoney').innerHTML}`);
+            w.document.close();
+            setTimeout(() => { w.focus(); w.print(); }, 300);
+        }
+
+        async function showBotVisitor(i) {
+            const v = bvList[i];
+            try {
+                const d = await adminFetch(`/api/admin/bot-visitors/${v.id}/events`);
+                if (!d.success) throw new Error(d.error || 'Could not load');
+                const facts = [['ID', v.platform_user_id], ['Language', v.language], ['Referral', v.referral_source], ['Account', v.registered_user_id]]
+                    .filter(f => f[1]).map(f => `${f[0]}: ${escapeHtml(String(f[1]))}`).join(' · ');
+                document.getElementById('bvDetail').innerHTML = `<strong>${escapeHtml(bvName(v))}</strong><div style="font-size:12px">${facts}</div>
+                    <div style="max-height:260px;overflow:auto"><table><thead><tr><th>Time (UTC)</th><th>Activity</th></tr></thead><tbody>${
+                    d.events.map(e => `<tr><td>${escapeHtml(e.created_at)}</td><td>${escapeHtml(bvLabel(e.event))}</td></tr>`).join('')}</tbody></table></div>`;
+            } catch (e) { showToast('Could not load activity: ' + e.message, 'error'); }
+        }
+
+        async function deleteBotVisitor(i) {
+            const v = bvList[i];
+            if (!confirm(`Permanently erase the record and activity for ${bvName(v)}?`)) return;
+            try {
+                const d = await adminFetch(`/api/admin/bot-visitors/${v.id}`, { method: 'DELETE' });
+                if (!d.success) throw new Error(d.error || 'Delete failed');
+                loadBotVisitors(bvOffset);
+            } catch (e) { showToast('Delete failed: ' + e.message, 'error'); }
+        }
+
+        function exportBotVisitors() {
+            return runExport('botVisitors', 'bvExportBtn', async () => {
+                const rows = await fetchAllPages(bvQuery, 'visitors', 500, EXPORT_MAX_ROWS);
+                if (!rows.length) { showToast('No bot visitors match the current filters', 'warning'); return; }
+                downloadCSV(`net365_bot_visitors_${todayStamp()}.csv`,
+                    ['Platform', 'Platform ID', 'First name', 'Last name', 'Username', 'Phone', 'Language', 'First seen (UTC)', 'Last seen (UTC)', 'Interactions', 'Last activity', 'Referral', 'Account ID', 'Status'],
+                    rows.map(v => [v.platform, v.platform_user_id, v.first_name, v.last_name, v.username, v.phone_number, v.language, v.first_seen, v.last_seen,
+                        v.total_interactions, v.last_activity, v.referral_source, v.registered_user_id, bvStatus(v)]));
+            });
+        }
+
+        // ============================================
         // REFRESH ALL
         // ============================================
         function refreshAll() {
             loadStats();
             loadVisitors(0);
+            loadBotVisitors(0);
+            loadBotInsights();
             loadCompanies();
             loadBotSummary();
             loadReferrals();
@@ -4666,7 +5137,7 @@
         async function loadCompanies() {
             const days = document.getElementById('companyDays').value;
             const tbody = document.getElementById('companyTableBody');
-            tbody.innerHTML = '<tr><td colspan="9"><div class="empty-state">Loading organizations…</div></td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state">Loading organizations…</div></td></tr>';
 
             try {
                 const data = await adminFetch(`/api/admin/companies?days=${days}&limit=100`);
@@ -4684,7 +5155,7 @@
                 };
 
                 if (!data.companies || !data.companies.length) {
-                    tbody.innerHTML = '<tr><td colspan="9"><div class="empty-state">No organizations yet. IP enrichment runs in the background — refresh in a moment.</div></td></tr>';
+                    tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state">No organizations yet. IP enrichment runs in the background — refresh in a moment.</div></td></tr>';
                     return;
                 }
 
@@ -4702,7 +5173,7 @@
                     </tr>
                 `).join('');
             } catch (e) {
-                tbody.innerHTML = `<tr><td colspan="9"><div class="empty-state">${escapeHtml(e.message)}</div></td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="8"><div class="empty-state">${escapeHtml(e.message)}</div></td></tr>`;
             }
         }
 

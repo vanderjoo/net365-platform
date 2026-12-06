@@ -142,6 +142,36 @@ module.exports = function createAsk(d) {
     } catch (e) { return false; }
   }
 
+  // ------------------------------------------------------------------ AI answers (Net365 server holds the OpenRouter key)
+  const channelOf = (wa) => (isTg(wa) ? 'telegram' : 'whatsapp');
+  const PERSONAL = /\b(did i|have i|i (spent|spend|paid)|my (spend|spending|budget|transactions|history|top ?ups))\b/i;
+  /** A general question, as opposed to a command such as "airtime 500 mtn" or a question about the customer's own spending. */
+  function looksLikeQuestion(text) {
+    const t = String(text || '').trim();
+    if (t.split(/\s+/).length < 3 || PERSONAL.test(t)) return false;
+    return /^(how (do|does|can|to|is|are|should|would)|why|what (is|are|does|should|would)|explain|tell me|teach me|help me (to )?(write|plan|understand|learn|start|grow)|can you (explain|help|write|tell)|write (a|an|me)|give me (ideas|advice|tips)|is it|should i)\b/i.test(t);
+  }
+  async function note(wa, question, outcome, shown) {
+    try {
+      const w = await where(wa);
+      await bot('/api/whatsapp/askai/log', { wa, question: String(question).slice(0, 500), outcome, shown: String(shown || '').slice(0, 200), channel: channelOf(wa), country: (w.country && w.country.cc) || '' });
+    } catch (e) { log('ask note failed:', e.message); }
+  }
+  /** Answers with the AI. Returns false when it is unavailable, so the caller can fall back. */
+  async function answerAI(wa, question) {
+    try {
+      const w = await where(wa);
+      const r = await bot('/api/whatsapp/askai', { wa, question: String(question).slice(0, 500), channel: channelOf(wa), country: (w.country && w.country.cc) || '' });
+      if (r.status === 429) { reset(wa); await sendText(wa, 'You are asking very quickly. Please wait a minute and try again.'); return true; }
+      if (r.status !== 200 || !r.data.success || !r.data.answer) return false;
+      reset(wa);
+      await sendText(wa, `${r.data.answer}\n\n_AI-generated answer, it can be wrong.${r.data.handoff ? ' I have also passed your question to the team.' : ''}_`);
+      await sendButtons(wa, 'Did this help? Reply *menu* for other services.',
+        [{ id: `ASK_UP_${r.data.id}`, title: '👍 Yes' }, { id: `ASK_DOWN_${r.data.id}`, title: '👎 Not really' }, { id: 'ASK_QUESTION', title: 'Ask another' }]);
+      return true;
+    } catch (e) { log('ask AI failed:', e.message); return false; }
+  }
+
   // ------------------------------------------------------------------ replies
   const COUNTRY_BTNS = [{ id: 'ASK_C_NG', title: '🇳🇬 Nigeria' }, { id: 'ASK_C_CA', title: '🇨🇦 Canada' }, { id: 'ASK_C_GB', title: '🇬🇧 United Kingdom' }];
   const pending = new Map(); // wa -> { kind, intent|query, at }
@@ -244,9 +274,11 @@ module.exports = function createAsk(d) {
     try {
       const t = String(raw || '').trim();
       if (!t) return false;
+      // 0. "how does ...", "explain ..." are questions to answer, not services to open
+      if (opts.force && looksLikeQuestion(t) && await answerAI(wa, t)) return true;
       // 1. something Net365 does not have yet
       const u = UNSUPPORTED.find((x) => x.rx.test(t));
-      if (u) { await unsupported(wa, u, t); return true; }
+      if (u) { await unsupported(wa, u, t); if (opts.force) await note(wa, t, 'answered', `${u.name} is not on Net365 yet`); return true; }
       // 2. a Nigerian service while the customer is somewhere else
       for (const [intent, rx] of NG_WORDS) {
         if (rx.test(t)) { if (await gate(wa, intent)) return true; break; }
@@ -256,13 +288,17 @@ module.exports = function createAsk(d) {
       if (q) {
         const inM = /\bin\s+([a-z .'-]{3,30})$/i.exec(t.replace(/[?.!]+$/, ''));
         const cc = inM ? nameToCc(inM[1]) : null;
-        await capabilities(wa, cc || undefined); return true;
+        await capabilities(wa, cc || undefined);
+        if (opts.force) await note(wa, t, 'answered', 'Listed what Net365 can do');
+        return true;
       }
       // 4. the customer tapped Ask Net365 and said something we could not place: say so honestly and log it
       if (opts.force) {
         const w = await where(wa);
         const c = w.country || NG;
+        if (await answerAI(wa, t)) return true;
         await interest(wa, 'other', c.cc, t);
+        await note(wa, t, 'unanswered', 'Noted for the team');
         reset(wa);
         const ai = await askLLM(t, (d.getLang && d.getLang(wa)) || 'en', String(wa));
         if (ai) {
@@ -270,7 +306,8 @@ module.exports = function createAsk(d) {
           return sendButtons(wa, 'What would you like to do?', [{ id: 'ASK_PROMPT', title: 'Ask another' }, { id: 'MENU', title: 'Menu' }]);
         }
         await sendText(wa, `I could not match *"${t.slice(0, 80)}"* to something Net365 does today, so I have noted it for the team.\n\nHere is what I can do in ${c.flag} ${c.name}:`);
-        return capabilities(wa);
+        await capabilities(wa);
+        return true;
       }
       return false;
     } catch (e) { log('ask handle failed (continuing normally):', e.message); return false; }
@@ -284,6 +321,14 @@ module.exports = function createAsk(d) {
       const w = await where(wa);
       const here = w.country ? `${w.country.flag} ${w.country.name}` : 'your location';
       return sendText(wa, `*Ask Net365*\n\nTell me what you need in your own words, for ${here}. For example:\n• pay my light bill\n• I want Starlink\n• data for my brother in Ghana\n• what can I do here?\n\n_Reply *cancel* to go back._`);
+    }
+    const rate = /^ASK_(UP|DOWN)_(\d+)$/.exec(id);
+    if (rate) {
+      const good = rate[1] === 'UP';
+      const r = await bot('/api/whatsapp/askai/rate', { wa, id: Number(rate[2]), helpful: good, channel: channelOf(wa) });
+      if (r.status !== 200) return sendText(wa, 'I could not save that rating just now.');
+      return sendButtons(wa, good ? 'Thank you. Glad it helped.' : 'Sorry about that. I have passed your question to the team and they can reply to you here.',
+        [{ id: 'ASK_QUESTION', title: 'Ask another' }, { id: 'MENU', title: 'Menu' }]);
     }
     const cm = /^ASK_C_([A-Z]{2})$/.exec(id);
     if (cm) return setCountry(wa, cm[1]);
@@ -399,5 +444,5 @@ module.exports = function createAsk(d) {
     return { text: lines.join('\n'), hasData: true };
   }
 
-  return { NG_ONLY, where, gate, handle, owns, onReply, countryStep, historyCard, askCountry };
+  return { NG_ONLY, where, gate, handle, looksLikeQuestion, answerAI, note, owns, onReply, countryStep, historyCard, askCountry };
 };

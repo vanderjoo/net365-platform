@@ -1409,6 +1409,59 @@ def _mask_account(a):
     return (a[:2] + "•" * max(2, len(a) - 5) + a[-3:]) if len(a) >= 6 else ""
 
 
+def _cross_channel_link(tx):
+    """The chat to receive a receipt for a purchase made OUTSIDE the chat (website, mobile, API).
+    CHAT_CROSS_CHANNEL = telegram (default) | all | off. Only fulfilled airtime / data / bills / TV / electricity,
+    only when the customer has not switched chat receipts off (table chat_receipt_prefs; default on)."""
+    mode = os.getenv("CHAT_CROSS_CHANNEL", "telegram").strip().lower()
+    if mode in ("off", "0", "false", "no", ""):
+        return None
+    if tx.get("tx_type") in ("giftcard", "merchant", "wallet_funding", "transfer"):
+        return None
+    try:
+        c = _conn()
+        c.execute("CREATE TABLE IF NOT EXISTS chat_receipt_prefs (user_id INTEGER PRIMARY KEY, receipts INTEGER NOT NULL DEFAULT 1)")
+        p = c.execute("SELECT receipts FROM chat_receipt_prefs WHERE user_id = ?", (tx["user_id"],)).fetchone()
+        if p is not None and not p[0]:
+            return None
+        rows = [dict(r) for r in c.execute("SELECT * FROM whatsapp_links WHERE user_id = ? AND active = 1 ORDER BY id DESC", (tx["user_id"],)).fetchall()]
+        rows = [r for r in rows if not r.get("is_guest")]
+        tg = [r for r in rows if chat_source_for_link(r) == "telegram"]
+        if tg:
+            return tg[0]
+        return rows[0] if (mode == "all" and rows) else None
+    except Exception:
+        logger.exception("cross-channel link lookup failed")
+        return None
+
+
+def set_chat_receipts(user_id, on):
+    c = _conn()
+    c.execute("CREATE TABLE IF NOT EXISTS chat_receipt_prefs (user_id INTEGER PRIMARY KEY, receipts INTEGER NOT NULL DEFAULT 1)")
+    c.execute("INSERT INTO chat_receipt_prefs (user_id, receipts) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET receipts = excluded.receipts", (user_id, 1 if on else 0))
+    try:
+        c.commit()
+    except Exception:
+        pass
+
+
+@wa_bp.route("/api/whatsapp/receipts", methods=["POST"])
+@bot_required
+def wa_receipts():
+    """From the chat: {wa, on?}. Without `on` it only reports the current setting."""
+    d = _body()
+    wa = _wa(d)
+    link = _get_link(wa) if wa else None
+    if not link:
+        return jsonify({"success": False, "linked": False}), 200
+    c = _conn()
+    c.execute("CREATE TABLE IF NOT EXISTS chat_receipt_prefs (user_id INTEGER PRIMARY KEY, receipts INTEGER NOT NULL DEFAULT 1)")
+    if "on" in d:
+        set_chat_receipts(link["user_id"], bool(d.get("on")))
+    p = c.execute("SELECT receipts FROM chat_receipt_prefs WHERE user_id = ?", (link["user_id"],)).fetchone()
+    return jsonify({"success": True, "linked": True, "on": True if p is None else bool(p[0])})
+
+
 def _link_for_source(user_id, source):
     """The chat link to notify: the one on the channel the customer paid from (an account can have Telegram AND WhatsApp)."""
     rows = [dict(r) for r in _conn().execute("SELECT * FROM whatsapp_links WHERE user_id = ? AND active = 1 ORDER BY id DESC",
@@ -1517,12 +1570,15 @@ def notify_after_fulfillment(reference):
         if isinstance(payload, str):
             import json as _json
             payload = _json.loads(payload)
-        if payload.get("source") not in ("telegram", "whatsapp"):
-            return
+        cross = payload.get("source") not in ("telegram", "whatsapp")
         if not _schema_ready:
             _ensure_schema()
         c = _conn()
-        link = _link_for_source(tx["user_id"], payload.get("source"))
+        if cross:
+            # Bought on the website, mobile app or API: still send the receipt to the customer's linked Telegram chat.
+            link = _cross_channel_link(tx)
+        else:
+            link = _link_for_source(tx["user_id"], payload.get("source"))
         if not link:
             return
         cur = c.execute("INSERT OR IGNORE INTO bot_notifications (reference, status) VALUES (?, 'sending')", (reference,))
@@ -1581,6 +1637,10 @@ def notify_after_fulfillment(reference):
                 pass
             extra = {"product": payload.get("product_name") or "Gift card",
                      "denomination": payload.get("denomination"), "cards": cards, "redeem_help": _help}
+
+        # Set after the branches above, which each build a new dict.
+        if cross:
+            extra["via"] = {"mobile": "the mobile app", "api": "the Net365 API"}.get(str(payload.get("source") or "").lower(), "the website")
 
         pts = None
         try:
@@ -1664,7 +1724,7 @@ def notify_after_fulfillment(reference):
         except Exception:
             pass
 
-        if _send_email and email:
+        if _send_email and email and not cross:   # the website / mobile flow already emails its own receipt
             try:
                 if kind == "giftcard":
                     lines = "".join(
@@ -1850,64 +1910,6 @@ def miniapp_page():
     resp.headers["Content-Type"] = "text/html; charset=utf-8"
     resp.headers["Cache-Control"] = "no-store"
     return resp
-
-
-@wa_bp.route("/api/whatsapp/profile", methods=["POST"])
-@bot_required
-def wa_profile():
-    """What the chat shows under 'My profile'. Masked contact details only; never a PIN, token or full email."""
-    wa = _wa(_body())
-    if not wa:
-        return jsonify({"success": False, "error": "bad_number"}), 400
-    link = _get_link(wa)
-    if not link:
-        return jsonify({"success": False, "error": "not_linked"}), 404
-    out = {"success": True, "guest": bool(link.get("is_guest")), "channel": chat_source_for_link(link),
-           "frozen": bool(link.get("frozen")), "name": "", "email_masked": "", "phone": "", "joined": "", "points": None, "level": "", "streak": None}
-    try:
-        if link.get("is_guest"):
-            out["email_masked"] = _mask_email(str(link.get("receipt_email") or ""))
-        else:
-            u = _db.get_user(link["user_id"]) or {}
-            out["name"] = str(u.get("full_name") or u.get("name") or "").strip()
-            out["email_masked"] = _mask_email(str(u.get("email") or ""))
-            out["joined"] = str(u.get("created_at") or "")[:10]
-            try:
-                import net365_identity as ident
-                ep = ident.effective_phone(link["user_id"])
-                if ep:
-                    out["phone"] = ep["national"]
-                    out["phone_verified"] = bool(ep.get("verified"))
-            except Exception:
-                pass
-            try:
-                import net365_rewards as rw
-                sm = rw.summary(int(link["user_id"]))
-                out["points"], out["level"], out["streak"] = sm.get("total"), f"{sm.get('level_emoji', '')} {sm.get('level_title', '')}".strip(), sm.get("streak")
-            except Exception:
-                pass
-            try:
-                import net365_paypref as pp
-                out["last_payment"] = pp.preferred(link["user_id"])
-            except Exception:
-                pass
-    except Exception:
-        logger.warning("profile lookup failed", exc_info=True)
-    return jsonify(out)
-
-
-@wa_bp.route("/api/whatsapp/pay-pref", methods=["POST"])
-@bot_required
-def wa_pay_pref():
-    """The method this customer paid with last (any channel), plus the admin's gateway order and switches."""
-    wa = _wa(_body())
-    link = _get_link(wa) if wa else None
-    try:
-        import net365_paypref as pp
-        return jsonify({"success": True, "method": pp.preferred(link["user_id"]) if link and not link.get("is_guest") else "",
-                        "order": pp.order(), "off": pp.off_list()})
-    except Exception:
-        return jsonify({"success": True, "method": "", "order": [], "off": []})
 
 
 @wa_bp.route("/app/api/me", methods=["POST"])

@@ -33,7 +33,7 @@ _d = {}
 _schema_done = False
 _lock = threading.Lock()
 _breaker = {}          # provider -> {"fails": n, "open_until": ts}
-_hooks = {"on_resolved": None}
+_hooks = {"on_resolved": None, "on_breaker": None, "probe_ok": None}
 
 SUCCESS, PENDING, FAILED = "success", "pending", "failed"
 
@@ -78,6 +78,9 @@ _PREFIX = {
 def local_number(phone):
     """08012345678 from +234 801 234 5678 / 2348012345678 / 8012345678. '' when it is not a Nigerian mobile number."""
     d = re.sub(r"\D", "", str(phone or ""))
+    test = os.getenv("MONNIFY_TEST_PHONE", "").strip()
+    if test and os.getenv("MONNIFY_ENV", "sandbox").strip().lower() != "live" and d in (test, "234" + test[1:]):
+        return test      # sandbox only: Monnify's 12-digit test number
     if d.startswith("234") and len(d) == 13:
         d = "0" + d[3:]
     elif len(d) == 10 and d[0] in "789":
@@ -104,6 +107,8 @@ def network_for(operator_name, phone):
     if n:
         return n
     p = local_number(phone)
+    if p and p == os.getenv("MONNIFY_TEST_PHONE", "").strip():   # add
+        return "airtel"      # add: sandbox only, since live mode never accepts this number
     for net, prefixes in _PREFIX.items():
         if p and p.startswith(prefixes):
             return net
@@ -626,7 +631,9 @@ class MonnifyBillsAdapter(Adapter):
 
     @staticmethod
     def _cats(p):
-        return {str(c.get("code", "")).upper() for c in (p.get("categories") or [])}
+        # Monnify returns "category" (one object); the docs sample shows "categories" (a list). Accept both.
+        items = list(p.get("categories") or []) + [p.get("category")]
+        return {str(c.get("code", "")).upper() for c in items if isinstance(c, dict)}
 
     @staticmethod
     def _override(key):
@@ -685,7 +692,7 @@ class MonnifyBillsAdapter(Adapter):
             key = disco_for(nm)
             cats = {str(c.get("code", "")).upper() for c in (b.get("categories") or [])}
             if key and (any(w in c for c in cats for w in ("ELECTRIC", "POWER")) or re.search(r"electric|edc|power|disco", nm, re.I)):
-                out.setdefault(key, {"key": key, "label": nm})
+                out.setdefault(key, {"key": key, "label": re.sub(r"\s*(pre|post)paid\s*$", "", nm, flags=re.I)}) 
         return list(out.values()) or self._static_discos()
 
     def _meter_product(self, disco, meter_type):
@@ -700,6 +707,10 @@ class MonnifyBillsAdapter(Adapter):
             billers = []
         for b in billers:
             if disco_for(b.get("name") or b.get("code")) == disco:
+                # Monnify lists prepaid and postpaid as separate billers: never use the other kind.
+                other = r"prepaid|-pre$" if post else r"postpaid|-post$"
+                if any(re.search(other, str(b.get(k) or "").lower()) for k in ("name", "code")):
+                    continue
                 prods = self._products(b["code"])
                 hit = [p for p in prods if mt in str(p.get("name", "")).lower()
                        or re.search(r"[-_]%s$" % suffix, str(p.get("code", "")).lower())]
@@ -990,6 +1001,15 @@ def mode_options(service):
     return out
 
 
+def _manual_block(provider, service):
+    """Manual lock / maintenance from net365_orchestration (False when that module is not loaded)."""
+    try:
+        import net365_orchestration as orch
+        return orch.blocked(provider, service)
+    except Exception:
+        return False
+
+
 def supplier_for(service):
     """The mode the admin saved for this service ('default' when nothing is saved or the saved mode no longer exists)."""
     if service not in SUPPLIER_SERVICES:
@@ -1004,6 +1024,11 @@ def supplier_for(service):
     except Exception:
         return "default"
     mode = r["supplier"] if r else "default"
+    try:
+        import net365_orchestration as orch
+        mode = orch.locked_to(service) or mode
+    except Exception:
+        pass
     return mode if mode in mode_options(service) else "default"
 
 
@@ -1029,7 +1054,7 @@ def router_candidates(service):
     good, slow = [], []
     for n in _processor_names():
         a = _registry().get(n)
-        if adapter_serves(a, service) and provider_ready(n):
+        if adapter_serves(a, service) and provider_ready(n) and not _manual_block(n, service):
             (slow if _is_degraded(n, service) else good).append(n)
     return good + slow
 
@@ -1132,7 +1157,7 @@ def _reloadly_state():
         return None
     return {"id": "reloadly", "label": "Reloadly", "kind": "live",
             "configured": bool(os.getenv("RELOADLY_CLIENT_ID") and os.getenv("RELOADLY_CLIENT_SECRET")),
-            "switched_on": rt.switched_on("reloadly"), "paused": False, "balance": None,
+            "switched_on": rt.switched_on("reloadly"), "paused": _breaker_open("reloadly"), "balance": None,
             "services": sorted(rt.CAPABLE.get("reloadly", ())), "stats": rt.stats("reloadly")}
 
 
@@ -1329,6 +1354,9 @@ def _ensure_schema():
             c.execute("CREATE TABLE IF NOT EXISTS service_supplier (service TEXT PRIMARY KEY, supplier TEXT NOT NULL, updated_at TEXT)")
             c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_pa_ref_provider ON provider_attempts(reference, provider)")
             c.execute("CREATE INDEX IF NOT EXISTS ix_pa_status ON provider_attempts(status, updated_at)")
+            c.execute("""CREATE TABLE IF NOT EXISTS breaker_state (provider TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'closed',
+                fails INTEGER DEFAULT 0, level INTEGER DEFAULT 0, open_until REAL DEFAULT 0, trial_until REAL DEFAULT 0,
+                reason TEXT, opened_at TEXT, updated_at TEXT)""")
             c.execute("""CREATE TABLE IF NOT EXISTS provider_settings (
                 provider TEXT PRIMARY KEY, enabled INTEGER DEFAULT 1, priority REAL DEFAULT 0, updated_at TEXT)""")
             c.commit()
@@ -1365,7 +1393,7 @@ def _stats(provider, network, hours=24, limit=40):
     try:
         rows = c.execute(
             "SELECT status, fault, latency_ms FROM provider_attempts WHERE provider = ? AND (? = '' OR network = ?) "
-            "AND status IN ('success','failed') AND updated_at >= ? ORDER BY id DESC LIMIT ?",
+            "AND status IN ('success','failed') AND updated_at >= ? AND reference NOT LIKE 'TEST-%' ORDER BY id DESC LIMIT ?",
             (provider, network or "", network or "", _s(_now() - timedelta(hours=hours)), limit)).fetchall()
     finally:
         c.close()
@@ -1384,21 +1412,163 @@ def _discount_pct(name):
         return 0.0
 
 
+def _is_testing(name):
+    """True while an admin test order is being sent to this processor."""
+    try:
+        import net365_orchestration as orch
+        return orch.testing(name)
+    except Exception:
+        return False
+
+
+# ------------------------------------------------------------------------------------------- circuit breaker
+# One shared state in the database (every server worker sees the same), with three states:
+#   closed     normal. A run of definite failures opens it.
+#   open       no customer order goes to it. The wait grows each time a trial fails: 3 min, 9 min, 30 min.
+#   half_open  the wait is over: exactly ONE order is let through as a trial. Delivered -> closed. Failed -> open again, longer.
+# Only definite provider failures count. Timeouts and unknown outcomes never open it and never close it.
+# Admin test orders (TEST- references) never touch it.
+def _ladder():
+    base = int(os.getenv("PROVIDER_BREAKER_SECONDS", "180"))
+    return [base, base * 3, base * 10]        # 3 min, 9 min, 30 min
+
+
+TRIAL_SECONDS = int(os.getenv("PROVIDER_BREAKER_TRIAL_SECONDS", "120"))
+_bk_cache = {}
+
+
+def _bk(name, fresh=False):
+    hit = _bk_cache.get(name)
+    if hit and not fresh and time.time() - hit[0] < 2:
+        return hit[1]
+    row = {"state": "closed", "fails": 0, "level": 0, "open_until": 0.0, "trial_until": 0.0, "reason": ""}
+    try:
+        _ensure_schema()
+        c = _conn()
+        try:
+            r = c.execute("SELECT state, fails, level, open_until, trial_until, reason FROM breaker_state WHERE provider = ?", (name,)).fetchone()
+        finally:
+            c.close()
+        if r:
+            row = dict(zip(("state", "fails", "level", "open_until", "trial_until", "reason"), tuple(r)))
+    except Exception:
+        b = _breaker.get(name)
+        if b:
+            row.update(state="open" if b["open_until"] > time.time() else "closed", open_until=b["open_until"])
+    _bk_cache[name] = (time.time(), row)
+    return row
+
+
+def _bk_write(name, **f):
+    _ensure_schema()
+    cols = ("state", "fails", "level", "open_until", "trial_until", "reason", "opened_at")
+    cur = dict(_bk(name, fresh=True))
+    cur.update(f)
+    c = _conn()
+    try:
+        c.execute("INSERT INTO breaker_state (provider, state, fails, level, open_until, trial_until, reason, opened_at, updated_at) "
+                  "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(provider) DO UPDATE SET state=excluded.state, fails=excluded.fails, "
+                  "level=excluded.level, open_until=excluded.open_until, trial_until=excluded.trial_until, reason=excluded.reason, "
+                  "opened_at=excluded.opened_at, updated_at=excluded.updated_at",
+                  (name, cur["state"], cur["fails"], cur["level"], cur["open_until"], cur["trial_until"], cur.get("reason") or "",
+                   cur.get("opened_at") or "", _s(_now())))
+        c.commit()
+    finally:
+        c.close()
+    _bk_cache.pop(name, None)
+
+
+def _bk_event(name, kind, text):
+    log.warning("PROVIDER BREAKER %s: %s", name, text)
+    try:
+        if _hooks.get("on_breaker"):
+            _hooks["on_breaker"](name, kind, text)
+    except Exception:
+        log.exception("breaker alert hook failed")
+
+
 def _breaker_open(name):
-    b = _breaker.get(name)
-    return bool(b and b["open_until"] > time.time())
+    """True while customer orders must not go to this provider. No side effects: safe to call for display."""
+    b, now = _bk(name), time.time()
+    return (b["state"] == "open" and b["open_until"] > now) or (b["state"] == "half_open" and b["trial_until"] > now)
 
 
-def _breaker_record(name, ok, fault):
-    b = _breaker.setdefault(name, {"fails": 0, "open_until": 0})
+def _trial_due(name):
+    b, now = _bk(name), time.time()
+    return (b["state"] == "open" and b["open_until"] <= now) or (b["state"] == "half_open" and b["trial_until"] <= now)
+
+
+def _breaker_trial(name):
+    """Called right before a customer order is sent. True = go ahead. After a wait, only one order wins the trial."""
+    b, now = _bk(name), time.time()
+    if b["state"] == "closed":
+        return True
+    if b["state"] == "open" and b["open_until"] > now:
+        return False
+    if b["state"] == "half_open" and b["trial_until"] > now:
+        return False
+    check = _hooks.get("probe_ok")
+    try:
+        if check and not check(name):       # its free health checks are still failing: wait another cycle instead of risking an order
+            _bk_write(name, state="open", open_until=now + 60)
+            return False
+    except Exception:
+        pass
+    _ensure_schema()
+    c = _conn()
+    try:
+        won = c.execute("UPDATE breaker_state SET state = 'half_open', trial_until = ?, updated_at = ? WHERE provider = ? AND "
+                        "((state = 'open' AND open_until <= ?) OR (state = 'half_open' AND trial_until <= ?))",
+                        (now + TRIAL_SECONDS, _s(_now()), name, now, now)).rowcount == 1
+        c.commit()
+    finally:
+        c.close()
+    _bk_cache.pop(name, None)
+    if won:
+        _bk_event(name, "trial", f"{name}: sending one trial order to see if it has recovered")
+    return won
+
+
+def _breaker_record(name, ok, fault, reason=""):
+    b = _bk(name, fresh=True)
+    now = time.time()
     if ok:
-        b["fails"] = 0
-    elif fault:
-        b["fails"] += 1
-        if b["fails"] >= int(os.getenv("PROVIDER_BREAKER_FAILS", "4")):
-            b["open_until"] = time.time() + int(os.getenv("PROVIDER_BREAKER_SECONDS", "180"))
-            b["fails"] = 0
-            log.warning("provider %s paused for %ss after repeated failures", name, os.getenv("PROVIDER_BREAKER_SECONDS", "180"))
+        if b["state"] != "closed" or b["fails"]:
+            _bk_write(name, state="closed", fails=0, level=0, open_until=0, trial_until=0, reason="")
+            if b["state"] != "closed":
+                _bk_event(name, "closed", f"{name} is delivering again: back in service")
+        return
+    if not fault:
+        return
+    if b["state"] == "open" and b["open_until"] > now:
+        return                                           # an order that was already in flight: do not stretch the wait
+    ladder = _ladder()
+    if b["state"] in ("open", "half_open"):              # the trial failed
+        level = min(b["level"] + 1, len(ladder) - 1)
+        wait = ladder[level]
+        _bk_write(name, state="open", fails=0, level=level, open_until=now + wait, trial_until=0, reason=str(reason)[:200], opened_at=_s(_now()))
+        _bk_event(name, "reopened", f"{name} failed its trial: paused another {wait // 60} min" + (f" ({reason})" if reason else ""))
+        return
+    fails = b["fails"] + 1
+    if fails >= int(os.getenv("PROVIDER_BREAKER_FAILS", "4")):
+        wait = ladder[0]
+        _bk_write(name, state="open", fails=0, level=0, open_until=now + wait, trial_until=0, reason=str(reason)[:200], opened_at=_s(_now()))
+        _bk_event(name, "opened", f"{name} paused for {wait // 60} min after {fails} failed orders in a row" + (f" ({reason})" if reason else ""))
+    else:
+        _bk_write(name, fails=fails)
+
+
+def breaker_status(name):
+    b, now = _bk(name, fresh=True), time.time()
+    state = b["state"]
+    if state == "open" and b["open_until"] <= now:
+        state = "ready for trial"
+    return {"state": state, "retry_in": max(0, int(b["open_until"] - now)) if b["state"] == "open" else 0,
+            "level": b["level"], "reason": b.get("reason") or ""}
+
+
+def breaker_reset(name):
+    _bk_write(name, state="closed", fails=0, level=0, open_until=0, trial_until=0, reason="")
 
 
 def rank(service, network, disco=""):
@@ -1412,9 +1582,11 @@ def rank(service, network, disco=""):
             row["why"] = "does not support this service/network"
         else:
             on, prio = _setting(name)
-            if not on:
+            if _manual_block(name, service):
+                row["why"] = "held back by manual lock or maintenance"
+            elif not on:
                 row["why"] = "switched off in admin"
-            elif _breaker_open(name):
+            elif _breaker_open(name) and not _is_testing(name):
                 row["why"] = "paused (recent failures)"
             else:
                 rate, lat, n = _stats(name, network)
@@ -1513,12 +1685,16 @@ def route_purchase(reference, service, network="", phone="", amount=0, account="
         rows = rank(service, network, disco)
         if service == "airtime" and sup in _registry():     # airtime has no plan codes: prefer the admin's pick, keep the others as failover
             rows.sort(key=lambda r: r["provider"] != sup)
+        if not only and not str(reference).startswith("TEST-"):
+            rows.sort(key=lambda r: not (r["eligible"] and _trial_due(r["provider"])))   # a recovering provider gets its one trial order first
         for row in rows:
             if not row["eligible"] or row["provider"] in done or (only and row["provider"] != only):
                 continue
             if service in CODE_BOUND and adapter_serves(_registry().get(row["provider"]), service) and row["provider"] != sup:
                 continue            # plan / product codes belong to one processor: never send one processor's codes to another
             ad = row["_a"]
+            if not str(reference).startswith("TEST-") and not _breaker_trial(ad.name):
+                continue            # recovering: another order already holds the single trial
             att_id, rid = _claim(reference, ad, service, network or disco, amount, kw["phone"] or account)
             if att_id is None:           # another worker is already buying this reference: do not touch it
                 return {"status": "pending", "provider": ad.name, "tried": tried, "fallback_ok": False, "message": "already in progress"}
@@ -1534,7 +1710,8 @@ def route_purchase(reference, service, network="", phone="", amount=0, account="
                 _update(att_id, o, ms)
                 o = _poll(ad, att_id, rid, o)
             _update(att_id, o, ms)
-            _breaker_record(ad.name, o["status"] == SUCCESS, o["fault"] and o["status"] != SUCCESS)
+            if not str(reference).startswith("TEST-"):
+                _breaker_record(ad.name, o["status"] == SUCCESS, o["fault"] and o["status"] != SUCCESS, o.get("message") or o.get("code") or "")
             if o["status"] == SUCCESS:
                 return _result(ad.name, o, tried)
             if o["status"] == PENDING:    # unknown: keep it with this provider, the reconciler finishes it
@@ -1591,7 +1768,8 @@ def _apply_outcome(p, o, flip=False):
     flip=True means the attempt was already final (success/failed) and the provider has now said the opposite
     (e.g. delivered, then reversed): that always needs a human, so it is flagged."""
     _update(p["id"], o)
-    _breaker_record(p["provider"], o["status"] == SUCCESS, o["fault"] and o["status"] != SUCCESS)
+    if not str(p["reference"]).startswith("TEST-"):
+        _breaker_record(p["provider"], o["status"] == SUCCESS, o["fault"] and o["status"] != SUCCESS, o.get("message") or o.get("code") or "")
     if o["status"] == FAILED:
         _flag(p["id"])
         log.critical("PROVIDER %s FAILED AFTER ACCEPT: order %s (%s) needs refund or redelivery", p["provider"], p["reference"], p["code"])

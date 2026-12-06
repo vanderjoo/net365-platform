@@ -124,6 +124,8 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import wraps
 import time
+import functools
+import inspect
 import base64
 import threading
 import re
@@ -1868,6 +1870,18 @@ class SandboxAmountAdapter:
 
 
 # ============ RELOADLY API CLIENT ============
+def _never_sent(error):
+    """True when the order cannot have reached Reloadly: no connection, no address (Linux and Windows wording), or the
+    failure was at the login step, which comes before any purchase."""
+    return isinstance(error, requests.exceptions.ConnectTimeout) or any(m in str(error) for m in (
+        "Failed to establish a new connection", "Name or service not known", "Temporary failure in name resolution",
+        "NameResolutionError", "Failed to resolve", "getaddrinfo failed", "auth.reloadly.com"))
+
+
+def _safe_to_resend(method, error):
+    return str(method).upper() == "GET" or _never_sent(error)
+
+
 class ReloadlyAPI:
     def __init__(self, credentials: ReloadlyCredentials):
         self.credentials = credentials
@@ -1948,7 +1962,9 @@ class ReloadlyAPI:
                 return response.json()
 
             except requests.exceptions.RequestException as e:
-                if attempt == max_retries - 1:
+                # A purchase (POST) is not resent once it may have reached Reloadly: that could buy twice, or turn an
+                # order Reloadly accepted into a "duplicate" refusal that sends it to the standby processor.
+                if attempt == max_retries - 1 or not _safe_to_resend(method, e):
                     logger.error(
                         f"API request failed after {max_retries} attempts: {str(e)}"
                     )
@@ -2082,7 +2098,7 @@ class ReloadlyUtilitiesAPI:
                 if status_code is not None and 400 <= status_code < 500:
                     raise
 
-                if attempt == max_retries - 1:
+                if attempt == max_retries - 1 or not _safe_to_resend(method, e):
                     logger.error(
                         f"Utilities API request failed after {max_retries} attempts: {str(e)}"
                     )
@@ -2379,6 +2395,25 @@ class ReloadlyUtilitiesAPI:
 
 
 # ============ RELOADLY PLATFORM ============
+def _provider_guard(kind):
+    """Every Reloadly purchase passes through here: net365_orchestration applies manual lock / maintenance and records it."""
+    def wrap(fn):
+        signature = inspect.signature(fn)
+
+        @functools.wraps(fn)
+        def inner(self, *args, **kwargs):
+            def send():
+                return fn(self, *args, **kwargs)
+            try:
+                import net365_orchestration as orch
+            except Exception:
+                return send()
+            named = signature.bind(self, *args, **kwargs).arguments
+            return orch.guard_topup(send, named) if kind == "topup" else orch.guard_utility(send, self, named)
+        return inner
+    return wrap
+
+
 class ReloadlyPlatform:
     def __init__(self, credentials: ReloadlyCredentials):
         self.api = ReloadlyAPI(credentials)
@@ -2584,6 +2619,12 @@ class ReloadlyPlatform:
         # 2. Prepend the country code if not already present
         if not clean.startswith(target_cc):
             clean = target_cc + clean
+
+        # Sandbox only: let Monnify's 12-digit test number through (ignored when MONNIFY_ENV=live).
+        test = os.getenv("MONNIFY_TEST_PHONE", "").strip()
+        if (test and country_code == "NG" and os.getenv("MONNIFY_ENV", "sandbox").strip().lower() != "live"
+                and clean == "234" + test[1:]):
+            return clean
 
         # 3. Validate length — reject rather than truncate
         actual_len = len(clean)
@@ -2860,6 +2901,7 @@ class ReloadlyPlatform:
 
         return round(amount, 2)
 
+    @_provider_guard("topup")
     def make_topup(
         self,
         operator_id: str,
@@ -3045,7 +3087,8 @@ class ReloadlyPlatform:
                         "error": "Invalid operator or phone number",
                         "message": f"The operator ID {operator_id} or phone number {clean_number} is invalid. Please check and try again.",
                     }
-                raise
+            # any other error: pass it on. Returning None here let an unknown outcome look like a refusal.
+            raise
 
     def _get_utilities_api(self):
         if not self.utilities_api:
@@ -3085,6 +3128,7 @@ class ReloadlyPlatform:
                 "billerId": biller_id,
             }
 
+    @_provider_guard("utility")
     def pay_utility_bill(
         self,
         biller_id: int,
@@ -5222,17 +5266,62 @@ def send_branded_email(to_email, subject, html_body, text_body=None, from_name=N
 
 
 def _welcome_content(first_name):
-    """(subject, html, text) of the CEO welcome email."""
+    """(subject, html, text) of the Net365 team welcome email."""
     import html as _html
-    name = (first_name or "there").strip() or "there"
+    from datetime import date
+
+    # split/join also removes line breaks, which must not reach the subject header
+    name = " ".join((first_name or "").split()) or "there"
     safe_name = _html.escape(name)
     subject = f"Welcome to Net365, {name}!"
+    preheader = "One account for payments, connectivity and business tools."
+    year = date.today().year
+
+    # One list feeds both the HTML and plain-text versions, so they stay in step
+    features = [
+        ("Payments & Everyday Utilities",
+         "Airtime, mobile data, electricity, bill payments and other essential services."),
+        ("Digital Connectivity",
+         "Communication and messaging services for individuals and businesses."),
+        ("Business Solutions",
+         "Digital tools to help your business operate, connect and grow."),
+        ("Multi-Channel Access",
+         "Use Net365 on our web platform, WhatsApp and Telegram."),
+        ("More on the Way",
+         "We're continuously adding new services and integrations."),
+    ]
+
+    intro = ("Thank you for joining us. On behalf of the Net365 team, "
+             "we're delighted to have you on board.")
+    mission = ("We're building Net365 to make payments, digital services and business "
+               "connectivity simpler, smarter and more accessible.")
+    vision = ("Net365 is more than a place to buy digital services. Our vision is a "
+              "connected ecosystem where people and businesses can access essential "
+              "services, move value and unlock new opportunities.")
+    feedback = ("The best platforms are built by listening. If you have a suggestion, "
+                "run into a problem or want to see a new service, simply reply to "
+                "this email. We'd love to hear from you.")
+
+    heading_style = "font-size:17px;color:#991B1B;margin:24px 0 8px;"
+    feature_items = "".join(
+        f'<li style="margin-bottom:8px;"><strong>{_html.escape(title)}</strong>'
+        f" — {_html.escape(detail)}</li>"
+        for title, detail in features
+    )
+
     html_body = f"""<!DOCTYPE html>
-<html><body style="font-family:Arial,sans-serif;background:#f8fafc;padding:24px;">
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+</head>
+<body style="font-family:Arial,sans-serif;background:#f8fafc;padding:24px 12px;margin:0;">
+  <div style="display:none;max-height:0;overflow:hidden;">{_html.escape(preheader)}</div>
   <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:12px;
               border:1px solid #e2e8f0;overflow:hidden;">
-    <div style="background:linear-gradient(145deg,#E53935 0%,#991B1B 100%);
-                padding:28px;text-align:center;color:#fff;">
+    <div style="background-color:#C62828;
+                background-image:linear-gradient(145deg,#E53935 0%,#991B1B 100%);
+                padding:28px;text-align:center;color:#ffffff;">
       <div style="font-size:26px;font-weight:800;letter-spacing:1px;">NET365</div>
       <div style="font-size:11px;letter-spacing:2px;opacity:.85;margin-top:4px;">
         CONNECT · TRANSACT · GROW
@@ -5240,41 +5329,53 @@ def _welcome_content(first_name):
     </div>
     <div style="padding:28px;color:#1e293b;line-height:1.7;font-size:15px;">
       <p>Hi {safe_name},</p>
-      <p>Welcome to <strong>Net365</strong>.</p>
-      <p>I'm Chijioke C. Igbokwe, Founder &amp; CEO of Net365 Communications, and I
-         personally want to thank you for joining us.</p>
-      <p>We started Net365 with a simple mission: to make digital services easier to
-         access, simpler to manage, and available to individuals and businesses
-         wherever they are.</p>
-      <p><strong>Through your new account, you can instantly access:</strong></p>
-      <ul style="padding-left:20px;">
-        <li><strong>Everyday Utilities</strong> — Airtime, data, and bill payments</li>
-        <li><strong>Business Tools</strong> — Messaging and digital communication services</li>
-        <li><strong>Digital Products</strong> — Multi-use tools designed to help you scale</li>
-      </ul>
-      <p>We're building much more than a service marketplace — we're creating an
-         ecosystem designed to help you connect, transact, and grow.</p>
-      <p>Since we're constantly improving, your feedback is invaluable. Simply reply
-         directly to this email if there's anything you'd like us to add, improve, or
-         do differently.</p>
-      <p><strong>Welcome to the Net365 family.</strong> We're thrilled to have you onboard.</p>
+      <p><strong>Welcome to Net365!</strong></p>
+      <p>{_html.escape(intro)}</p>
+      <p>{_html.escape(mission)}</p>
+
+      <h2 style="{heading_style}">One Account. Multiple Possibilities.</h2>
+      <p>Here's what you can explore:</p>
+      <ul style="padding-left:20px;">{feature_items}</ul>
+
+      <h2 style="{heading_style}">We're Building With You</h2>
+      <p>{_html.escape(vision)}</p>
+      <p>{_html.escape(feedback)}</p>
+
+      <p><strong>Your journey with Net365 starts here.</strong></p>
       <p style="margin-top:24px;">Warm regards,<br>
-         <strong>Chijioke C. Igbokwe</strong><br>
-         Founder &amp; CEO, NET365 COMMUNICATIONS LTD</p>
+         <strong>The Net365 Team</strong><br>
+         NET365 COMMUNICATIONS LTD.<br>
+         <em>Your Digital World, Connected.</em></p>
     </div>
     <div style="padding:16px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;
-                color:#94a3b8;font-size:11px;text-align:center;">
+                color:#64748b;font-size:11px;text-align:center;">
       You're receiving this because you created a Net365 account.<br>
-      © 2026 Net365 Communications Ltd. · support@net365co.com
+      © {year} Net365 Communications Ltd. · support@net365co.com
     </div>
   </div>
-</body></html>"""
-    text_body = (f"Hi {name},\n\nWelcome to Net365.\n\nI'm Chijioke C. Igbokwe, Founder & CEO of Net365 Communications, and I personally "
-                 f"want to thank you for joining us.\n\nThrough your new account you can instantly access everyday utilities (airtime, data and "
-                 f"bill payments), business tools and digital products.\n\nYour feedback is invaluable. Simply reply to this email if there is "
-                 f"anything you would like us to add, improve or do differently.\n\nWelcome to the Net365 family.\n\nWarm regards,\n"
-                 f"Chijioke C. Igbokwe\nFounder & CEO, NET365 COMMUNICATIONS LTD\n")
+</body>
+</html>"""
+
+    feature_lines = "\n".join(f"- {title}: {detail}" for title, detail in features)
+    text_body = "\n\n".join([
+        f"Hi {name},",
+        "Welcome to Net365!",
+        intro,
+        mission,
+        "ONE ACCOUNT. MULTIPLE POSSIBILITIES.\nHere's what you can explore:",
+        feature_lines,
+        "WE'RE BUILDING WITH YOU",
+        vision,
+        feedback,
+        "Your journey with Net365 starts here.",
+        "Warm regards,\nThe Net365 Team\nNET365 COMMUNICATIONS LTD.\n"
+        "Your Digital World, Connected.",
+        "You're receiving this because you created a Net365 account.\n"
+        f"© {year} Net365 Communications Ltd. · support@net365co.com",
+    ]) + "\n"
+
     return subject, html_body, text_body
+
 
 
 def send_welcome_email(to_email: str, first_name: str = "") -> bool:
@@ -7231,9 +7332,7 @@ def _reloadly_topup_or_failed(platform, **kw):
         return platform.make_topup(**kw)
     except Exception as e:
         code = getattr(getattr(e, "response", None), "status_code", None)
-        txt = str(e)
-        never_sent = isinstance(e, requests.exceptions.ConnectTimeout) or any(
-            m in txt for m in ("Failed to establish a new connection", "Name or service not known", "Temporary failure in name resolution"))
+        never_sent = _never_sent(e)
         if (code is not None and (code < 500 or code in (502, 503))) or never_sent:
             logger.warning(f"Reloadly did not accept the top-up ({code or type(e).__name__}): {e}")
             return {"status": "FAILED", "error": "Reloadly unavailable",
@@ -8516,6 +8615,16 @@ class ReloadlyWebApp:
                 except Exception as _pv:
                     logger.warning(f"Provider router not loaded: {_pv}")
                 try:
+                    from net365_orchestration import init_orchestration
+                    init_orchestration(self.app, db, admin_required, platform=self.platform)
+                except Exception as _orch_e:
+                    logger.error(f"Provider orchestration NOT loaded (no manual lock or maintenance): {_orch_e}", exc_info=True)
+                try:
+                    from net365_monitor import init_monitor
+                    init_monitor(self.app, db, admin_required, platform=self.platform)
+                except Exception as _mon_e:
+                    logger.error(f"Provider monitor NOT loaded: {_mon_e}", exc_info=True)
+                try:
                     from net365_routing import init_routing
                     init_routing(self.app, db, admin_required)
                 except Exception as _rt_e:
@@ -8641,6 +8750,12 @@ class ReloadlyWebApp:
                 except Exception as _rc_e:
                     logger.warning(f"Recovery engine not loaded: {_rc_e}")
                 try:
+                    from net365_mismatch import init_mismatch
+                    init_mismatch(self.app, db, admin_required)
+                    logger.info("Mismatch report ready (/api/admin/mismatches)")
+                except Exception as _mm_e:
+                    logger.warning(f"Mismatch report not loaded: {_mm_e}")                    
+                try:
                     from net365_geoint import init_geoint
                     init_geoint(self.app, db, login_required, admin_required)
                 except Exception as _ge:
@@ -8753,6 +8868,13 @@ class ReloadlyWebApp:
             )
         except Exception as e:
             logger.error(f"Insights module NOT loaded (Reports tab will be empty): {e}", exc_info=True)
+
+        # Telegram + WhatsApp bot visitors (admin.html > Overview > Bot Visitors).
+        try:
+            from net365_bot_visitors import init_bot_visitors
+            init_bot_visitors(self.app, db.get_db_connection, admin_required)
+        except Exception as e:
+            logger.error(f"Bot visitor tracking NOT loaded: {e}", exc_info=True)
 
         # NET365 SENTINEL: threat detection + automated defence. Starts in OBSERVATION mode (detects and logs,
         # never auto-blocks) until you switch it in the Security tab. Fails open: an error here never blocks traffic.
@@ -9441,6 +9563,8 @@ class ReloadlyWebApp:
                                     reference=reference, service="airtime",
                                     network=_np.network_for(payload.get("operator_name"), phone),
                                     phone=phone, amount=service_amount)
+                                logger.info(f"Router answer {reference}: {_routed.get('status')} | "
+                                            f"{_routed.get('message')} | tried={_routed.get('tried')}")
                                 if _routed.get("status") in ("success", "pending"):
                                     logger.info(f"Airtime {reference} routed via {_routed.get('provider')} ({_routed.get('status')})")
                                     _rt.record("vtpass", "airtime", True, reference)
@@ -9449,6 +9573,8 @@ class ReloadlyWebApp:
                                                     + str(_routed.get("message") or ""))
                                 else:
                                     _rt.record("vtpass", "airtime", False, reference)
+                            else:
+                                logger.info(f"Router is OFF in this server for {reference}")
                         except Exception as _re:
                             if "not retrying elsewhere" in str(_re):
                                 raise
@@ -9594,6 +9720,13 @@ class ReloadlyWebApp:
                     # An old in-flight order that still carries an explicit choice keeps it (never silently swapped).
                     import net365_routing as _rt
                     order_e = [pref] if pref in ("vtpass", "reloadly") else _rt.order("electricity")
+                    try:
+                        import net365_orchestration as _orch
+                        _held_to = _orch.locked_to("electricity")
+                    except Exception:
+                        _held_to = None
+                    if _held_to:
+                        order_e = ["reloadly" if _held_to == "reloadly" else "vtpass"]
                     e_result, last_err = None, ""
                     for prov_e in order_e:
                         if prov_e == "vtpass":
@@ -10289,7 +10422,15 @@ class ReloadlyWebApp:
                         logger.warning(f"Recovery sweep error: {_rce}")
                     if retry_refs:
                         conn.commit()
-                    rows = list(rows) + retry_refs
+                        # Every unfinished Monnify order, any service and any channel.
+                        gateway = conn.execute(
+                            "SELECT reference FROM transactions WHERE status = 'pending' AND provider = 'monnify' "
+                            "AND created_at >= datetime('now','-24 hours') "
+                            "AND created_at <= datetime('now','-40 seconds') "
+                            "ORDER BY created_at DESC LIMIT 50"
+                        ).fetchall()
+                        seen = {r[0] for r in rows}
+                        rows = list(rows) + [r for r in gateway if r[0] not in seen] + retry_refs
                     for r in rows:
                         ref = r[0]
                         try:
@@ -12396,10 +12537,9 @@ class ReloadlyWebApp:
 
         @self.app.route("/payment/cancel")
         def payment_cancel():
-            reference = request.args.get("reference") or request.args.get("session_id")
-            frontend_url = FRONTEND_URL
-            return redirect(f"{frontend_url}/?status=cancelled&reference={reference}")
-
+            reference = request.args.get("reference") or request.args.get("session_id") or ""
+            reference = reference.split("?", 1)[0].strip()
+            return redirect(f"{FRONTEND_URL}/?status=cancelled&reference={quote(reference, safe='')}")
 
 
         @self.app.route("/payment/callback", methods=["GET"])
@@ -12409,25 +12549,27 @@ class ReloadlyWebApp:
                 or request.args.get("trxref")
                 or request.args.get("session_id")
                 or request.args.get("paymentReference")
+                or ""
             )
+            # Monnify appends "?paymentReference=..." even when the URL already has a query,
+            # which glues it onto our reference. Keep only the part before it.
+            reference = reference.split("?", 1)[0].strip()
 
             return_url = _safe_payment_return_url(
                 request.args.get("return_url")
             )
 
             try:
-                if not reference:
-                    return redirect(
-                        f"{return_url}?status=error"
-                    )
-
                 separator = "&" if "?" in return_url else "?"
+
+                if not reference:
+                    return redirect(f"{return_url}{separator}status=error")
 
                 return redirect(
                     f"{return_url}"
                     f"{separator}"
                     f"status=processing"
-                    f"&reference={reference}"
+                    f"&reference={quote(reference, safe='')}"
                 )
 
             except Exception as e:
@@ -12438,7 +12580,6 @@ class ReloadlyWebApp:
                 return redirect(
                     f"{FRONTEND_URL}/?status=error"
                 )
-
 
 
         
@@ -13773,7 +13914,7 @@ class ReloadlyWebApp:
                     }
                     if str(data.get("source") or "") in ("telegram", "whatsapp"):
                         payload["source"] = data["source"]
-                        payload["operator_name"] = str(data.get("operator_name") or "")[:40]
+                    payload["operator_name"] = str(data.get("operator_name") or "")[:40]
                     if data.get("save_card") and not _is_guest:
                         payload["save_card"] = True
                     if tx_type == "topup":

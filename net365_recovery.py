@@ -346,6 +346,18 @@ def sweep():
             c.close()
         if known:
             continue
+        # Never refund money that Net365 has not confirmed it received.
+        low = err.strip().lower()
+        if low.startswith("payment not confirmed") and any(k in low for k in (
+                "timed out", "timeout", "connection", "unreachable", "max retries", "server error", " 502", " 503", " 504")):
+            # The gateway did not answer: the customer MAY have paid. A person must check.
+            open_refund(tx, service, f"NEEDS REVIEW: gateway did not answer, check payment ({err[:200]})", status_override="review")
+            continue
+        if low.startswith("payment not confirmed"):
+            continue                                # expired / declined / abandoned checkout: nothing to refund
+        if low.startswith(("verification error", "underpaid", "stripe session does not belong")):
+            open_refund(tx, service, f"NEEDS REVIEW: check the gateway before refunding ({err[:200]})", status_override="review")
+            continue
         if kind == "unknown":
             open_refund(tx, service, f"NEEDS REVIEW: provider state unknown ({err[:200]})", status_override="review")
             continue
