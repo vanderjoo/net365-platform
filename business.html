@@ -354,7 +354,7 @@
     .upload-area p{font-size:13px;color:#8c98ad;transition:var(--transition);}
     .upload-area input[type="file"]{display:none;}
 
-    /* ========== AD MARKETPLACE CTA ========== */
+    /* ========== ADS CTA ========== */
     .marketplace-cta-banner{
       background:linear-gradient(120deg,rgba(255,59,48,.92),rgba(255,122,0,.88));
       border-radius:22px;padding:26px 32px;color:white;
@@ -1056,7 +1056,7 @@
       <div class="nx-command-actions">
         <button class="btn btn-primary" onclick="scrollToCampaign()"><i class="fas fa-paper-plane"></i> Start SMS campaign</button>
         <button class="btn btn-ghost" onclick="document.getElementById('adMarketplace').scrollIntoView({behavior:'smooth'})"><i class="fas fa-bullhorn"></i> Advertise on receipts</button>
-        <a href="/marketplace" class="btn btn-ghost"><i class="fas fa-store"></i> Ad Marketplace</a>
+        <a href="/ads" class="btn btn-ghost"><i class="fas fa-bullhorn"></i> Net365 Ads</a>
       </div>
       <div class="nx-signal" aria-hidden="true">
         <i style="height:35%"></i><i style="height:62%"></i><i style="height:44%"></i>
@@ -1078,13 +1078,13 @@
     <!-- ===== EXISTING SERVICES (KEPT) ===== -->
     <!-- ========================================================= -->
 
-    <!-- ===== MARKETPLACE CTA ===== -->
+    <!-- ===== ADS CTA =====-->
     <div class="marketplace-cta-banner" style="margin-top:28px;">
       <div>
         <h3><i class="fas fa-bullhorn"></i> Advertise on Net365 Receipts</h3>
         <p>Reach thousands of verified users with targeted ads on receipts. Choose from Basic, Premium, Sponsored and Performance tiers — with real-time analytics and precision targeting.</p>
       </div>
-      <a href="/marketplace" class="cta-link">Go to Ad Marketplace <i class="fas fa-arrow-right"></i></a>
+      <a href="/ads" class="cta-link">Go to Net365 Ads <i class="fas fa-arrow-right"></i></a>
     </div>
 
     <!-- ===== SERVICES ===== -->
@@ -1221,13 +1221,13 @@
       </div>
     </div>
 
-    <!-- ===== RECEIPT AD MARKETPLACE ENGINE ===== -->
+    <!-- ===== RECEIPT ADS ENGINE ===== -->
     <div class="panel" id="adMarketplace">
       <h3><i class="fas fa-bullhorn"></i> Advertise on Net365 Receipts</h3>
       <p class="panel-sub">
         Your message appears on other Net365 users' transaction receipts.
         Every campaign is reviewed before it goes live.
-        <br><strong style="color:#ffb36b;">💡 For the full experience with advanced targeting and analytics, visit the <a href="/marketplace" style="color:#ffb36b;font-weight:700;">Ad Marketplace →</a></strong>
+        <br><strong style="color:#ffb36b;">💡 For the full experience with advanced targeting and analytics, visit the <a href="/ads" style="color:#ffb36b;font-weight:700;">Net365 Ads →</a></strong>
       </p>
 
       <div class="form-group">
@@ -1348,7 +1348,7 @@
       </p>
       <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
         <a class="btn btn-primary" href="mailto:info@net365co.com?subject=Net365%20Business%20Partnership%20Enquiry"><i class="fas fa-envelope"></i> Contact Sales</a>
-        <a href="/marketplace" class="btn btn-ghost"><i class="fas fa-store"></i> Explore Ad Marketplace</a>
+        <a href="/ads" class="btn btn-ghost"><i class="fas fa-bullhorn"></i> Explore Net365 Ads</a>
       </div>
     </div>
     <!-- ===== CONTACT DETAILS (keep in step with the account menu in mobile.html) ===== -->
@@ -1357,7 +1357,7 @@
       <div><strong>NET365 COMMUNICATIONS LTD</strong> · RC 9136328</div>
       <div><i class="fas fa-location-dot"></i> 40, Omoalade Alaafin Street, Pedro, Lagos</div>
       <div><i class="fas fa-phone"></i> <a style="color:inherit" href="tel:+2348036939103">08036939103</a>, <a style="color:inherit" href="tel:+2348150450890">08150450890</a></div>
-      <div><i class="fas fa-envelope"></i> <a style="color:inherit" href="mailto:ceo@net365co.com">ceo@net365co.com</a></div>
+      <div><i class="fas fa-envelope"></i> <a style="color:inherit" href="mailto:info@net365co.com">info@net365co.com</a></div>
     </address>
   </div>
 
@@ -1416,7 +1416,7 @@
       return div.innerHTML;
     }
 
-    // ---------- RECEIPT AD MARKETPLACE ----------
+    // ---------- RECEIPT ADS ----------
     let receiptAdPricing = null;
 
     async function loadReceiptAdPricing() {
@@ -1779,7 +1779,7 @@
     ['/?go=bulk', 'fa-upload', 'Bulk Recharge'], ['/?go=referrals', 'fa-users', 'Referrals'], ['/?go=settings', 'fa-cog', 'Settings'], ['/?go=help', 'fa-question-circle', 'Help Center'],
     ['/services', 'fa-toolbox', 'Services'], ['/bots?src=sidebar', 'fa-comments', 'Chat Bots', 'New']
   ];
-  function active(h){ var b = h.split('?')[0]; if (b === '/') return false; if (b === '/business') return path === '/business' || path === '/marketplace'; return b === path; }
+  function active(h){ var b = h.split('?')[0]; if (b === '/') return false; if (b === '/business') return path === '/business' || path === '/ads' || path === '/marketplace'; return b === path; }
   var css = document.createElement('style');
   css.textContent = [
     'body.nx-side-on{padding-left:236px}',

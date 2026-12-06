@@ -163,13 +163,13 @@ body:not(.dark-mode) .card{box-shadow:0 12px 34px rgba(15,23,42,.06)}
 <body class="dark-mode">
 <nav class="nav" aria-label="Main">
   <div class="l"><a href="/" class="back"><i class="fas fa-arrow-left"></i> Back</a><a href="/services" class="brand"><i class="fas fa-toolbox"></i><span>Net365 Services</span></a></div>
-  <div class="links"><a href="/utilities">Pay &amp; Recharge</a><a href="/business">Bulk SMS</a><a href="/marketplace">Ads</a><a href="/services" class="on">Services</a></div>
+  <div class="links"><a href="/utilities">Pay &amp; Recharge</a><a href="/business">Bulk SMS</a><a href="/ads">Ads</a><a href="/services" class="on">Services</a></div>
   <div class="r"><button class="ib" onclick="toggleTheme()" aria-label="Switch light or dark theme"><i class="fas fa-moon"></i><i class="fas fa-sun"></i></button><a href="/admin" class="adm"><i class="fas fa-shield-halved"></i><span>Admin</span></a></div>
 </nav>
 
 <main class="wrap">
   <section class="hero">
-    <span class="eyebrow"><i></i>One place for payments, business tools and growth</span>
+    <span class="eyebrow"><i></i>Everyday services and business tools</span>
     <h1>Tell Net365 what you need. <em>We&rsquo;ll find the service.</em></h1>
     <p class="lead">Pay bills, recharge, invoice customers, reach people by SMS and get your business online. Ask in your own words.</p>
 
@@ -195,9 +195,6 @@ body:not(.dark-mode) .card{box-shadow:0 12px 34px rgba(15,23,42,.06)}
 
   <div id="catalog"></div>
 
-  <div class="sec"><div><h2>On the horizon</h2><p>The marketplace we are building next. Tell us what you want first.</p></div></div>
-  <div class="road" id="road"></div>
-
   <footer class="foot"><p>&copy; <span id="yr"></span> Net365. All rights reserved. <span class="env">sandbox</span></p></footer>
 </main>
 
@@ -216,7 +213,7 @@ $('yr').textContent = new Date().getFullYear();
 /* ---------- catalog ---------- */
 var CATS = [
   { id:'pay', name:'Pay & Recharge', sub:'Airtime, data, electricity, TV and automatic payments.' },
-  { id:'finance', name:'Financial tools', sub:'Invoices, payment links and collection pages.' },
+  { id:'finance', name:'Business tools', sub:'Invoices and payment links for your customers.' },
   { id:'reach', name:'Reach & growth', sub:'Bulk SMS, adverts, email and WhatsApp.' },
   { id:'digital', name:'Digital infrastructure', sub:'Domains, hosting, business email and SSL.' },
   { id:'ai', name:'AI & software', sub:'Prepaid AI credits and software subscriptions.' }
@@ -226,18 +223,15 @@ var S = [
   { k:'power', c:'pay', ic:'fa-bolt', n:'Electricity', st:'live', pr:'Instant token', href:'/utilities', d:'Pay prepaid and postpaid meters for every distribution company. Enter the meter number and Net365 recognises the company for you.', f:['Meter checked before you pay','Token on your receipt and by email','Warns you if the company does not match the meter'], t:'electricity light nepa power bill meter prepaid postpaid token disco aba ikeja eko ibadan' },
   { k:'tv', c:'pay', ic:'fa-tv', n:'Cable TV', st:'live', pr:'Instant', href:'/utilities', d:'Renew DStv, GOtv and StarTimes without leaving the page. Pick your package and pay.', f:['DStv, GOtv and StarTimes','Smartcard number checked first','Receipt for every renewal'], t:'cable tv dstv gotv startimes subscription television decoder renew' },
   { k:'schedule', c:'pay', ic:'fa-calendar-check', n:'Scheduled Payments', st:'live', pr:'Free', href:'/scheduler', d:'Set a payment once and let it run: weekly airtime for the family, monthly bills, staff data allowances.', f:['Daily, weekly or monthly','Forecast of upcoming spend','Pause or stop any time'], t:'schedule scheduled automatic recurring auto repeat monthly weekly staff allowance' },
-  { k:'analytics', c:'pay', ic:'fa-chart-pie', n:'Spending Analytics', st:'live', pr:'Free', href:'/analytics', d:'See where your money goes, how your payments are doing and what to change.', f:['Spend by service and operator','Wallet balances at a glance','Plain-language insights'], t:'analytics report spending insight statistics history dashboard' },
+  { k:'analytics', c:'pay', ic:'fa-chart-pie', n:'Spending Analytics', st:'live', pr:'Free', href:'/analytics', d:'See where your money goes, how your payments are doing and what to change.', f:['Spend by service and operator','Payment history at a glance','Plain-language insights'], t:'analytics report spending insight statistics history dashboard' },
 
   { k:'invoice', c:'finance', ic:'fa-file-invoice', n:'Professional Invoices', st:'live', pr:'Free', href:'/', d:'Create branded invoices in seconds and send them by SMS or email.', f:['Your logo and details','Send by SMS or email','Track what is paid'], t:'invoice bill customer receipt billing quote client' },
-  { k:'links', c:'finance', ic:'fa-link', n:'Payment Links', st:'live', pr:'0.5% fee', href:'/', d:'Generate a link, share it anywhere and get paid. No website needed.', f:['Share on WhatsApp, SMS or social','Pay by card or transfer','Instant confirmation'], t:'payment link collect money paid accept sell whatsapp share checkout' },
-  { k:'collect', c:'finance', ic:'fa-credit-card', n:'Collection Pages', st:'beta', pr:'Free', d:'A branded page where many people can pay you: dues, tickets, fees, donations.', f:['Your own page and link','Many payers, one place','Live totals'], t:'collection page dues ticket event donation fees church school group pay many' },
-  { k:'recur', c:'finance', ic:'fa-rotate', n:'Recurring Billing', st:'soon', pr:'1% fee', d:'Subscriptions and auto-debit for customers, monthly or weekly.', f:['Weekly or monthly plans','Automatic retries','Customer receipts'], t:'recurring subscription billing auto debit membership monthly plan' },
+  { k:'links', c:'finance', ic:'fa-link', n:'Payment Links', st:'live', pr:'0.5% fee', href:'/', d:'Create a link and share it anywhere to request payment. No website needed. Payments are processed by our authorised payment partners.', f:['Share on WhatsApp, SMS or social','Checkout by our authorised payment partners','Confirmation for every payment'], t:'payment link collect money paid accept sell whatsapp share checkout' },
 
   { k:'sms', c:'reach', ic:'fa-sms', n:'Bulk SMS', st:'live', pr:'From ₦3/SMS', href:'/business', d:'Send campaigns to thousands of contacts at once, with delivery reports.', f:['Upload a contact list','Your own sender name','Delivery report per message'], t:'sms bulk message text campaign promotion customers marketing broadcast contacts' },
-  { k:'ads', c:'reach', ic:'fa-bullhorn', n:'Ads Marketplace', st:'live', pr:'You set the budget', href:'/marketplace', d:'Put your business in front of Net365 customers.', f:['Choose your audience','Pay for what you run','Track results'], t:'ads advert advertise promote marketing audience reach customers market' },
+  { k:'ads', c:'reach', ic:'fa-bullhorn', n:'Net365 Ads', st:'live', pr:'You set the budget', href:'/ads', d:'Put your business in front of Net365 customers.', f:['Choose your audience','Pay for what you run','Track results'], t:'ads advert advertise promote marketing audience reach customers market' },
   { k:'email', c:'reach', ic:'fa-envelope-open-text', n:'Email Marketing', st:'soon', pr:'From ₦5,000/mo', d:'Design and send email campaigns with analytics.', f:['Templates','Open and click tracking','Contact lists'], t:'email marketing newsletter campaign mailing list' },
   { k:'wa', c:'reach', ic:'fa-whatsapp', ib:true, n:'WhatsApp Business API', st:'soon', pr:'From ₦10,000/mo', d:'Automated notifications and broadcasts on WhatsApp.', f:['Order and payment alerts','Broadcast to customers','Official business profile'], t:'whatsapp business api notification broadcast chat customers support' },
-  { k:'virtual', c:'reach', ic:'fa-phone', n:'Virtual Phone Numbers', st:'beta', pr:'From ₦500', d:'Temporary or permanent numbers for OTP and business lines.', f:['Receive verification codes','Separate business line','Pay as you go'], t:'virtual number phone otp verification line sim temporary' },
 
   { k:'domain', c:'digital', ic:'fa-globe', n:'Domain Registration', st:'soon', pr:'From ₦5,000/yr', d:'Register .com, .ng, .ai, .org and 500+ more at competitive prices.', f:['500+ extensions','Simple DNS control','Auto-renew'], t:'domain name website .com .ng .ai .org register brand online web address' },
   { k:'host', c:'digital', ic:'fa-server', n:'Web Hosting', st:'soon', pr:'From ₦2,500/mo', d:'Shared, VPS and dedicated hosting with local support.', f:['99.9% uptime target','Local support','Easy upgrades'], t:'hosting website server web host vps online site shop store' },
@@ -249,12 +243,11 @@ var S = [
   { k:'canva', c:'ai', ic:'fa-paintbrush', n:'Canva Pro', st:'soon', pr:'From ₦3,500/mo', d:'Professional design tools for businesses and creators.', f:['Brand kit','Premium templates','Background remover'], t:'canva design graphics logo flyer poster creative' },
   { k:'subs', c:'ai', ic:'fa-music', n:'Digital Subscriptions', st:'beta', pr:'From ₦2,000/mo', d:'Spotify, YouTube Premium, Netflix and more, paid in naira.', f:['Popular streaming services','Pay in naira','Quick activation'], t:'netflix spotify youtube premium streaming subscription music video entertainment' }
 ];
-var HORIZON = [['fa-mobile-screen-button','Phones & Electronics','Smartphones and laptops from verified merchants.'],['fa-house','Home & Living','Furniture, appliances and decor.'],['fa-shirt','Fashion','Clothing and accessories from local designers.'],['fa-store','Local Merchants','Support businesses near you.']];
 var GOALS = [
   ['Start a business online', ['domain','host','bizmail','links','ssl'], 'To get a business online you need a name, a place to live and a way to be paid.'],
   ['Pay my bills faster', ['power','tv','airtime','schedule'], 'These cover the bills most people pay every month, and you can automate them.'],
   ['Reach my customers', ['sms','ads','wa','email'], 'These put your message in front of customers by SMS, adverts, WhatsApp and email.'],
-  ['Get paid and look professional', ['invoice','links','collect','recur'], 'These help you bill clearly and collect money without chasing.']
+  ['Bill customers professionally', ['invoice','links'], 'These help you send clear invoices and payment links.']
 ];
 var SYN = { light:'electricity', nepa:'electricity', current:'electricity', token:'electricity', site:'website', web:'website', shop:'store', store:'website', money:'payment', text:'sms', texts:'sms', message:'sms', messages:'sms', ads:'advert', advertise:'advert', phone:'airtime', credit:'airtime', recharge:'airtime', topup:'airtime', netflix:'subscription', movie:'subscription', logo:'design', flyer:'design', auto:'automatic', repeat:'automatic' };
 var STOP = { 'i':1,'a':1,'an':1,'the':1,'my':1,'to':1,'for':1,'need':1,'want':1,'how':1,'do':1,'can':1,'get':1,'and':1,'of':1,'on':1,'in':1,'me':1,'is':1,'with':1,'please':1,'some':1,'buy':1,'pay':1 };
@@ -317,7 +310,6 @@ function drawStatic(){
   $('try').innerHTML = GOALS.map(function(g, i){ return '<button class="chip" data-goal="' + i + '">' + esc(g[0]) + '</button>'; }).join('');
   $('tabs').innerHTML = '<button class="tab on" role="tab" data-cat="all">All</button>' + CATS.map(function(c){ return '<button class="tab" role="tab" data-cat="' + c.id + '">' + esc(c.name) + '</button>'; }).join('');
   $('seg').innerHTML = [['all', 'All'], ['live', 'Live'], ['beta', 'Beta'], ['soon', 'Coming']].map(function(x, i){ return '<button data-st="' + x[0] + '" class="' + (i ? '' : 'on') + '">' + x[1] + '</button>'; }).join('');
-  $('road').innerHTML = HORIZON.map(function(h){ return '<div class="rd"><i class="fas ' + h[0] + '"></i><b>' + esc(h[1]) + '</b><span>' + esc(h[2]) + '</span></div>'; }).join('');
 }
 function cardHtml(s, i){
   var cls = 'card' + (hits ? (hits.indexOf(s.k) >= 0 ? ' hit' : ' dim') : '');
@@ -389,12 +381,12 @@ drawStatic(); paint();
   if (window.__nxSide) return; window.__nxSide = 1;
   var path = location.pathname.replace(/\/+$/, '') || '/';
   var ITEMS = [
-    ['/', 'fa-home', 'Home'], ['/?go=transactions', 'fa-exchange-alt', 'Transactions'], ['/?go=wallet', 'fa-wallet', 'Wallet'], ['/scheduler', 'fa-calendar-check', 'Scheduled Payments'],
+    ['/', 'fa-home', 'Home'], ['/?go=transactions', 'fa-exchange-alt', 'Transactions'], ['/scheduler', 'fa-calendar-check', 'Scheduled Payments'],
     ['/?go=rewards', 'fa-star', 'Rewards'], ['/?go=contacts', 'fa-address-book', 'Contacts'], ['/utilities', 'fa-bolt', 'Utilities'], ['/business', 'fa-briefcase', 'Business'],
     ['/?go=bulk', 'fa-upload', 'Bulk Recharge'], ['/?go=referrals', 'fa-users', 'Referrals'], ['/?go=settings', 'fa-cog', 'Settings'], ['/?go=help', 'fa-question-circle', 'Help Center'],
     ['/services', 'fa-toolbox', 'Services'], ['/bots?src=sidebar', 'fa-comments', 'Chat Bots', 'New']
   ];
-  function active(h){ var b = h.split('?')[0]; if (b === '/') return false; if (b === '/business') return path === '/business' || path === '/marketplace'; return b === path; }
+  function active(h){ var b = h.split('?')[0]; if (b === '/') return false; if (b === '/business') return path === '/business' || path === '/ads' || path === '/marketplace'; return b === path; }
   var css = document.createElement('style');
   css.textContent = [
     'body.nx-side-on{padding-left:236px}',
