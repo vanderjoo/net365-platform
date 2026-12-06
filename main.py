@@ -11615,6 +11615,12 @@ class ReloadlyWebApp:
             return "admin_profit.js not found", 404                              
 
         @self.app.route("/marketplace")
+        @self.app.route("/marketplace.html")
+        def marketplace_moved():
+            # old address: keep bookmarks and saved links working
+            return redirect("/ads", code=301)
+
+        @self.app.route("/ads")
         def marketplace():
             marketplace_path = os.path.join(
                 os.path.dirname(os.path.abspath(__file__)), "marketplace.html"
