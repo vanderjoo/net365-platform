@@ -10,34 +10,44 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
+@property --ang{syntax:'<angle>';inherits:false;initial-value:0deg}
 :root{
   --ember:#ff6a1a; --ember-2:#ff3b30; --amber:#ffb547; --arc:#3be3ff; --signal:#34e39a; --violet:#9b7cff;
   --fire:linear-gradient(135deg,#ff3b30 0%,#ff6a1a 55%,#ffb547 100%);
-  --bg-0:#eef1f6; --panel:#ffffff; --panel-2:#f3f5f9; --line:rgba(15,23,42,.09); --line-2:rgba(255,106,26,.4);
-  --t0:#0b1020; --t1:#2f3b52; --t2:#5f6c84; --t3:#8d99ae; --glow:rgba(255,106,26,.22); --grid:rgba(15,23,42,.045);
+  --cool:linear-gradient(135deg,#3be3ff 0%,#9b7cff 100%);
+  --bg-0:#f1f3f9; --panel:rgba(255,255,255,.86); --panel-2:#f3f5f9; --line:rgba(15,23,42,.09); --line-2:rgba(255,106,26,.45);
+  --t0:#0b1020; --t1:#2f3b52; --t2:#5f6c84; --t3:#8d99ae; --glow:rgba(255,106,26,.22); --grid:rgba(15,23,42,.04);
   --ok:#0fb872; --warn:#c77700; --info:#0f8fb0;
   --display:'Sora','Inter',system-ui,sans-serif; --body:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; --ease:cubic-bezier(.16,1,.3,1);
 }
-body.dark-mode{--bg-0:#060912;--panel:rgba(16,22,40,.74);--panel-2:rgba(24,32,56,.6);--line:rgba(140,160,210,.14);--line-2:rgba(255,106,26,.5);--t0:#f3f6fc;--t1:#c6d0e3;--t2:#8f9cb6;--t3:#66738f;--glow:rgba(255,106,26,.3);--grid:rgba(140,160,210,.055);--ok:#34e39a;--warn:#ffb547;--info:#3be3ff}
+body.dark-mode{--bg-0:#050813;--panel:rgba(14,20,40,.66);--panel-2:rgba(26,34,62,.55);--line:rgba(140,160,210,.15);--line-2:rgba(255,106,26,.55);--t0:#f4f7fd;--t1:#c8d2e6;--t2:#8f9cb6;--t3:#66738f;--glow:rgba(255,106,26,.32);--grid:rgba(140,160,210,.05);--ok:#34e39a;--warn:#ffb547;--info:#3be3ff}
 *{box-sizing:border-box;margin:0;padding:0}
 html{scroll-behavior:smooth}
-body{font-family:var(--body);background:var(--bg-0);color:var(--t0);min-height:100vh;line-height:1.5;-webkit-font-smoothing:antialiased;
-  background-image:radial-gradient(900px 520px at 85% -8%,var(--glow),transparent 62%),radial-gradient(760px 460px at 2% 40%,rgba(59,227,255,.08),transparent 60%),linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);
-  background-size:auto,auto,44px 44px,44px 44px;background-attachment:fixed}
+body{font-family:var(--body);background:var(--bg-0);color:var(--t0);min-height:100vh;line-height:1.5;-webkit-font-smoothing:antialiased;overflow-x:hidden;
+  background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:46px 46px;background-attachment:fixed}
 a{color:inherit;text-decoration:none}button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
 :focus-visible{outline:2px solid var(--arc);outline-offset:2px;border-radius:10px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 
+/* LIVING BACKGROUND */
+.aurora{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.aurora i{position:absolute;border-radius:50%;filter:blur(90px);opacity:.55;animation:drift 22s ease-in-out infinite alternate}
+.aurora i:nth-child(1){width:560px;height:560px;right:-120px;top:-160px;background:rgba(255,106,26,.5)}
+.aurora i:nth-child(2){width:520px;height:520px;left:-160px;top:32%;background:rgba(59,227,255,.28);animation-duration:28s}
+.aurora i:nth-child(3){width:460px;height:460px;right:12%;bottom:-180px;background:rgba(155,124,255,.32);animation-duration:25s}
+body:not(.dark-mode) .aurora i{opacity:.32}
+@keyframes drift{to{transform:translate3d(-60px,50px,0) scale(1.12)}}
+
 /* NAV */
-.nav{position:sticky;top:0;z-index:40;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 28px;border-bottom:1px solid var(--line);backdrop-filter:blur(16px);background:color-mix(in srgb,var(--bg-0) 74%,transparent)}
+.nav{position:sticky;top:0;z-index:40;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 28px;border-bottom:1px solid var(--line);backdrop-filter:blur(18px) saturate(1.4);background:color-mix(in srgb,var(--bg-0) 66%,transparent)}
 .nav .l,.nav .r{display:flex;align-items:center;gap:12px}
-.back{display:inline-flex;align-items:center;gap:8px;padding:8px 13px;border-radius:11px;border:1px solid var(--line);background:var(--panel-2);font-size:13px;font-weight:500;color:var(--t1)}
+.back{display:inline-flex;align-items:center;gap:8px;padding:8px 13px;border-radius:11px;border:1px solid var(--line);background:var(--panel-2);font-size:13px;font-weight:500;color:var(--t1);transition:border-color .2s}
 .back:hover{border-color:var(--line-2)}
 .brand{display:flex;align-items:center;gap:10px;font-family:var(--display);font-weight:700;font-size:17px;letter-spacing:-.02em}
-.brand i{width:32px;height:32px;border-radius:10px;background:var(--fire);color:#fff;display:grid;place-items:center;font-size:14px;box-shadow:0 8px 22px var(--glow)}
-.links{display:flex;gap:4px}
-.links a{padding:7px 13px;border-radius:10px;font-size:13px;font-weight:600;color:var(--t2)}
-.links a:hover{color:var(--t0);background:var(--panel-2)}
+.brand i{width:34px;height:34px;border-radius:11px;background:var(--fire);color:#fff;display:grid;place-items:center;font-size:14px;box-shadow:0 8px 24px var(--glow)}
+.links{display:flex;gap:4px;padding:4px;border-radius:14px;border:1px solid var(--line);background:var(--panel-2)}
+.links a{padding:7px 14px;border-radius:10px;font-size:13px;font-weight:600;color:var(--t2);transition:all .2s}
+.links a:hover{color:var(--t0)}
 .links a.on{background:var(--fire);color:#fff;box-shadow:0 6px 18px var(--glow)}
 .ib{width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--panel-2);color:var(--t1);display:grid;place-items:center}
 .ib:hover{border-color:var(--line-2);color:var(--ember)}
@@ -47,120 +57,125 @@ a{color:inherit;text-decoration:none}button{font:inherit;color:inherit;cursor:po
 .wrap{max-width:1240px;margin:0 auto;padding:30px 28px 90px;position:relative}
 
 /* HERO */
-.hero{position:relative;text-align:center;padding:34px 0 10px}
-.eyebrow{display:inline-flex;align-items:center;gap:8px;padding:6px 13px;border-radius:99px;border:1px solid var(--line);background:var(--panel-2);font-size:12px;font-weight:600;color:var(--t1);letter-spacing:.02em}
+.hero{position:relative;text-align:center;padding:48px 0 14px}
+.eyebrow{display:inline-flex;align-items:center;gap:9px;padding:7px 15px;border-radius:99px;border:1px solid var(--line);background:var(--panel);backdrop-filter:blur(12px);font-size:12px;font-weight:600;color:var(--t1);letter-spacing:.04em;text-transform:uppercase}
 .eyebrow i{width:7px;height:7px;border-radius:50%;background:var(--signal);animation:ping 2.4s infinite}
-@keyframes ping{70%{box-shadow:0 0 0 8px rgba(52,227,154,0)}0%{box-shadow:0 0 0 0 rgba(52,227,154,.6)}}
-h1{font-family:var(--display);font-weight:800;font-size:clamp(34px,6vw,64px);letter-spacing:-.045em;line-height:1.04;margin:18px auto 14px;max-width:880px}
-h1 em{font-style:normal;background:var(--fire);-webkit-background-clip:text;background-clip:text;color:transparent}
-.lead{max-width:600px;margin:0 auto;color:var(--t2);font-size:16.5px}
+@keyframes ping{70%{box-shadow:0 0 0 9px rgba(52,227,154,0)}0%{box-shadow:0 0 0 0 rgba(52,227,154,.6)}}
+h1{font-family:var(--display);font-weight:800;font-size:clamp(38px,7vw,76px);letter-spacing:-.05em;line-height:1.02;margin:22px auto 16px;max-width:940px}
+h1 em{font-style:normal;background:linear-gradient(100deg,#ff3b30,#ff6a1a 30%,#ffb547 55%,#3be3ff 80%,#9b7cff);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 9s linear infinite}
+@keyframes shine{to{background-position:-220% 0}}
+.lead{max-width:620px;margin:0 auto;color:var(--t2);font-size:17px}
 
-/* ASSIST */
-.assist{max-width:780px;margin:30px auto 0;text-align:left;position:relative}
-.assist::before{content:"";position:absolute;inset:-1px;border-radius:24px;padding:1.5px;background:linear-gradient(120deg,rgba(59,227,255,.7),rgba(255,106,26,.7),rgba(155,124,255,.6));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none;opacity:.8}
-.abox{display:flex;align-items:center;gap:12px;padding:10px 10px 10px 18px;border-radius:24px;background:var(--panel);backdrop-filter:blur(16px);box-shadow:0 24px 60px rgba(0,0,0,.14)}
-.orb{width:30px;height:30px;border-radius:50%;flex:none;background:radial-gradient(circle at 32% 28%,#fff,var(--arc) 38%,#1167ff 80%);box-shadow:0 0 22px rgba(59,227,255,.65);animation:br 4s ease-in-out infinite}
-@keyframes br{50%{transform:scale(.88);box-shadow:0 0 12px rgba(59,227,255,.4)}}
-.abox input{flex:1;min-width:0;border:0;outline:0;background:transparent;font:inherit;font-size:16px;color:var(--t0);padding:10px 0}
+/* ASK */
+.assist{max-width:800px;margin:34px auto 0;text-align:left;position:relative}
+.abox{position:relative;display:flex;align-items:center;gap:12px;padding:10px 10px 10px 20px;border-radius:26px;background:linear-gradient(var(--bg-0),var(--bg-0)) padding-box,conic-gradient(from var(--ang),#3be3ff,#ff6a1a,#9b7cff,#3be3ff) border-box;border:1.5px solid transparent;animation:spin 7s linear infinite;box-shadow:0 30px 70px rgba(0,0,0,.18),0 0 60px -10px var(--glow)}
+@keyframes spin{to{--ang:360deg}}
+.orb{width:30px;height:30px;border-radius:50%;flex:none;background:radial-gradient(circle at 32% 28%,#fff,var(--arc) 38%,#1167ff 80%);box-shadow:0 0 26px rgba(59,227,255,.7);animation:br 4s ease-in-out infinite}
+@keyframes br{50%{transform:scale(.86);box-shadow:0 0 12px rgba(59,227,255,.4)}}
+.abox input{flex:1;min-width:0;border:0;outline:0;background:transparent;font:inherit;font-size:16.5px;color:var(--t0);padding:12px 0}
 .abox input::placeholder{color:var(--t3)}
-.kbd{font-size:11px;padding:3px 7px;border-radius:7px;border:1px solid var(--line);color:var(--t3);font-family:var(--body)}
-.go{width:44px;height:44px;border-radius:15px;background:var(--fire);color:#fff;display:grid;place-items:center;box-shadow:0 10px 26px var(--glow);transition:transform .2s var(--ease)}
-.go:hover{transform:scale(1.06)}
-.try{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:14px}
-.chip{border:1px solid var(--line);background:var(--panel-2);border-radius:99px;padding:7px 13px;font-size:13px;color:var(--t1);transition:all .2s}
-.chip:hover{border-color:var(--arc);color:var(--t0);transform:translateY(-1px)}
-.reply{margin-top:14px;display:none;border:1px solid rgba(59,227,255,.28);background:var(--panel);border-radius:20px;padding:16px 18px;backdrop-filter:blur(16px);text-align:left;animation:rise .35s var(--ease)}
+.kbd{font-size:11px;padding:3px 8px;border-radius:7px;border:1px solid var(--line);color:var(--t3);font-family:var(--body)}
+.go{width:46px;height:46px;border-radius:16px;background:var(--fire);color:#fff;display:grid;place-items:center;box-shadow:0 10px 28px var(--glow);transition:transform .2s var(--ease)}
+.go:hover{transform:scale(1.08) rotate(-4deg)}
+.try{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:18px}
+.chip{border:1px solid var(--line);background:var(--panel);backdrop-filter:blur(10px);border-radius:99px;padding:8px 15px;font-size:13px;font-weight:500;color:var(--t1);transition:all .25s var(--ease)}
+.chip:hover{border-color:var(--arc);color:var(--t0);transform:translateY(-2px);box-shadow:0 8px 22px rgba(59,227,255,.16)}
+.reply{margin-top:16px;display:none;border:1px solid rgba(59,227,255,.3);background:var(--panel);border-radius:22px;padding:18px 20px;backdrop-filter:blur(18px);text-align:left;animation:rise .35s var(--ease)}
 .reply.on{display:block}
-@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
 .reply .why{font-size:13.5px;color:var(--t1);margin-bottom:12px}
 .reply .why b{color:var(--t0)}
 .picks{display:grid;gap:8px}
-.pick{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:14px;border:1px solid var(--line);background:var(--panel-2);text-align:left;width:100%;transition:border-color .2s,transform .2s}
-.pick:hover{border-color:var(--line-2);transform:translateX(3px)}
-.pick .pi{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:rgba(255,106,26,.12);color:var(--ember);flex:none}
+.pick{display:flex;align-items:center;gap:12px;padding:12px;border-radius:16px;border:1px solid var(--line);background:var(--panel-2);text-align:left;width:100%;transition:border-color .2s,transform .25s var(--ease)}
+.pick:hover{border-color:var(--line-2);transform:translateX(4px)}
+.pick .pi{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;background:rgba(255,106,26,.13);color:var(--ember);flex:none}
 .pick b{display:block;font-size:14px}.pick span{font-size:12.5px;color:var(--t2)}
 .pick .go2{margin-left:auto;color:var(--t3);font-size:12px;white-space:nowrap}
 
 /* STATS */
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:38px 0 8px}
-.stat{border:1px solid var(--line);background:var(--panel);border-radius:18px;padding:16px 18px;backdrop-filter:blur(14px)}
-.stat .v{font-family:var(--display);font-weight:800;font-size:28px;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
-.stat .k{font-size:12.5px;color:var(--t2)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:46px 0 8px}
+.stat{position:relative;overflow:hidden;border:1px solid var(--line);background:var(--panel);border-radius:22px;padding:20px 22px;backdrop-filter:blur(16px)}
+.stat::after{content:"";position:absolute;left:22px;right:22px;bottom:0;height:2px;border-radius:2px;background:var(--fire);opacity:.55;transform-origin:left;animation:grow 1.2s var(--ease) both}
+.stat:nth-child(2)::after{background:var(--cool)}.stat:nth-child(3)::after{background:linear-gradient(90deg,#9b7cff,#ff6a1a)}.stat:nth-child(4)::after{background:linear-gradient(90deg,#34e39a,#3be3ff)}
+@keyframes grow{from{transform:scaleX(0)}}
+.stat .v{font-family:var(--display);font-weight:800;font-size:36px;letter-spacing:-.05em;font-variant-numeric:tabular-nums;line-height:1.1}
+.stat .k{font-size:12.5px;color:var(--t2);margin-top:2px;text-transform:uppercase;letter-spacing:.06em;font-weight:600}
 .stat:nth-child(1) .v{background:var(--fire);-webkit-background-clip:text;background-clip:text;color:transparent}
 
 /* TOOLBAR */
-.bar{position:sticky;top:65px;z-index:30;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:26px 0 22px;padding:10px;border-radius:18px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg-0) 78%,transparent);backdrop-filter:blur(16px)}
+.bar{position:sticky;top:67px;z-index:30;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:28px 0 12px;padding:9px;border-radius:20px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg-0) 70%,transparent);backdrop-filter:blur(18px) saturate(1.4)}
 .tabs{display:flex;gap:6px;flex-wrap:wrap}
-.tab{padding:8px 14px;border-radius:12px;font-size:13px;font-weight:600;color:var(--t2);border:1px solid transparent}
+.tab{padding:9px 16px;border-radius:13px;font-size:13px;font-weight:600;color:var(--t2);border:1px solid transparent;transition:all .2s}
 .tab:hover{color:var(--t0);background:var(--panel-2)}
-.tab.on{background:var(--fire);color:#fff;box-shadow:0 8px 22px var(--glow)}
-.seg{display:flex;gap:4px;padding:3px;border-radius:12px;background:var(--panel-2);border:1px solid var(--line)}
-.seg button{padding:6px 12px;border-radius:9px;font-size:12.5px;font-weight:600;color:var(--t2)}
-.seg button.on{background:var(--panel);color:var(--t0);box-shadow:0 2px 10px rgba(0,0,0,.14)}
+.tab.on{background:var(--fire);color:#fff;box-shadow:0 8px 24px var(--glow)}
+.seg{display:flex;gap:4px;padding:3px;border-radius:13px;background:var(--panel-2);border:1px solid var(--line)}
+.seg button{padding:7px 13px;border-radius:10px;font-size:12.5px;font-weight:600;color:var(--t2)}
+.seg button.on{background:var(--panel);color:var(--t0);box-shadow:0 2px 10px rgba(0,0,0,.16)}
 
 /* GRID */
-.sec{margin:34px 0 14px;display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.sec h2{font-family:var(--display);font-size:21px;font-weight:700;letter-spacing:-.03em}
-.sec p{font-size:13.5px;color:var(--t2)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:16px}
-.card{position:relative;overflow:hidden;text-align:left;border:1px solid var(--line);background:var(--panel);border-radius:22px;padding:22px;backdrop-filter:blur(14px);cursor:pointer;display:flex;flex-direction:column;gap:12px;min-height:200px;
-  transition:transform .35s var(--ease),border-color .25s,box-shadow .35s;animation:in .55s var(--ease) both;animation-delay:calc(var(--i,0)*40ms)}
-@keyframes in{from{opacity:0;transform:translateY(14px)}}
-body:not(.dark-mode) .card{box-shadow:0 12px 34px rgba(15,23,42,.06)}
-.card::before{content:"";position:absolute;inset:0;background:radial-gradient(260px circle at var(--mx,80%) var(--my,0%),var(--glow),transparent 65%);opacity:0;transition:opacity .3s;pointer-events:none}
-.card:hover{transform:translateY(-4px);border-color:var(--line-2)}
-.card:hover::before{opacity:1}
-.card.hit{border-color:var(--arc);box-shadow:0 0 0 1px var(--arc),0 18px 50px rgba(59,227,255,.18)}
-.card.dim{opacity:.38}
+.sec{margin:44px 0 16px;display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.sec h2{font-family:var(--display);font-size:24px;font-weight:800;letter-spacing:-.04em;display:flex;align-items:center;gap:12px}
+.sec h2::before{content:"";width:5px;height:24px;border-radius:4px;background:var(--fire);box-shadow:0 0 18px var(--glow)}
+.sec p{font-size:13.5px;color:var(--t2);margin:2px 0 0 17px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:18px}
+.card{--rx:0deg;--ry:0deg;position:relative;overflow:hidden;text-align:left;border:1px solid var(--line);background:var(--panel);border-radius:26px;padding:24px;backdrop-filter:blur(16px);cursor:pointer;display:flex;flex-direction:column;gap:13px;min-height:218px;
+  transform:perspective(900px) rotateX(var(--rx)) rotateY(var(--ry));transform-style:preserve-3d;
+  transition:transform .25s var(--ease),border-color .25s,box-shadow .35s;animation:in .6s var(--ease) backwards;animation-delay:calc(var(--i,0)*45ms)}
+@keyframes in{from{opacity:0;transform:translateY(18px)}}
+body:not(.dark-mode) .card{box-shadow:0 14px 40px rgba(15,23,42,.07)}
+.card::before{content:"";position:absolute;inset:0;background:radial-gradient(300px circle at var(--mx,80%) var(--my,0%),var(--glow),transparent 65%);opacity:0;transition:opacity .3s;pointer-events:none}
+.card::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:linear-gradient(135deg,rgba(59,227,255,.8),rgba(255,106,26,.85),rgba(155,124,255,.7));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:0;transition:opacity .3s;pointer-events:none}
+.card:hover{box-shadow:0 26px 60px -12px var(--glow)}
+.card:hover::before,.card:hover::after{opacity:1}
+.card.hit{border-color:var(--arc);box-shadow:0 0 0 1px var(--arc),0 18px 50px rgba(59,227,255,.2)}
+.card.dim{opacity:.36}
 .ct{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
-.ico{width:50px;height:50px;border-radius:15px;display:grid;place-items:center;font-size:21px;background:rgba(255,106,26,.12);color:var(--ember);border:1px solid rgba(255,106,26,.22);transition:all .3s var(--ease)}
-.card:hover .ico{background:var(--fire);color:#fff;border-color:transparent;transform:rotate(-4deg) scale(1.05);box-shadow:0 10px 26px var(--glow)}
-.card h3{font-family:var(--display);font-size:16.5px;font-weight:700;letter-spacing:-.02em}
+.ico{position:relative;width:54px;height:54px;border-radius:17px;display:grid;place-items:center;font-size:22px;background:rgba(255,106,26,.12);color:var(--ember);border:1px solid rgba(255,106,26,.25);transition:all .35s var(--ease)}
+.card:hover .ico{background:var(--fire);color:#fff;border-color:transparent;transform:translateZ(30px) rotate(-5deg) scale(1.08);box-shadow:0 14px 32px var(--glow)}
+.card h3{font-family:var(--display);font-size:17.5px;font-weight:700;letter-spacing:-.025em}
 .card p{font-size:13.5px;color:var(--t2);flex:1}
-.cf{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:12px;border-top:1px solid var(--line)}
-.price{font-family:var(--display);font-weight:700;font-size:14px}
-.bd{font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;padding:4px 10px;border-radius:99px}
+.cf{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:14px;border-top:1px solid var(--line)}
+.arr{font-size:12.5px;font-weight:600;color:var(--t2);display:inline-flex;align-items:center;gap:7px;transition:all .25s var(--ease)}
+.card:hover .arr{color:var(--ember);gap:11px}
+.bd{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:5px 11px;border-radius:99px}
 .bd.live{background:rgba(52,227,154,.14);color:var(--ok)}.bd.beta{background:rgba(255,181,71,.16);color:var(--warn)}.bd.soon{background:rgba(148,163,184,.16);color:var(--t2)}
-.bell{width:34px;height:34px;border-radius:11px;border:1px solid var(--line);background:var(--panel-2);display:grid;place-items:center;color:var(--t2);font-size:13px;z-index:2}
+.bd.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:7px;vertical-align:1px;animation:ping 2.4s infinite}
+.bell{width:36px;height:36px;border-radius:12px;border:1px solid var(--line);background:var(--panel-2);display:grid;place-items:center;color:var(--t2);font-size:13px;z-index:2}
 .bell:hover{border-color:var(--line-2);color:var(--ember)}
 .bell.on{background:var(--fire);color:#fff;border-color:transparent}
 .empty{grid-column:1/-1;text-align:center;padding:40px 10px;color:var(--t2)}
 
-/* ROADMAP */
-.road{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
-.rd{border:1px dashed var(--line-2);border-radius:20px;padding:18px;background:var(--panel);opacity:.9}
-.rd i{font-size:20px;color:var(--ember);margin-bottom:10px;display:block}
-.rd b{font-family:var(--display);display:block;margin-bottom:3px}.rd span{font-size:13px;color:var(--t2)}
-
 /* DRAWER */
-.ov{position:fixed;inset:0;z-index:60;background:rgba(3,6,14,.55);backdrop-filter:blur(4px);opacity:0;pointer-events:none;transition:opacity .25s}
+.ov{position:fixed;inset:0;z-index:60;background:rgba(3,6,14,.58);backdrop-filter:blur(5px);opacity:0;pointer-events:none;transition:opacity .25s}
 .ov.on{opacity:1;pointer-events:auto}
-.dr{position:fixed;top:0;right:0;bottom:0;width:min(460px,100%);z-index:61;background:var(--bg-0);border-left:1px solid var(--line-2);transform:translateX(100%);transition:transform .4s var(--ease);padding:26px;overflow:auto;display:flex;flex-direction:column;gap:16px}
+.dr{position:fixed;top:0;right:0;bottom:0;width:min(470px,100%);z-index:61;background:var(--bg-0);border-left:1px solid var(--line-2);transform:translateX(100%);transition:transform .45s var(--ease);padding:26px;overflow:auto;display:flex;flex-direction:column;gap:16px;box-shadow:-30px 0 80px rgba(0,0,0,.35)}
 .dr.on{transform:none}
 .dr .x{align-self:flex-end;width:38px;height:38px;border-radius:12px;border:1px solid var(--line);background:var(--panel-2)}
-.dr .ico{width:62px;height:62px;font-size:26px;background:var(--fire);color:#fff;border-color:transparent;box-shadow:0 14px 34px var(--glow)}
-.dr h2{font-family:var(--display);font-size:26px;letter-spacing:-.035em;line-height:1.1}
+.dr .ico{width:66px;height:66px;font-size:28px;background:var(--fire);color:#fff;border-color:transparent;box-shadow:0 16px 38px var(--glow)}
+.dr h2{font-family:var(--display);font-size:28px;letter-spacing:-.04em;line-height:1.1}
 .dr .d{color:var(--t1);font-size:15px}
 .feat{display:grid;gap:10px}
 .feat div{display:flex;gap:10px;font-size:14px;color:var(--t1)}.feat i{color:var(--signal);margin-top:4px;font-size:13px}
 .meta{display:flex;gap:10px;flex-wrap:wrap}
-.meta div{flex:1;min-width:120px;border:1px solid var(--line);background:var(--panel-2);border-radius:14px;padding:11px 13px}
+.meta div{flex:1;min-width:120px;border:1px solid var(--line);background:var(--panel-2);border-radius:15px;padding:12px 14px}
 .meta span{font-size:12px;color:var(--t2);display:block}.meta b{font-family:var(--display);font-size:15px}
-.cta{display:flex;align-items:center;justify-content:center;gap:9px;padding:14px 18px;border-radius:15px;font-weight:700;font-size:14.5px;background:var(--fire);color:#fff;box-shadow:0 14px 34px var(--glow);width:100%;transition:transform .2s var(--ease)}
+.cta{display:flex;align-items:center;justify-content:center;gap:9px;padding:15px 18px;border-radius:16px;font-weight:700;font-size:14.5px;background:var(--fire);color:#fff;box-shadow:0 14px 34px var(--glow);width:100%;transition:transform .2s var(--ease)}
 .cta:hover{transform:translateY(-2px)}
-.cta.ghost{background:var(--panel-2);color:var(--t0);box-shadow:none;border:1px solid var(--line)}
 .rel{display:flex;gap:8px;flex-wrap:wrap}
 
-.toast{position:fixed;right:18px;bottom:18px;max-width:calc(100% - 36px);padding:12px 16px;border-radius:13px;border:1px solid var(--line-2);background:var(--bg-0);font-size:13.5px;z-index:99;box-shadow:0 14px 36px rgba(0,0,0,.35);animation:rise .3s var(--ease)}
-.foot{margin-top:70px;padding-top:22px;border-top:1px solid var(--line);text-align:center;color:var(--t2);font-size:13px}
+.toast{position:fixed;right:18px;bottom:18px;max-width:calc(100% - 36px);padding:13px 17px;border-radius:14px;border:1px solid var(--line-2);background:var(--bg-0);font-size:13.5px;z-index:99;box-shadow:0 14px 36px rgba(0,0,0,.35);animation:rise .3s var(--ease)}
+.foot{margin-top:80px;padding-top:24px;border-top:1px solid var(--line);text-align:center;color:var(--t2);font-size:13px}
+.foot .fine{max-width:560px;margin:8px auto 0;font-size:12px;color:var(--t3)}
 .env{background:var(--fire);color:#fff;padding:2px 11px;border-radius:99px;font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
 
-@media (max-width:980px){.stats{grid-template-columns:repeat(2,1fr)}.road{grid-template-columns:repeat(2,1fr)}.links{display:none}}
-@media (max-width:640px){.nav{padding:10px 14px}.brand span,.adm span{display:none}.wrap{padding:20px 14px 70px}.bar{top:61px}.road{grid-template-columns:1fr}.kbd{display:none}.abox{padding-left:14px}.grid{grid-template-columns:1fr}}
-@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+@media (max-width:980px){.stats{grid-template-columns:repeat(2,1fr)}.links{display:none}}
+@media (max-width:640px){.nav{padding:10px 14px}.brand span,.adm span{display:none}.wrap{padding:20px 14px 70px}.bar{top:61px}.kbd{display:none}.abox{padding-left:14px}.grid{grid-template-columns:1fr}.hero{padding-top:30px}.stat .v{font-size:30px}}
+@media (hover:none){.card{transform:none!important}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}.card{transform:none!important}}
 </style>
 </head>
 <body class="dark-mode">
+<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
 <nav class="nav" aria-label="Main">
   <div class="l"><a href="/" class="back"><i class="fas fa-arrow-left"></i> Back</a><a href="/services" class="brand"><i class="fas fa-toolbox"></i><span>Net365 Services</span></a></div>
   <div class="links"><a href="/utilities">Pay &amp; Recharge</a><a href="/business">Bulk SMS</a><a href="/ads">Ads</a><a href="/services" class="on">Services</a></div>
@@ -171,7 +186,7 @@ body:not(.dark-mode) .card{box-shadow:0 12px 34px rgba(15,23,42,.06)}
   <section class="hero">
     <span class="eyebrow"><i></i>Everyday services and business tools</span>
     <h1>Tell Net365 what you need. <em>We&rsquo;ll find the service.</em></h1>
-    <p class="lead">Pay bills, recharge, invoice customers, reach people by SMS and get your business online. Ask in your own words.</p>
+    <p class="lead">Recharge, pay your bills, invoice customers, reach people by SMS and get your business online. Ask in your own words.</p>
 
     <div class="assist">
       <form class="abox" id="askForm" role="search" aria-label="Find a service">
@@ -195,7 +210,7 @@ body:not(.dark-mode) .card{box-shadow:0 12px 34px rgba(15,23,42,.06)}
 
   <div id="catalog"></div>
 
-  <footer class="foot"><p>&copy; <span id="yr"></span> Net365. All rights reserved. <span class="env">sandbox</span></p></footer>
+  <footer class="foot"><p>&copy; <span id="yr"></span> Net365. All rights reserved. <span class="env">sandbox</span></p><p class="fine">Net365 is a digital services platform. Payments are processed by authorised third-party providers.</p></footer>
 </main>
 
 <div class="ov" id="ov" onclick="closeDrawer()"></div>
@@ -212,42 +227,41 @@ $('yr').textContent = new Date().getFullYear();
 
 /* ---------- catalog ---------- */
 var CATS = [
-  { id:'pay', name:'Pay & Recharge', sub:'Airtime, data, electricity, TV and automatic payments.' },
-  { id:'finance', name:'Business tools', sub:'Invoices and payment links for your customers.' },
+  { id:'pay', name:'Pay & Recharge', sub:'Airtime, data, electricity, TV and hands-free automation.' },
+  { id:'finance', name:'Business tools', sub:'Professional invoicing for your business.' },
   { id:'reach', name:'Reach & growth', sub:'Bulk SMS, adverts, email and WhatsApp.' },
   { id:'digital', name:'Digital infrastructure', sub:'Domains, hosting, business email and SSL.' },
   { id:'ai', name:'AI & software', sub:'Prepaid AI credits and software subscriptions.' }
 ];
 var S = [
-  { k:'airtime', c:'pay', ic:'fa-mobile-screen', n:'Airtime & Data', st:'live', pr:'Instant', href:'/utilities', d:'Top up any Nigerian network and buy data bundles in seconds. Net365 warns you if the number belongs to a different network.', f:['MTN, Airtel, Glo and 9mobile','Network mismatch warning before you pay','Receipt by email for every purchase'], t:'airtime data recharge top up topup mtn airtel glo 9mobile network credit bundle phone' },
-  { k:'power', c:'pay', ic:'fa-bolt', n:'Electricity', st:'live', pr:'Instant token', href:'/utilities', d:'Pay prepaid and postpaid meters for every distribution company. Enter the meter number and Net365 recognises the company for you.', f:['Meter checked before you pay','Token on your receipt and by email','Warns you if the company does not match the meter'], t:'electricity light nepa power bill meter prepaid postpaid token disco aba ikeja eko ibadan' },
-  { k:'tv', c:'pay', ic:'fa-tv', n:'Cable TV', st:'live', pr:'Instant', href:'/utilities', d:'Renew DStv, GOtv and StarTimes without leaving the page. Pick your package and pay.', f:['DStv, GOtv and StarTimes','Smartcard number checked first','Receipt for every renewal'], t:'cable tv dstv gotv startimes subscription television decoder renew' },
-  { k:'schedule', c:'pay', ic:'fa-calendar-check', n:'Scheduled Payments', st:'live', pr:'Free', href:'/scheduler', d:'Set a payment once and let it run: weekly airtime for the family, monthly bills, staff data allowances.', f:['Daily, weekly or monthly','Forecast of upcoming spend','Pause or stop any time'], t:'schedule scheduled automatic recurring auto repeat monthly weekly staff allowance' },
-  { k:'analytics', c:'pay', ic:'fa-chart-pie', n:'Spending Analytics', st:'live', pr:'Free', href:'/analytics', d:'See where your money goes, how your payments are doing and what to change.', f:['Spend by service and operator','Payment history at a glance','Plain-language insights'], t:'analytics report spending insight statistics history dashboard' },
+  { k:'airtime', c:'pay', ic:'fa-mobile-screen', n:'Airtime & Data', st:'live', href:'/utilities', d:'Top up any Nigerian network and buy data bundles in seconds. Net365 warns you if the number belongs to a different network.', f:['MTN, Airtel, Glo and 9mobile','Network mismatch warning before you pay','Receipt by email for every purchase'], t:'airtime data recharge top up topup mtn airtel glo 9mobile network credit bundle phone' },
+  { k:'power', c:'pay', ic:'fa-bolt', n:'Electricity', st:'live', href:'/utilities', d:'Pay prepaid and postpaid meters for every distribution company. Enter the meter number and Net365 recognises the company for you.', f:['Meter checked before you pay','Token on your receipt and by email','Warns you if the company does not match the meter'], t:'electricity light nepa power bill meter prepaid postpaid token disco aba ikeja eko ibadan' },
+  { k:'tv', c:'pay', ic:'fa-tv', n:'Cable TV', st:'live', href:'/utilities', d:'Renew DStv, GOtv and StarTimes without leaving the page. Pick your package and pay.', f:['DStv, GOtv and StarTimes','Smartcard number checked first','Receipt for every renewal'], t:'cable tv dstv gotv startimes subscription television decoder renew' },
+  { k:'schedule', c:'pay', ic:'fa-rocket', n:'AutoPilot', st:'live', href:'/scheduler', d:'Set it once and let Net365 run it for you: weekly airtime for the family, monthly bills, staff data allowances.', f:['Daily, weekly or monthly','Forecast of upcoming spend','Pause or stop any time'], t:'autopilot schedule scheduled automatic recurring auto repeat monthly weekly staff allowance' },
+  { k:'analytics', c:'pay', ic:'fa-chart-pie', n:'Spending Analytics', st:'live', href:'/analytics', d:'See where your money goes, how your payments are doing and what to change.', f:['Spend by service and operator','Payment history at a glance','Plain-language insights'], t:'analytics report spending insight statistics history dashboard' },
 
-  { k:'invoice', c:'finance', ic:'fa-file-invoice', n:'Professional Invoices', st:'live', pr:'Free', href:'/', d:'Create branded invoices in seconds and send them by SMS or email.', f:['Your logo and details','Send by SMS or email','Track what is paid'], t:'invoice bill customer receipt billing quote client' },
-  { k:'links', c:'finance', ic:'fa-link', n:'Payment Links', st:'live', pr:'0.5% fee', href:'/', d:'Create a link and share it anywhere to request payment. No website needed. Payments are processed by our authorised payment partners.', f:['Share on WhatsApp, SMS or social','Checkout by our authorised payment partners','Confirmation for every payment'], t:'payment link collect money paid accept sell whatsapp share checkout' },
+  { k:'invoice', c:'finance', ic:'fa-file-invoice', n:'Professional Invoices', st:'live', href:'/', d:'Create branded invoices in seconds and send them by SMS or email.', f:['Your logo and details','Send by SMS or email','Track what is paid'], t:'invoice bill customer receipt billing quote client' },
 
-  { k:'sms', c:'reach', ic:'fa-sms', n:'Bulk SMS', st:'live', pr:'From ₦3/SMS', href:'/business', d:'Send campaigns to thousands of contacts at once, with delivery reports.', f:['Upload a contact list','Your own sender name','Delivery report per message'], t:'sms bulk message text campaign promotion customers marketing broadcast contacts' },
-  { k:'ads', c:'reach', ic:'fa-bullhorn', n:'Net365 Ads', st:'live', pr:'You set the budget', href:'/ads', d:'Put your business in front of Net365 customers.', f:['Choose your audience','Pay for what you run','Track results'], t:'ads advert advertise promote marketing audience reach customers market' },
-  { k:'email', c:'reach', ic:'fa-envelope-open-text', n:'Email Marketing', st:'soon', pr:'From ₦5,000/mo', d:'Design and send email campaigns with analytics.', f:['Templates','Open and click tracking','Contact lists'], t:'email marketing newsletter campaign mailing list' },
-  { k:'wa', c:'reach', ic:'fa-whatsapp', ib:true, n:'WhatsApp Business API', st:'soon', pr:'From ₦10,000/mo', d:'Automated notifications and broadcasts on WhatsApp.', f:['Order and payment alerts','Broadcast to customers','Official business profile'], t:'whatsapp business api notification broadcast chat customers support' },
+  { k:'sms', c:'reach', ic:'fa-sms', n:'Bulk SMS', st:'live', href:'/business', d:'Send campaigns to thousands of contacts at once, with delivery reports.', f:['Upload a contact list','Your own sender name','Delivery report per message'], t:'sms bulk message text campaign promotion customers marketing broadcast contacts' },
+  { k:'ads', c:'reach', ic:'fa-bullhorn', n:'Net365 Ads', st:'live', href:'/ads', d:'Put your business in front of Net365 customers.', f:['Choose your audience','Pay for what you run','Track results'], t:'ads advert advertise promote marketing audience reach customers market' },
+  { k:'email', c:'reach', ic:'fa-envelope-open-text', n:'Email Marketing', st:'soon', d:'Design and send email campaigns with analytics.', f:['Templates','Open and click tracking','Contact lists'], t:'email marketing newsletter campaign mailing list' },
+  { k:'wa', c:'reach', ic:'fa-whatsapp', ib:true, n:'WhatsApp Business API', st:'soon', d:'Automated notifications and broadcasts on WhatsApp.', f:['Order and payment alerts','Broadcast to customers','Official business profile'], t:'whatsapp business api notification broadcast chat customers support' },
 
-  { k:'domain', c:'digital', ic:'fa-globe', n:'Domain Registration', st:'soon', pr:'From ₦5,000/yr', d:'Register .com, .ng, .ai, .org and 500+ more at competitive prices.', f:['500+ extensions','Simple DNS control','Auto-renew'], t:'domain name website .com .ng .ai .org register brand online web address' },
-  { k:'host', c:'digital', ic:'fa-server', n:'Web Hosting', st:'soon', pr:'From ₦2,500/mo', d:'Shared, VPS and dedicated hosting with local support.', f:['99.9% uptime target','Local support','Easy upgrades'], t:'hosting website server web host vps online site shop store' },
-  { k:'bizmail', c:'digital', ic:'fa-envelope', n:'Business Email', st:'soon', pr:'From ₦1,000/mo', d:'Professional email on your own domain: name@yourbusiness.com.', f:['Your domain','Spam protection','Mobile and desktop'], t:'business email professional mail domain address inbox company' },
-  { k:'ssl', c:'digital', ic:'fa-lock', n:'SSL Certificates', st:'soon', pr:'From ₦15,000/yr', d:'Secure your website with DV, OV and EV certificates.', f:['DV, OV and EV','Padlock in browsers','Install help'], t:'ssl certificate https secure security website padlock' },
+  { k:'domain', c:'digital', ic:'fa-globe', n:'Domain Registration', st:'soon', d:'Register .com, .ng, .ai, .org and 500+ more at competitive prices.', f:['500+ extensions','Simple DNS control','Auto-renew'], t:'domain name website .com .ng .ai .org register brand online web address' },
+  { k:'host', c:'digital', ic:'fa-server', n:'Web Hosting', st:'soon', d:'Shared, VPS and dedicated hosting with local support.', f:['99.9% uptime target','Local support','Easy upgrades'], t:'hosting website server web host vps online site shop store' },
+  { k:'bizmail', c:'digital', ic:'fa-envelope', n:'Business Email', st:'soon', d:'Professional email on your own domain: name@yourbusiness.com.', f:['Your domain','Spam protection','Mobile and desktop'], t:'business email professional mail domain address inbox company' },
+  { k:'ssl', c:'digital', ic:'fa-lock', n:'SSL Certificates', st:'soon', d:'Secure your website with DV, OV and EV certificates.', f:['DV, OV and EV','Padlock in browsers','Install help'], t:'ssl certificate https secure security website padlock' },
 
-  { k:'aicred', c:'ai', ic:'fa-brain', n:'AI Credits', st:'beta', pr:'From ₦5,000', d:'Prepaid credits for leading AI assistants and image tools.', f:['Chat and image tools','Top up in naira','No foreign card needed'], t:'ai credits chatgpt claude openai anthropic dalle image artificial intelligence prepaid' },
-  { k:'m365', c:'ai', ic:'fa-microsoft', ib:true, n:'Microsoft 365', st:'soon', pr:'From ₦4,500/mo', d:'Word, Excel, PowerPoint, Teams and 1TB OneDrive.', f:['Office apps','Teams','1TB storage'], t:'microsoft 365 office word excel powerpoint teams onedrive software' },
-  { k:'canva', c:'ai', ic:'fa-paintbrush', n:'Canva Pro', st:'soon', pr:'From ₦3,500/mo', d:'Professional design tools for businesses and creators.', f:['Brand kit','Premium templates','Background remover'], t:'canva design graphics logo flyer poster creative' },
-  { k:'subs', c:'ai', ic:'fa-music', n:'Digital Subscriptions', st:'beta', pr:'From ₦2,000/mo', d:'Spotify, YouTube Premium, Netflix and more, paid in naira.', f:['Popular streaming services','Pay in naira','Quick activation'], t:'netflix spotify youtube premium streaming subscription music video entertainment' }
+  { k:'aicred', c:'ai', ic:'fa-brain', n:'AI Credits', st:'beta', d:'Prepaid credits for leading AI assistants and image tools.', f:['Chat and image tools','Top up in naira','No foreign card needed'], t:'ai credits chatgpt claude openai anthropic dalle image artificial intelligence prepaid' },
+  { k:'m365', c:'ai', ic:'fa-microsoft', ib:true, n:'Microsoft 365', st:'soon', d:'Word, Excel, PowerPoint, Teams and 1TB OneDrive.', f:['Office apps','Teams','1TB storage'], t:'microsoft 365 office word excel powerpoint teams onedrive software' },
+  { k:'canva', c:'ai', ic:'fa-paintbrush', n:'Canva Pro', st:'soon', d:'Professional design tools for businesses and creators.', f:['Brand kit','Premium templates','Background remover'], t:'canva design graphics logo flyer poster creative' },
+  { k:'subs', c:'ai', ic:'fa-music', n:'Digital Subscriptions', st:'beta', d:'Spotify, YouTube Premium, Netflix and more, paid in naira.', f:['Popular streaming services','Pay in naira','Quick activation'], t:'netflix spotify youtube premium streaming subscription music video entertainment' }
 ];
 var GOALS = [
-  ['Start a business online', ['domain','host','bizmail','links','ssl'], 'To get a business online you need a name, a place to live and a way to be paid.'],
-  ['Pay my bills faster', ['power','tv','airtime','schedule'], 'These cover the bills most people pay every month, and you can automate them.'],
+  ['Start a business online', ['domain','host','bizmail','ssl'], 'To get a business online you need a name, a place to live and a professional email address.'],
+  ['Pay my bills faster', ['power','tv','airtime','schedule'], 'These cover the bills most people pay every month, and AutoPilot can run them for you.'],
   ['Reach my customers', ['sms','ads','wa','email'], 'These put your message in front of customers by SMS, adverts, WhatsApp and email.'],
-  ['Bill customers professionally', ['invoice','links'], 'These help you send clear invoices and payment links.']
+  ['Run my business professionally', ['invoice','bizmail','email'], 'These help you bill clearly and look professional to your customers.']
 ];
 var SYN = { light:'electricity', nepa:'electricity', current:'electricity', token:'electricity', site:'website', web:'website', shop:'store', store:'website', money:'payment', text:'sms', texts:'sms', message:'sms', messages:'sms', ads:'advert', advertise:'advert', phone:'airtime', credit:'airtime', recharge:'airtime', topup:'airtime', netflix:'subscription', movie:'subscription', logo:'design', flyer:'design', auto:'automatic', repeat:'automatic' };
 var STOP = { 'i':1,'a':1,'an':1,'the':1,'my':1,'to':1,'for':1,'need':1,'want':1,'how':1,'do':1,'can':1,'get':1,'and':1,'of':1,'on':1,'in':1,'me':1,'is':1,'with':1,'please':1,'some':1,'buy':1,'pay':1 };
@@ -306,7 +320,7 @@ function goal(i){
 /* ---------- render ---------- */
 function drawStatic(){
   var live = S.filter(function(s){ return s.st === 'live'; }).length, beta = S.filter(function(s){ return s.st === 'beta'; }).length, soon = S.filter(function(s){ return s.st === 'soon'; }).length;
-  $('stats').innerHTML = [[live, 'Live now'], [beta, 'In beta'], [soon, 'Coming soon'], [CATS.length, 'Categories']].map(function(x){ return '<div class="stat"><div class="v">' + x[0] + '</div><div class="k">' + x[1] + '</div></div>'; }).join('');
+  $('stats').innerHTML = [[live, 'Live now'], [beta, 'In beta'], [soon, 'Coming soon'], [CATS.length, 'Categories']].map(function(x){ return '<div class="stat"><div class="v" data-n="' + x[0] + '">' + x[0] + '</div><div class="k">' + x[1] + '</div></div>'; }).join('');
   $('try').innerHTML = GOALS.map(function(g, i){ return '<button class="chip" data-goal="' + i + '">' + esc(g[0]) + '</button>'; }).join('');
   $('tabs').innerHTML = '<button class="tab on" role="tab" data-cat="all">All</button>' + CATS.map(function(c){ return '<button class="tab" role="tab" data-cat="' + c.id + '">' + esc(c.name) + '</button>'; }).join('');
   $('seg').innerHTML = [['all', 'All'], ['live', 'Live'], ['beta', 'Beta'], ['soon', 'Coming']].map(function(x, i){ return '<button data-st="' + x[0] + '" class="' + (i ? '' : 'on') + '">' + x[1] + '</button>'; }).join('');
@@ -317,7 +331,7 @@ function cardHtml(s, i){
     '<div class="ct"><div class="ico"><i class="' + (s.ib ? 'fab ' : 'fas ') + s.ic + '"></i></div>' +
     (s.st === 'live' ? '<span class="bd live">Live</span>' : '<button class="bell' + (notify[s.k] ? ' on' : '') + '" data-bell="' + s.k + '" aria-pressed="' + (!!notify[s.k]) + '" aria-label="' + (notify[s.k] ? 'Stop notifying me about ' : 'Notify me about ') + esc(s.n) + '"><i class="fas fa-bell"></i></button>') + '</div>' +
     '<h3>' + esc(s.n) + '</h3><p>' + esc(s.d) + '</p>' +
-    '<div class="cf"><span class="bd ' + s.st + '">' + STL[s.st] + '</span><span class="price">' + esc(s.pr) + '</span></div></div>';
+    '<div class="cf"><span class="bd ' + s.st + '">' + STL[s.st] + '</span><span class="arr">' + (s.st === 'live' ? 'Open' : 'Preview') + ' <i class="fas fa-arrow-right"></i></span></div></div>';
 }
 function paint(){
   var out = '', n = 0;
@@ -342,7 +356,7 @@ function openDrawer(k){
   $('dr').innerHTML = '<button class="x" onclick="closeDrawer()" aria-label="Close"><i class="fas fa-xmark"></i></button>' +
     '<div class="ico"><i class="' + (s.ib ? 'fab ' : 'fas ') + s.ic + '"></i></div>' +
     '<div><span class="bd ' + s.st + '">' + STL[s.st] + '</span></div><h2 id="drTitle">' + esc(s.n) + '</h2><p class="d">' + esc(s.d) + '</p>' +
-    '<div class="meta"><div><span>Price</span><b>' + esc(s.pr) + '</b></div><div><span>Category</span><b>' + esc(CATS.filter(function(c){ return c.id === s.c; })[0].name) + '</b></div></div>' +
+    '<div class="meta"><div><span>Status</span><b>' + STL[s.st] + '</b></div><div><span>Category</span><b>' + esc(CATS.filter(function(c){ return c.id === s.c; })[0].name) + '</b></div></div>' +
     '<div class="feat">' + s.f.map(function(f){ return '<div><i class="fas fa-check"></i><span>' + esc(f) + '</span></div>'; }).join('') + '</div>' + cta +
     (rel.length ? '<div><p class="sub" style="font-size:12.5px;color:var(--t2);margin-bottom:8px">Also in this category</p><div class="rel">' + rel.map(function(r){ return '<button class="chip" data-open="' + r.k + '">' + esc(r.n) + '</button>'; }).join('') + '</div></div>' : '');
   $('ov').classList.add('on'); $('dr').classList.add('on'); $('dr').setAttribute('aria-hidden', 'false');
@@ -374,6 +388,15 @@ $('askForm').addEventListener('submit', function(e){ e.preventDefault(); ask($('
 $('ask').addEventListener('input', function(){ if (!this.value.trim()) ask(''); });
 
 drawStatic(); paint();
+
+/* count-up for the summary numbers */
+(function(){ if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  Array.prototype.forEach.call(document.querySelectorAll('.stat .v'), function(el){ var n = +el.getAttribute('data-n'), t0 = null; el.textContent = '0';
+    function step(t){ if (t0 === null) t0 = t; var p = Math.min(1, (t - t0) / 900); el.textContent = Math.round(n * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(step); else el.textContent = n; }
+    requestAnimationFrame(step); }); })();
+/* gentle 3D tilt that follows the pointer */
+document.addEventListener('pointermove', function(e){ if (e.pointerType !== 'mouse') return; var c = e.target.closest && e.target.closest('.card'); if (!c) return; var r = c.getBoundingClientRect(); c.style.setProperty('--ry', (((e.clientX - r.left) / r.width - .5) * 7).toFixed(2) + 'deg'); c.style.setProperty('--rx', ((.5 - (e.clientY - r.top) / r.height) * 7).toFixed(2) + 'deg'); });
+document.addEventListener('pointerout', function(e){ var c = e.target.closest && e.target.closest('.card'); if (c && !c.contains(e.relatedTarget)) { c.style.setProperty('--rx', '0deg'); c.style.setProperty('--ry', '0deg'); } });
 </script>
 <script id="net365-sidebar">
 /* Net365 sidebar: the same navigation as the home page, on every page that loads this script. */
@@ -381,7 +404,7 @@ drawStatic(); paint();
   if (window.__nxSide) return; window.__nxSide = 1;
   var path = location.pathname.replace(/\/+$/, '') || '/';
   var ITEMS = [
-    ['/', 'fa-home', 'Home'], ['/?go=transactions', 'fa-exchange-alt', 'Transactions'], ['/scheduler', 'fa-calendar-check', 'Scheduled Payments'],
+    ['/', 'fa-home', 'Home'], ['/?go=transactions', 'fa-exchange-alt', 'Transactions'], ['/scheduler', 'fa-rocket', 'AutoPilot'],
     ['/?go=rewards', 'fa-star', 'Rewards'], ['/?go=contacts', 'fa-address-book', 'Contacts'], ['/utilities', 'fa-bolt', 'Utilities'], ['/business', 'fa-briefcase', 'Business'],
     ['/?go=bulk', 'fa-upload', 'Bulk Recharge'], ['/?go=referrals', 'fa-users', 'Referrals'], ['/?go=settings', 'fa-cog', 'Settings'], ['/?go=help', 'fa-question-circle', 'Help Center'],
     ['/services', 'fa-toolbox', 'Services'], ['/bots?src=sidebar', 'fa-comments', 'Chat Bots', 'New']
