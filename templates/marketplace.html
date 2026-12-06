@@ -3,11 +3,11 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Net365 Ad Marketplace</title>
+<title>Net365 Ads</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
 <style>
 /* =========================================================
-   NET365 AD MARKETPLACE · FIRE BRAND · AI EDITION
+   NET365 ADS · FIRE BRAND · AI EDITION
    ========================================================= */
 :root{
   --nx-red:#ff3b30; --nx-orange:#ff7a00; --nx-orange-bright:#ffa640;
@@ -290,10 +290,10 @@ td.y{color:var(--st-live);font-weight:800;} td.n{color:var(--text-tertiary);}
 </head>
 <body>
 
-<nav class="nav" aria-label="Marketplace">
+<nav class="nav" aria-label="Ads">
   <div class="nav-left">
     <a href="/business" class="back-btn"><i class="fas fa-arrow-left"></i> <span class="t">Business</span></a>
-    <a href="#overview" class="logo" data-go="overview"><i class="fas fa-store-alt"></i> <span>Net365 Ad Marketplace</span></a>
+    <a href="#overview" class="logo" data-go="overview"><i class="fas fa-bullhorn"></i> <span>Net365 Ads</span></a>
   </div>
   <div class="nav-right">
     <button class="theme-toggle" id="themeBtn" onclick="toggleTheme()" aria-label="Toggle light or dark theme"><i class="fas fa-moon" id="themeIcon"></i></button>
@@ -338,7 +338,7 @@ td.y{color:var(--st-live);font-weight:800;} td.n{color:var(--text-tertiary);}
     <div class="grid g4 mb" id="claims"></div>
 
     <div class="section-head">
-      <div><h2>What your money buys</h2><p>Live comparison of every tier, calculated from current marketplace pricing.</p></div>
+      <div><h2>What your money buys</h2><p>Live comparison of every tier, calculated from current pricing.</p></div>
       <span class="pill" id="slotPill" style="background:var(--bg-secondary);border:1px solid var(--border-color);"><span class="dot"></span> Checking Sponsored slot…</span>
     </div>
     <div class="grid g2 mb">
@@ -355,7 +355,7 @@ td.y{color:var(--st-live);font-weight:800;} td.n{color:var(--text-tertiary);}
     </div>
 
     <div class="section-head">
-      <div><h2>Net365 AI insights</h2><p>Personalised observations from the marketplace and your own campaigns.</p></div>
+      <div><h2>Net365 AI insights</h2><p>Personalised observations from Net365 and your own campaigns.</p></div>
     </div>
     <div class="insights mb" id="insights"></div>
 
@@ -1022,7 +1022,7 @@ loadMyReceiptAds();
     ['/?go=bulk', 'fa-upload', 'Bulk Recharge'], ['/?go=referrals', 'fa-users', 'Referrals'], ['/?go=settings', 'fa-cog', 'Settings'], ['/?go=help', 'fa-question-circle', 'Help Center'],
     ['/services', 'fa-toolbox', 'Services'], ['/bots?src=sidebar', 'fa-comments', 'Chat Bots', 'New']
   ];
-  function active(h){ var b = h.split('?')[0]; if (b === '/') return false; if (b === '/business') return path === '/business' || path === '/marketplace'; return b === path; }
+  function active(h){ var b = h.split('?')[0]; if (b === '/') return false; if (b === '/business') return path === '/business' || path === '/ads' || path === '/marketplace'; return b === path; }
   var css = document.createElement('style');
   css.textContent = [
     'body.nx-side-on{padding-left:236px}',
