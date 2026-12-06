@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#060912">
 <title>Net365 Services</title>
-<meta name="description" content="Pay bills, recharge, invoice, reach customers and grow your business from one place. Ask Net365 what you need and it finds the right service.">
+<meta name="description" content="Recharge, pay bills, invoice and reach customers from one place. Ask Net365 what you need and it finds the right service.">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>">
 <style>
@@ -186,13 +186,13 @@ body:not(.dark-mode) .card{box-shadow:0 14px 40px rgba(15,23,42,.07)}
   <section class="hero">
     <span class="eyebrow"><i></i>Everyday services and business tools</span>
     <h1>Tell Net365 what you need. <em>We&rsquo;ll find the service.</em></h1>
-    <p class="lead">Recharge, pay your bills, invoice customers, reach people by SMS and get your business online. Ask in your own words.</p>
+    <p class="lead">Recharge, pay your bills, invoice customers and reach people by SMS. Ask in your own words.</p>
 
     <div class="assist">
       <form class="abox" id="askForm" role="search" aria-label="Find a service">
         <div class="orb" aria-hidden="true"></div>
         <label class="sr" for="ask">What do you need to do?</label>
-        <input id="ask" type="text" autocomplete="off" placeholder="e.g. pay my light bill, get a website">
+        <input id="ask" type="text" autocomplete="off" placeholder="e.g. pay my light bill, send bulk SMS">
         <span class="kbd" aria-hidden="true">/</span>
         <button class="go" type="submit" aria-label="Find services"><i class="fas fa-arrow-right"></i></button>
       </form>
@@ -205,12 +205,11 @@ body:not(.dark-mode) .card{box-shadow:0 14px 40px rgba(15,23,42,.07)}
 
   <div class="bar">
     <div class="tabs" id="tabs" role="tablist" aria-label="Categories"></div>
-    <div class="seg" id="seg" role="group" aria-label="Filter by status"></div>
   </div>
 
   <div id="catalog"></div>
 
-  <footer class="foot"><p>&copy; <span id="yr"></span> Net365. All rights reserved. <span class="env">sandbox</span></p><p class="fine">Net365 is a digital services platform. Payments are processed by authorised third-party providers.</p></footer>
+  <footer class="foot"><p>&copy; <span id="yr"></span> Net365. All rights reserved.</p><p class="fine">Net365 is a digital services platform. Payments are processed by authorised third-party providers.</p></footer>
 </main>
 
 <div class="ov" id="ov" onclick="closeDrawer()"></div>
@@ -229,9 +228,7 @@ $('yr').textContent = new Date().getFullYear();
 var CATS = [
   { id:'pay', name:'Pay & Recharge', sub:'Airtime, data, electricity, TV and hands-free automation.' },
   { id:'finance', name:'Business tools', sub:'Professional invoicing for your business.' },
-  { id:'reach', name:'Reach & growth', sub:'Bulk SMS, adverts, email and WhatsApp.' },
-  { id:'digital', name:'Digital infrastructure', sub:'Domains, hosting, business email and SSL.' },
-  { id:'ai', name:'AI & software', sub:'Prepaid AI credits and software subscriptions.' }
+  { id:'reach', name:'Reach & growth', sub:'Bulk SMS and adverts that put your message in front of customers.' }
 ];
 var S = [
   { k:'airtime', c:'pay', ic:'fa-mobile-screen', n:'Airtime & Data', st:'live', href:'/utilities', d:'Top up any Nigerian network and buy data bundles in seconds. Net365 warns you if the number belongs to a different network.', f:['MTN, Airtel, Glo and 9mobile','Network mismatch warning before you pay','Receipt by email for every purchase'], t:'airtime data recharge top up topup mtn airtel glo 9mobile network credit bundle phone' },
@@ -244,24 +241,13 @@ var S = [
 
   { k:'sms', c:'reach', ic:'fa-sms', n:'Bulk SMS', st:'live', href:'/business', d:'Send campaigns to thousands of contacts at once, with delivery reports.', f:['Upload a contact list','Your own sender name','Delivery report per message'], t:'sms bulk message text campaign promotion customers marketing broadcast contacts' },
   { k:'ads', c:'reach', ic:'fa-bullhorn', n:'Net365 Ads', st:'live', href:'/ads', d:'Put your business in front of Net365 customers.', f:['Choose your audience','Pay for what you run','Track results'], t:'ads advert advertise promote marketing audience reach customers market' },
-  { k:'email', c:'reach', ic:'fa-envelope-open-text', n:'Email Marketing', st:'soon', d:'Design and send email campaigns with analytics.', f:['Templates','Open and click tracking','Contact lists'], t:'email marketing newsletter campaign mailing list' },
-  { k:'wa', c:'reach', ic:'fa-whatsapp', ib:true, n:'WhatsApp Business API', st:'soon', d:'Automated notifications and broadcasts on WhatsApp.', f:['Order and payment alerts','Broadcast to customers','Official business profile'], t:'whatsapp business api notification broadcast chat customers support' },
 
-  { k:'domain', c:'digital', ic:'fa-globe', n:'Domain Registration', st:'soon', d:'Register .com, .ng, .ai, .org and 500+ more at competitive prices.', f:['500+ extensions','Simple DNS control','Auto-renew'], t:'domain name website .com .ng .ai .org register brand online web address' },
-  { k:'host', c:'digital', ic:'fa-server', n:'Web Hosting', st:'soon', d:'Shared, VPS and dedicated hosting with local support.', f:['99.9% uptime target','Local support','Easy upgrades'], t:'hosting website server web host vps online site shop store' },
-  { k:'bizmail', c:'digital', ic:'fa-envelope', n:'Business Email', st:'soon', d:'Professional email on your own domain: name@yourbusiness.com.', f:['Your domain','Spam protection','Mobile and desktop'], t:'business email professional mail domain address inbox company' },
-  { k:'ssl', c:'digital', ic:'fa-lock', n:'SSL Certificates', st:'soon', d:'Secure your website with DV, OV and EV certificates.', f:['DV, OV and EV','Padlock in browsers','Install help'], t:'ssl certificate https secure security website padlock' },
 
-  { k:'aicred', c:'ai', ic:'fa-brain', n:'AI Credits', st:'beta', d:'Prepaid credits for leading AI assistants and image tools.', f:['Chat and image tools','Top up in naira','No foreign card needed'], t:'ai credits chatgpt claude openai anthropic dalle image artificial intelligence prepaid' },
-  { k:'m365', c:'ai', ic:'fa-microsoft', ib:true, n:'Microsoft 365', st:'soon', d:'Word, Excel, PowerPoint, Teams and 1TB OneDrive.', f:['Office apps','Teams','1TB storage'], t:'microsoft 365 office word excel powerpoint teams onedrive software' },
-  { k:'canva', c:'ai', ic:'fa-paintbrush', n:'Canva Pro', st:'soon', d:'Professional design tools for businesses and creators.', f:['Brand kit','Premium templates','Background remover'], t:'canva design graphics logo flyer poster creative' },
-  { k:'subs', c:'ai', ic:'fa-music', n:'Digital Subscriptions', st:'beta', d:'Spotify, YouTube Premium, Netflix and more, paid in naira.', f:['Popular streaming services','Pay in naira','Quick activation'], t:'netflix spotify youtube premium streaming subscription music video entertainment' }
 ];
 var GOALS = [
-  ['Start a business online', ['domain','host','bizmail','ssl'], 'To get a business online you need a name, a place to live and a professional email address.'],
   ['Pay my bills faster', ['power','tv','airtime','schedule'], 'These cover the bills most people pay every month, and AutoPilot can run them for you.'],
-  ['Reach my customers', ['sms','ads','wa','email'], 'These put your message in front of customers by SMS, adverts, WhatsApp and email.'],
-  ['Run my business professionally', ['invoice','bizmail','email'], 'These help you bill clearly and look professional to your customers.']
+  ['Reach my customers', ['sms','ads'], 'These put your message in front of customers by SMS and adverts.'],
+  ['Run my business professionally', ['invoice','sms','ads'], 'These help you bill clearly and keep in touch with your customers.']
 ];
 var SYN = { light:'electricity', nepa:'electricity', current:'electricity', token:'electricity', site:'website', web:'website', shop:'store', store:'website', money:'payment', text:'sms', texts:'sms', message:'sms', messages:'sms', ads:'advert', advertise:'advert', phone:'airtime', credit:'airtime', recharge:'airtime', topup:'airtime', netflix:'subscription', movie:'subscription', logo:'design', flyer:'design', auto:'automatic', repeat:'automatic' };
 var STOP = { 'i':1,'a':1,'an':1,'the':1,'my':1,'to':1,'for':1,'need':1,'want':1,'how':1,'do':1,'can':1,'get':1,'and':1,'of':1,'on':1,'in':1,'me':1,'is':1,'with':1,'please':1,'some':1,'buy':1,'pay':1 };
@@ -302,7 +288,7 @@ function ask(q){
   var r = rank(q);
   if (!r.length){
     hits = null; paint();
-    showReply('<div class="why"><b>I could not match that to a service yet.</b> Try a few plain words like &ldquo;electricity&rdquo;, &ldquo;SMS&rdquo; or &ldquo;website&rdquo;, or browse the categories below.</div>');
+    showReply('<div class="why"><b>I could not match that to a service yet.</b> Try a few plain words like &ldquo;electricity&rdquo;, &ldquo;SMS&rdquo; or &ldquo;invoice&rdquo;, or browse the categories below.</div>');
     return;
   }
   hits = r.map(function(x){ return x.s.k; });
@@ -320,10 +306,9 @@ function goal(i){
 /* ---------- render ---------- */
 function drawStatic(){
   var live = S.filter(function(s){ return s.st === 'live'; }).length, beta = S.filter(function(s){ return s.st === 'beta'; }).length, soon = S.filter(function(s){ return s.st === 'soon'; }).length;
-  $('stats').innerHTML = [[live, 'Live now'], [beta, 'In beta'], [soon, 'Coming soon'], [CATS.length, 'Categories']].map(function(x){ return '<div class="stat"><div class="v" data-n="' + x[0] + '">' + x[0] + '</div><div class="k">' + x[1] + '</div></div>'; }).join('');
+  $('stats').innerHTML = [[live, 'Live services'], [CATS.length, 'Categories'], [4, 'Mobile networks'], [3, 'Cable TV brands']].map(function(x){ return '<div class="stat"><div class="v" data-n="' + x[0] + '">' + x[0] + '</div><div class="k">' + x[1] + '</div></div>'; }).join('');
   $('try').innerHTML = GOALS.map(function(g, i){ return '<button class="chip" data-goal="' + i + '">' + esc(g[0]) + '</button>'; }).join('');
   $('tabs').innerHTML = '<button class="tab on" role="tab" data-cat="all">All</button>' + CATS.map(function(c){ return '<button class="tab" role="tab" data-cat="' + c.id + '">' + esc(c.name) + '</button>'; }).join('');
-  $('seg').innerHTML = [['all', 'All'], ['live', 'Live'], ['beta', 'Beta'], ['soon', 'Coming']].map(function(x, i){ return '<button data-st="' + x[0] + '" class="' + (i ? '' : 'on') + '">' + x[1] + '</button>'; }).join('');
 }
 function cardHtml(s, i){
   var cls = 'card' + (hits ? (hits.indexOf(s.k) >= 0 ? ' hit' : ' dim') : '');
