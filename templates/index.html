@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Net365 · The Global Digital Commerce & Payment Rail</title>
   <meta name="description" content="Net365 — global recharge, payments, utilities and digital commerce infrastructure built for a connected world." />
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" media="print" onload="this.media=\'all\'">
+<noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"></noscript>
   <link rel="icon" type="image/x-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌍</text></svg>" />
   <style>
     /* =========================================================
@@ -2609,7 +2611,7 @@ body.dark-mode .wallet-enhanced {
               <div class="support-bar">
                 <span>Need help?</span>
                 <div class="support-links">
-                  <a href="mailto:info@net365co.com">✉️ Email</a>
+                  <a href="mailto:ceo@net365co.com">✉️ Email</a>
                   <span>•</span>
                   <a href="#" onclick="openSupport(); return false;">💬 Chat</a>
                 </div>
@@ -2893,7 +2895,7 @@ body.dark-mode .wallet-enhanced {
             <a href="/bots?src=footer">Chat bots</a>
             <a href="/services">Services</a>
           </div>
-<div class="company-block" style="width:100%;text-align:center;font-size:12px;opacity:.85;margin-top:6px;line-height:1.6">NET365 COMMUNICATIONS LTD · RC 9136328<br>40, Omoalade Alaafin Street, Pedro, Lagos · <a href="tel:+2348036939103">08036939103</a>, <a href="tel:+2348150450890">08150450890</a> · <a href="mailto:info@net365co.com">info@net365co.com</a></div>
+<div class="company-block" style="width:100%;text-align:center;font-size:12px;opacity:.85;margin-top:6px;line-height:1.6">NET365 COMMUNICATIONS LTD · RC 9136328<br>40, Omoalade Alaafin Street, Pedro, Lagos · <a href="tel:+2348036939103">08036939103</a>, <a href="tel:+2348150450890">08150450890</a> · <a href="mailto:ceo@net365co.com">ceo@net365co.com</a></div>
         </footer>
       </div>
 
@@ -3053,7 +3055,7 @@ body.dark-mode .wallet-enhanced {
             <div class="nxt-panel">
               <div class="nxt-ph"><div><h2>Talk to a person</h2><p class="nxt-sub">We send your details with your message</p></div></div>
               <button class="nxp-cc wa" type="button" onclick="nxhContact('whatsapp')"><span class="ic"><i class="fab fa-whatsapp"></i></span><span><b>WhatsApp chat</b><span>Fastest way to reach us</span></span></button>
-              <button class="nxp-cc" type="button" onclick="nxhContact('email')"><span class="ic"><i class="fas fa-envelope"></i></span><span><b>Email support</b><span>info@net365co.com</span></span></button>
+              <button class="nxp-cc" type="button" onclick="nxhContact('email')"><span class="ic"><i class="fas fa-envelope"></i></span><span><b>Email support</b><span>ceo@net365co.com</span></span></button>
             </div>
           </section>
 
@@ -3157,7 +3159,7 @@ body.dark-mode .wallet-enhanced {
             <a href="/bots?src=footer">Chat bots</a>
             <a href="/services">Services</a>
           </div>
-<div class="company-block" style="width:100%;text-align:center;font-size:12px;opacity:.85;margin-top:6px;line-height:1.6">NET365 COMMUNICATIONS LTD · RC 9136328<br>40, Omoalade Alaafin Street, Pedro, Lagos · <a href="tel:+2348036939103">08036939103</a>, <a href="tel:+2348150450890">08150450890</a> · <a href="mailto:info@net365co.com">info@net365co.com</a></div>
+<div class="company-block" style="width:100%;text-align:center;font-size:12px;opacity:.85;margin-top:6px;line-height:1.6">NET365 COMMUNICATIONS LTD · RC 9136328<br>40, Omoalade Alaafin Street, Pedro, Lagos · <a href="tel:+2348036939103">08036939103</a>, <a href="tel:+2348150450890">08150450890</a> · <a href="mailto:ceo@net365co.com">ceo@net365co.com</a></div>
         </footer>
       </div>
     </div>
@@ -4169,8 +4171,8 @@ const PROVIDER_NAMES = {
       btn.disabled = false; return false;
     }
     function nxpWho() { const u = currentUser || {}; return (u.full_name ? u.full_name + ' · ' : '') + (u.email || ''); }
-    function nxpAskChange() { window.location.href = 'mailto:info@net365co.com?subject=' + encodeURIComponent('Please update my account details') + '&body=' + encodeURIComponent('Hello Net365,\n\nPlease update my account details.\nAccount: ' + nxpWho() + '\nWhat to change (name / phone / email):\n'); }
-    function nxpAskDelete() { if (!confirm('Send a request to close your Net365 account? Our team will confirm with you before anything is removed.')) return; window.location.href = 'mailto:info@net365co.com?subject=' + encodeURIComponent('Request to close my account') + '&body=' + encodeURIComponent('Hello Net365,\n\nI would like to close my account.\nAccount: ' + nxpWho() + '\n'); }
+    function nxpAskChange() { window.location.href = 'mailto:ceo@net365co.com?subject=' + encodeURIComponent('Please update my account details') + '&body=' + encodeURIComponent('Hello Net365,\n\nPlease update my account details.\nAccount: ' + nxpWho() + '\nWhat to change (name / phone / email):\n'); }
+    function nxpAskDelete() { if (!confirm('Send a request to close your Net365 account? Our team will confirm with you before anything is removed.')) return; window.location.href = 'mailto:ceo@net365co.com?subject=' + encodeURIComponent('Request to close my account') + '&body=' + encodeURIComponent('Hello Net365,\n\nI would like to close my account.\nAccount: ' + nxpWho() + '\n'); }
     async function nxpExport() { try { if (!allTransactions || !allTransactions.length) await loadAnalyticsData(); } catch (e) {} exportAnalyticsCSV(); }
 
     // settings finder (matches words to the setting, then jumps to it)
@@ -4248,7 +4250,7 @@ const PROVIDER_NAMES = {
     function nxhContact(kind, extra, subject) {
       const msg = nxhCtx(extra);
       if (kind === 'whatsapp') window.open('https://wa.me/' + SUPPORT_WHATSAPP + '?text=' + encodeURIComponent(msg), '_blank');
-      else window.location.href = 'mailto:info@net365co.com?subject=' + encodeURIComponent(subject || 'Help with my Net365 account') + '&body=' + encodeURIComponent(msg);
+      else window.location.href = 'mailto:ceo@net365co.com?subject=' + encodeURIComponent(subject || 'Help with my Net365 account') + '&body=' + encodeURIComponent(msg);
     }
     function nxhArtHtml(a, i, open) {
       const act = a.go ? `<button type="button" class="nxt-chip" onclick="${a.go[1]}">${nxEsc(a.go[0])}</button>` : '';
@@ -5282,7 +5284,7 @@ const PROVIDER_NAMES = {
     function openSupport() { document.getElementById('supportModal').classList.add('active'); }
     function closeSupport() { document.getElementById('supportModal').classList.remove('active'); }
     function startWhatsAppSupport() { window.open('https://wa.me/' + SUPPORT_WHATSAPP, '_blank'); }
-    function emailSupport() { window.location.href = 'mailto:info@net365co.com'; }
+    function emailSupport() { window.location.href = 'mailto:ceo@net365co.com'; }
 
     // ============================================
     // LOCATION DETECTION
@@ -9020,7 +9022,7 @@ if(ref&&g){g.href='/api/auth/google/login?ref='+encodeURIComponent(ref);}}catch(
     var nb = el('button', 'go', 'Report a problem'); nb.addEventListener('click', form); body.appendChild(nb);
     var box = el('div'); body.appendChild(box);
     api('/api/support/tickets').then(function (r) {
-      if (r.status === 401) { box.appendChild(el('p', 'm', 'Please sign in to see your reports. You can also email info@net365co.com.')); nb.disabled = true; return; }
+      if (r.status === 401) { box.appendChild(el('p', 'm', 'Please sign in to see your reports. You can also email ceo@net365co.com.')); nb.disabled = true; return; }
       var ts = (r.data && r.data.tickets) || [];
       setBadge(r.data && r.data.waiting_for_you || 0);
       if (!ts.length) { box.appendChild(el('p', 'm', 'You have no reports yet.')); return; }
@@ -11272,6 +11274,7 @@ window.N365QR={matrix:function(text){var q=new QR(-1,EC.M);q.addData(String(text
     if (!skipGeo && window.Net365QA) window.Net365QA.begin(text);
     if (!skipGeo && window.Net365Share) { var si = window.Net365Share.intent(text); if (si) { reply(si); return; } }
     if (!skipGeo && window.Net365QA) { var qa = window.Net365QA.answer(text); if (qa) { reply(qa); return; } }
+    if (!skipGeo && window.Net365QA && window.Net365QA.general(text)) { window.Net365QA.askAI(text, reply); return; }
     if (!skipGeo && window.Net365Geo && window.Net365Geo.handle(text, { reply: reply, proceed: function () { run(text, true); }, open: geoOpen })) return;
     var o = parse(text);
     switch (o.intent) {
@@ -11291,7 +11294,7 @@ window.N365QR={matrix:function(text){var q=new QR(-1,EC.M);q.addData(String(text
       case 'refer': reply('Opening Referrals.'); if (typeof showReferralDashboard === 'function') showReferralDashboard(); break;
       case 'theme': reply('Theme changed.'); if (typeof toggleTheme === 'function') toggleTheme(); break;
       case 'utilities': reply('Opening <b>Utilities</b>.'); setTimeout(function () { window.location.href = '/utilities'; }, 500); break;
-      default: if (window.Net365QA) { var q2 = window.Net365QA.fallback(text); reply(q2 || window.Net365QA.unknown()); } else reply('I will get back to you on this. I do not have a reliable answer yet.');
+      default: if (window.Net365QA) { var q2 = window.Net365QA.fallback(text); if (q2) reply(q2); else window.Net365QA.askAI(text, reply); } else reply('I will get back to you on this. I do not have a reliable answer yet.');
     }
   }
   function initAsk() {
@@ -12121,7 +12124,7 @@ body .footer{border-top:1px solid var(--rx-line)}
 .qa-fb{margin-top:10px;font-size:12.5px;opacity:.9}.qa-fbb{font:600 12.5px/1 inherit;font-family:inherit;color:inherit;background:none;border:1px solid rgba(160,180,230,.4);border-radius:999px;padding:6px 12px;margin-left:6px;cursor:pointer;min-height:32px}
 .qa-follow{margin-top:10px}.qa-mail{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.qa-mail input{flex:1;min-width:180px;font:inherit;color:inherit;background:rgba(255,255,255,.07);border:1px solid rgba(160,180,230,.3);border-radius:12px;padding:9px 12px}
 #qaInbox:empty{display:none}.qa-reply{margin:0 0 12px;padding:14px;border-radius:16px;border:1px solid rgba(59,227,255,.5);background:rgba(59,227,255,.08)}.qa-reply b{display:block;margin-bottom:2px}.qa-ans{margin:8px 0 10px;white-space:pre-line;line-height:1.5}
-.qa-t{display:block;margin-bottom:4px}.qa-note{display:block;opacity:.8;font-size:12.5px;margin-top:8px}
+.qa-ai{white-space:pre-line;overflow-wrap:anywhere;line-height:1.6}.qa-star{font-size:22px;line-height:1;background:none;border:0;color:#ffb547;cursor:pointer;min-width:34px;min-height:34px;padding:0}.qa-stars:hover .qa-star{opacity:.75}.qa-stars .qa-star:hover{opacity:1;transform:scale(1.15)}.qa-t{display:block;margin-bottom:4px}.qa-note{display:block;opacity:.8;font-size:12.5px;margin-top:8px}
 .pf-mem{display:flex;gap:14px;align-items:center;margin:16px 0 4px;padding:14px 16px;border-radius:16px;border:1px solid rgba(255,106,26,.35);background:linear-gradient(135deg,rgba(255,106,26,.1),rgba(59,227,255,.06))}
 .pf-mem b{display:block;font-size:16px;margin-bottom:2px}.pf-mem span{display:block;font-size:13px;opacity:.85;line-height:1.45}.pf-mem .pf-memno{opacity:1;margin:2px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.pf-mem.pending{border-style:dashed}
 .pf-medal{flex:none}
@@ -12291,6 +12294,7 @@ body .footer{border-top:1px solid var(--rx-line)}
     var b=e.target&&e.target.closest?e.target.closest('.qa-fbb'):null; if(!b) return; var box=b.closest('[data-fb-box]'), good=b.getAttribute('data-fb')==='1', id=LOG.id;
     box.innerHTML=good?'Thanks for letting us know.':'Sorry about that. <b>I will get back to you on this.</b>';
     if(id) post('/api/ask/feedback',{id:id,visitor:VK,helpful:good}).catch(function(){}); if(!good&&id) follow(id,LOG.signed);
+    if(!good&&LOG.text){ var again=document.createElement('button'); again.type='button'; again.className='qa-act'; again.textContent='✨ Try a smarter answer'; var q=LOG.text; again.onclick=function(){ window.Net365QA.begin(q); window.Net365QA.askAI(q,function(){ box.textContent='The smarter answer is not available just now. The team has your question.'; again.remove(); },true); }; box.appendChild(document.createElement('br')); box.appendChild(again); }
   });
   /* replies from the team: shown here while the customer is on the page, and again next visit until dismissed */
   function inbox(){ var h=document.getElementById('qaInbox'); if(h) return h; var r=document.getElementById('pgReply'); if(!r||!r.parentNode) return null; h=document.createElement('div'); h.id='qaInbox'; h.setAttribute('aria-live','polite'); r.parentNode.insertBefore(h,r); return h; }
@@ -12303,7 +12307,41 @@ body .footer{border-top:1px solid var(--rx-line)}
     }).catch(function(){});
   }
   setTimeout(poll,1500); setInterval(poll,40000); window.addEventListener('focus',poll);
+  /* ---- AI answers (the key stays on the server) ---- */
+  var GENERAL=/^(how (do|does|can|to|is|are|should|would)|why|what (is|are|does|should|would)|explain|tell me|teach me|help me (to )?(write|plan|understand|learn|start|grow)|can you (explain|help|write|tell)|write (a|an|me)|give me (ideas|advice|tips)|is it|should i)\b/i;
+  var OWN=/\b(my|i spent|i spend|i paid|did i|starlink|net ?365)\b/i;
+  function box(){ return document.getElementById('pgReply'); }
+  function show(html){ var r=box(); if(r){ r.innerHTML=html; r.classList.add('on'); } }
+  function showAI(d,question){
+    show('<span class="qa-t"><b>✨ Ask Net365</b></span><div class="qa-ai"></div><div class="qa-note">AI-generated, so please check anything important.'+(d.handoff?' Your question has also gone to the team.':'')+'</div>'+
+      '<div class="qa-fb qa-stars" role="group" aria-label="Rate this answer">Rate this answer: '+[1,2,3,4,5].map(function(n){ return '<button type="button" class="qa-star" data-n="'+n+'" aria-label="'+n+' of 5 stars">☆</button>'; }).join('')+'</div>'+
+      '<div class="qa-acts"><button type="button" class="qa-act qa-next">Ask a follow-up</button><button type="button" class="qa-act qa-copy">Copy</button></div>');
+    var r=box(); if(!r) return; r.querySelector('.qa-ai').textContent=d.answer;
+    r.querySelector('.qa-next').onclick=function(){ var i=document.getElementById('pgAskInput'); if(i){ i.value=''; i.focus(); } };
+    r.querySelector('.qa-copy').onclick=function(){ var b=this; if(navigator.clipboard) navigator.clipboard.writeText(d.answer).then(function(){ b.textContent='Copied'; }); };
+    Array.prototype.forEach.call(r.querySelectorAll('.qa-star'),function(b){ b.onclick=function(){
+      var n=+b.getAttribute('data-n'), wrap=b.parentNode;
+      post('/api/ask/rate',{id:d.id,visitor:VK,stars:n}).then(function(x){
+        if(!x||!x.success){ wrap.setAttribute('title','Could not save. Try again.'); return; }
+        wrap.textContent='★★★★★'.slice(0,n)+'☆☆☆☆☆'.slice(0,5-n)+'  Thank you.'; if(n<3) follow(d.id,d.signed_in);
+      }).catch(function(){});
+    }; });
+    if(d.handoff) follow(d.id,d.signed_in);
+  }
+  function askAI(text,fallback,quiet){
+    var token=LOG.token; LOG.done=true;
+    if(!quiet) show('<span class="qa-t"><b>✨ Thinking…</b></span>');
+    var cc=''; try{ cc=window.Net365Geo?Net365Geo.country().code:''; }catch(e){}
+    function fail(){ if(token!==LOG.token) return; LOG.done=false; fallback(window.Net365QA.unknown()); }
+    post('/api/ask/ai',{question:text,visitor:VK,country:cc}).then(function(d){
+      if(token!==LOG.token) return; if(!d||!d.success) return fail();
+      LOG.id=d.id; LOG.signed=!!d.signed_in; showAI(d,text);
+    }).catch(fail);
+  }
+
   window.Net365QA={
+    general:function(t){ t=String(t||'').trim(); return t.split(/\s+/).length>=3 && GENERAL.test(t) && !OWN.test(t); },
+    askAI:askAI,
     answer:function(text){ text=String(text||'').trim(); if(!text) return ''; if(ACTION.test(text)&&!/\b(not|n't|never|wrong|failed|refund|pending)\b/i.test(text)) return ''; var q=find(text); if(!q) return ''; if(q[0]==='what'||q[0]==='fees'||q[0]==='ref'||q[0]==='acct'||q[0]==='profile'||q[0]==='bulk'||q[0]==='chat'||q[0]==='sched'){ if(!PROBLEM.test(text)) return ''; } return build(q); },
     fallback:function(text){ var q=find(String(text||'')); return q?build(q):''; },
     unknown:function(){ return '<span class="qa-t" data-q="none"><b>I will get back to you on this</b></span>I do not have a reliable answer to that yet, and I would rather not guess. I have passed your question to the team and they will reply.'; },
