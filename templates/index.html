@@ -1333,12 +1333,13 @@ body.pg:not(.dark-mode) .sidebar .nav-item.active i{color:#ea580c}
 (function(){
   window.NET365_WALLET_OFF = true; window.NET365_TRANSFERS_ON = false;
   fetch('/api/app/config', { credentials: 'include' }).then(function(r){ return r.json(); }).then(function(c){
-    if (!c || c.wallet_enabled !== true) return;               /* fail-safe: stay hidden */
+    if (!c || c.wallet_enabled !== true) { dropOpts(); return; }   /* fail-safe: stay hidden */
     window.NET365_WALLET_OFF = false; window.NET365_TRANSFERS_ON = c.transfers_enabled === true;
     var st = document.getElementById('nx-no-wallet'); if (st) st.remove();
     document.documentElement.classList.add('nx-wallet-on');
     try { if (typeof updateWalletBalanceDisplay === 'function') updateWalletBalanceDisplay(); } catch (e) {}
-  }).catch(function(){});
+  }).catch(function(){ dropOpts(); });
+  function dropOpts(){ function go(){ [].forEach.call(document.querySelectorAll('option.nx-wallet-only'), function(o){ o.remove(); }); } if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go(); }
 })();
 </script>
 </head>
@@ -1359,42 +1360,10 @@ body.pg:not(.dark-mode) .sidebar .nav-item.active i{color:#ea580c}
 
   <div class="app">
     <!-- SIDEBAR -->
-    <aside class="sidebar">
-      <div class="logo">
-        <img src="{{ url_for('static', filename='logo.png') }}" alt="Net365" style="height:40px;width:auto;display:block;object-fit:contain;" />
-      </div>
-      <a href="#" class="nav-item active" onclick="showDashboard();return false"><i class="fas fa-home"></i><span data-i18n="home">Home</span></a>
-      <a href="#" class="nav-item" onclick="showAnalytics();return false"><i class="fas fa-exchange-alt"></i><span data-i18n="transactions">Transactions</span></a>
-      <a href="#" class="nav-item nx-wallet-only" onclick="handleAddMoneyClick();return false"><i class="fas fa-wallet"></i><span data-i18n="wallet">Wallet</span></a>
-      <a href="/autopilot" class="nav-item"><i class="fas fa-rocket"></i><span data-i18n="scheduled">AutoPilot</span></a>
-      <a href="#" class="nav-item" onclick="showRewardsDashboard();return false"><i class="fas fa-star"></i><span data-i18n="rewards">Rewards</span></a>
-      <a href="#" class="nav-item" onclick="showAllContacts();return false"><i class="fas fa-address-book"></i><span data-i18n="contacts">Contacts</span></a>
-      <a href="/utilities" class="nav-item" onclick="showToast('📋 Opening Utilities...', 'info');"><i class="fas fa-bolt"></i><span data-i18n="utilities">Utilities</span></a>
-      <a href="/business" class="nav-item" id="navBusiness"><i class="fas fa-briefcase"></i><span>Business</span></a>
-      <a href="#" class="nav-item" onclick="showBulkRecharge();return false"><i class="fas fa-upload"></i><span>Bulk Recharge</span></a>
-      <a href="#" class="nav-item" onclick="showReferralDashboard();return false"><i class="fas fa-users"></i><span>Referrals</span></a>
-      <a href="#" class="nav-item" id="navProfile" onclick="showProfile();return false"><i class="fas fa-id-card"></i><span>My Profile</span></a>
-      <a href="#" class="nav-item" id="navSettings" onclick="showSettings();return false"><i class="fas fa-cog"></i><span data-i18n="settings">Settings</span></a>
-      <a href="#" class="nav-item" id="navHelp" onclick="showHelpCenter();return false"><i class="fas fa-question-circle"></i><span data-i18n="help">Help Center</span></a>
-      <a href="/services" class="nav-item"><i class="fas fa-toolbox"></i><span>Services</span></a>
-      <a href="/bots?src=sidebar" class="nav-item" id="navBots"><i class="fas fa-comments"></i><span>Chat Bots</span><em class="nbl-new">New</em></a>
-      <div class="invite-card" onclick="showReferralDashboard()">
-        <h4>Invite & Earn</h4>
-        <p>Invite friends and earn rewards as they recharge.</p>
-        <button id="inviteButton" onclick="event.stopPropagation();copyInviteLink();">Invite Now</button>
-        <div class="invite-status" id="inviteStatus">💡 Share your link to earn rewards!</div>
-        <div class="gift">🎁</div>
-      </div>
-    </aside>
-    <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="toggleSidebar()"></div>
-
     <!-- MAIN CONTENT -->
     <div class="main">
       <!-- TOPBAR -->
       <header class="topbar">
-        <button class="sidebar-hamburger" id="sidebarHamburger" onclick="toggleSidebar()" aria-label="Open menu">
-          <i class="fas fa-bars"></i>
-        </button>
         <div class="search-box">
           <i class="fas fa-search"></i>
           <input type="text" placeholder="Search services, contacts, countries..." id="searchInput" />
@@ -3159,10 +3128,10 @@ body.dark-mode .wallet-enhanced {
             <div style="overflow-x: auto;">
               <table class="analytics-table" id="analyticsTable">
                 <thead>
-                  <tr><th>Date</th><th>Description</th><th>Type</th><th>Amount</th><th>Status</th><th>Reference</th><th>Receipt</th></tr>
+                  <tr><th>Date</th><th>Description</th><th>Type</th><th>Amount</th><th>Status</th><th>Reference</th><th>Receipt</th><th>Repeat</th></tr>
                 </thead>
                 <tbody id="analyticsTableBody">
-                  <tr><td colspan="7" style="text-align:center;color:var(--text-secondary);padding:20px;">No transactions found</td></tr>
+                  <tr><td colspan="8" style="text-align:center;color:var(--text-secondary);padding:20px;">No transactions found</td></tr>
                 </tbody>
               </table>
             </div>
@@ -3596,9 +3565,7 @@ const PROVIDER_NAMES = {
     // ============================================
     // MOBILE SIDEBAR (off-canvas drawer)
     // ============================================
-    function toggleSidebar() {
-      document.body.classList.toggle('sidebar-open');
-    }
+    function toggleSidebar() { if (window.nxToggleSidebar) window.nxToggleSidebar(); }
     // Tapping any nav link inside the drawer should close it — otherwise the
     // drawer stays open and covers the page the user just navigated to.
     document.addEventListener('DOMContentLoaded', () => {
@@ -3852,7 +3819,7 @@ const PROVIDER_NAMES = {
       document.getElementById('bulkRechargeSection').style.display = 'none';
       nxHideSubpages();
       document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-      document.querySelectorAll('.nav-item')[0].classList.add('active');
+      (document.querySelectorAll('.nav-item')[0] || {classList:{add(){}}}).classList.add('active');
     }
 
     function showAnalytics() {
@@ -3861,7 +3828,7 @@ const PROVIDER_NAMES = {
       document.getElementById('bulkRechargeSection').style.display = 'none';
       nxHideSubpages();
       document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-      document.querySelectorAll('.nav-item')[1].classList.add('active');
+      (document.querySelectorAll('.nav-item')[1] || {classList:{add(){}}}).classList.add('active');
       loadAnalyticsData();
     }
 
@@ -7048,7 +7015,7 @@ async function applyReferralCode() {
     function renderAnalytics(transactions) {
       if (!transactions || transactions.length === 0) {
         document.getElementById('analyticsTableBody').innerHTML = 
-          '<tr><td colspan="7" style="text-align:center;color:var(--text-secondary);padding:20px;">No transactions found</td></tr>';
+          '<tr><td colspan="8" style="text-align:center;color:var(--text-secondary);padding:20px;">No transactions found</td></tr>';
         return;
       }
 
@@ -7234,11 +7201,12 @@ async function applyReferralCode() {
           <td><span style="color:${statusColor}; font-weight: 600;">${escapeHtmlLocal(tx.status || 'pending')}</span></td>
           <td style="font-size: 11px; color:var(--text-secondary);">${escapeHtmlLocal(tx.reference || tx.id || 'N/A')}</td>
           <td>${paid ? `<button type="button" class="nx-rcpt" data-rcpt="${idx}" title="Print or save a Net365 receipt" style="border:1px solid var(--border,#cbd5e1);background:transparent;color:var(--text-primary);border-radius:8px;padding:5px 10px;font-size:12px;cursor:pointer;white-space:nowrap;"><i class="fas fa-print"></i> Receipt</button>` : '<span style="color:var(--text-secondary);font-size:11px;">-</span>'}</td>
+          <td>${['topup','airtime','data','electricity','tv','education','utility'].includes(String(tx.tx_type || tx.type || '').toLowerCase()) ? `<button type="button" class="nx-rpt" data-rpt="${idx}" title="Buy this again. You can change the amount or number first." style="border:1px solid #ff6a1a;background:rgba(255,106,26,.1);color:#ff6a1a;border-radius:8px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;"><i class="fas fa-rotate-right"></i> Repeat</button>` : '<span style="color:var(--text-secondary);font-size:11px;">-</span>'}</td>
         `;
         tbody.appendChild(tr);
       });
       if (sorted.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-secondary);padding:20px;">No transactions found</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--text-secondary);padding:20px;">No transactions found</td></tr>';
       }
     }
 
@@ -7281,6 +7249,59 @@ ${tx.service_amount != null ? line('Service amount', money(tx.service_amount)) :
       const row = (window.__nxTxRows || [])[+b.dataset.rcpt]; if (row) nxPrintReceipt(row);
     });
 
+
+    /* Repeat a past purchase: airtime opens an editable form then the normal checkout; bills open the matching form on the Utilities page. */
+    document.addEventListener('click', ev => {
+      const b = ev.target.closest && ev.target.closest('[data-rpt]'); if (!b) return;
+      const row = (window.__nxTxRows || [])[+b.dataset.rpt]; if (row) nxRepeat(row, b);
+    });
+    async function nxRepeat(row, btn) {
+      const ref = row.reference || row.id; if (!ref) return;
+      const label = btn ? btn.innerHTML : ''; if (btn) { btn.disabled = true; btn.textContent = 'Loading...'; }
+      try {
+        const r = await apiFetch(`${API_BASE}/user/transaction/${encodeURIComponent(ref)}/repeat`); const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.success) { showToast('⚠️ ' + ((d && d.error) || 'This payment cannot be repeated.'), 'warning'); return; }
+        const x = d.repeat;
+        if (x.kind === 'topup') { nxRepeatAirtime(x); }
+        else { window.location.href = '/utilities?repeat=' + encodeURIComponent(ref); }
+      } catch (e) { showToast('❌ Could not load this payment', 'error'); }
+      finally { if (btn) { btn.disabled = false; btn.innerHTML = label; } }
+    }
+    function nxRepeatAirtime(x) {
+      const old = document.getElementById('nxRepeatModal'); if (old) old.remove();
+      const sym = getCurrencySymbol(x.currency);
+      const m = document.createElement('div'); m.id = 'nxRepeatModal';
+      m.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(2,6,23,.6);display:flex;align-items:center;justify-content:center;padding:16px;';
+      const inp = 'width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--border-color,#cbd5e1);background:var(--bg-secondary,#fff);color:var(--text-primary,#0f172a);font-size:15px;box-sizing:border-box;margin:6px 0 14px;';
+      m.innerHTML = `<div style="background:var(--bg-primary,#fff);color:var(--text-primary,#0f172a);border-radius:16px;max-width:400px;width:100%;padding:22px;box-shadow:0 24px 60px rgba(0,0,0,.4);">
+        <h3 style="margin:0 0 4px;font-size:18px;">Repeat purchase</h3>
+        <div style="font-size:13px;color:var(--text-secondary,#64748b);margin-bottom:16px;">${escapeHtmlLocal(x.operator_name || 'Airtime')} · change anything below, then continue.</div>
+        <label style="font-size:12px;font-weight:600;">Phone number</label><input id="nxRpPhone" type="tel" style="${inp}" />
+        <label style="font-size:12px;font-weight:600;">Amount (${escapeHtmlLocal(x.currency)})</label><input id="nxRpAmt" type="number" min="1" style="${inp}" />
+        <div id="nxRpErr" style="display:none;color:#ef4444;font-size:13px;margin-bottom:10px;"></div>
+        <div style="display:flex;gap:10px;"><button type="button" id="nxRpCancel" style="flex:1;padding:12px;border-radius:10px;border:1px solid var(--border-color,#cbd5e1);background:transparent;color:inherit;cursor:pointer;">Cancel</button>
+        <button type="button" id="nxRpGo" style="flex:1.4;padding:12px;border-radius:10px;border:0;background:#ff6a1a;color:#fff;font-weight:700;cursor:pointer;">Execute</button></div></div>`;
+      document.body.appendChild(m);
+      m.querySelector('#nxRpPhone').value = x.phone || ''; m.querySelector('#nxRpAmt').value = x.amount || '';
+      m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+      m.querySelector('#nxRpCancel').onclick = () => m.remove();
+      m.querySelector('#nxRpGo').onclick = async () => {
+        const err = m.querySelector('#nxRpErr'), phone = m.querySelector('#nxRpPhone').value.trim(), amt = parseFloat(m.querySelector('#nxRpAmt').value) || 0;
+        if (phone.length < 8 || amt <= 0) { err.textContent = 'Enter a valid phone number and amount.'; err.style.display = 'block'; return; }
+        try {
+          showDashboard();
+          const cs = document.getElementById('rechargeCountrySelect'), os = document.getElementById('rechargeOperatorSelect');
+          if (cs && String(cs.value).toUpperCase() !== String(x.country_code).toUpperCase()) { cs.value = x.country_code; await onRechargeCountryChange({ silent: true }); }
+          if (os && x.operator_id != null) { os.value = String(x.operator_id); onRechargeOperatorChange(); }
+          document.getElementById('phoneInput').value = phone; document.getElementById('amountInput').value = amt;
+          updateBreakdown();
+          if (!selectedOperator) { err.textContent = 'Pick the network on the home page, then continue.'; err.style.display = 'block'; m.remove(); document.getElementById('phoneInput').scrollIntoView({ behavior: 'smooth' }); return; }
+          m.remove(); initiatePayment();
+        } catch (e) { err.textContent = 'Could not prepare this purchase. Please try again.'; err.style.display = 'block'; }
+      };
+    }
+
+    (function () { try { const q = new URLSearchParams(location.search).get('repeat'); if (!q) return; let n = 0; const t = setInterval(() => { if (typeof userId !== 'undefined' && userId) { clearInterval(t); nxRepeat({ reference: q }); } else if (++n > 40) clearInterval(t); }, 500); } catch (e) {} })();
     function applyAnalyticsFilters() {
       const type = document.getElementById('analyticsFilterType').value;
       const status = document.getElementById('analyticsFilterStatus').value;
@@ -8742,7 +8763,8 @@ if(ref&&g){g.href='/api/auth/google/login?ref='+encodeURIComponent(ref);}}catch(
         if (typeof selectPM === 'function') selectPM('paystack');
       }
     }catch(e){}
-  }).catch(function(){});
+  }).catch(function(){ dropOpts(); });
+  function dropOpts(){ function go(){ [].forEach.call(document.querySelectorAll('option.nx-wallet-only'), function(o){ o.remove(); }); } if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go(); }
 })();
 </script>
 
@@ -12426,7 +12448,8 @@ body .footer{border-top:1px solid var(--rx-line)}
     b.textContent = '📤 Send money to another Net365 user';
     b.onclick = function(){ if (typeof closeAddMoneyModal === 'function') closeAddMoneyModal(); if (typeof showTransferModal === 'function') showTransferModal(); };
     var st = document.getElementById('addMoneyStatus'); if (st) st.parentNode.insertBefore(b, st);
-  }).catch(function(){});
+  }).catch(function(){ dropOpts(); });
+  function dropOpts(){ function go(){ [].forEach.call(document.querySelectorAll('option.nx-wallet-only'), function(o){ o.remove(); }); } if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go(); }
 })();
 </script>
 
@@ -12494,5 +12517,17 @@ body .footer{border-top:1px solid var(--rx-line)}
   load();
 })();
 </script>
+<style id="nx-index-layout">.main{margin-left:0!important}.sidebar,.sidebar-backdrop,.sidebar-hamburger{display:none!important}</style>
+<script>
+/* Shared sidebar on the home page: stay in-page for dashboard sections instead of reloading. */
+document.addEventListener('click', function(e){
+  var a = e.target.closest && e.target.closest('.nx-side a[href]'); if (!a) return;
+  var h = a.getAttribute('href'), m = /^\/\?go=(\w+)/.exec(h), fn = null;
+  if (h === '/') fn = 'showDashboard';
+  else if (m) fn = {profile:'showProfile',transactions:'showAnalytics',wallet:'handleAddMoneyClick',rewards:'showRewardsDashboard',contacts:'showAllContacts',bulk:'showBulkRecharge',referrals:'showReferralDashboard',settings:'showSettings',help:'showHelpCenter'}[m[1]];
+  if (fn && typeof window[fn] === 'function') { e.preventDefault(); try { window[fn](); } catch(_){} var s = document.querySelector('.nx-side.open'); if (s) { s.classList.remove('open'); var bk = document.querySelector('.nx-back'); if (bk) bk.classList.remove('on'); } }
+}, true);
+</script>
+<script id="net365-sidebar" src="/static/net365-sidebar.js?v=3" defer></script>
 </body>
 </html>

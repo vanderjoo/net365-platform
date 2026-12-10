@@ -1005,7 +1005,43 @@ body #n365h .e{color:var(--bad)}
       });
     });
   }
-  window.Net365Hub = { open: open, reveal: revealTiles, contact: getContact, contactCard: contactCard };
+
+  /* Repeat a past purchase: open the matching form already filled in, so the customer only changes what they want and pays. */
+  function fillIn(input, v) { if (!input || v == null || v === '') return; input.value = v; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); }
+  function repeat(x) {
+    build(); S.root.classList.add('on'); screen('Repeat purchase', null); add(S.body, el('p', 'm', 'Loading your last payment...'));
+    var phone = String(x.phone || '').replace(/^\+?234/, '0');
+    loadCfg().then(function () {
+      var k = x.kind, find = function (arr, key) { return arr.filter(function (i) { return i[0] === key; })[0]; };
+      if (k === 'electricity') {
+        return api('/api/electricity/providers?country=NG').then(function (r) {
+          var d = r.ok && r.data && r.data.discos && r.data.discos.filter(function (z) { return z.key === x.disco; })[0];
+          if (!d) { screen('Electricity', home); add(S.body, el('p', null, 'Pick your electricity company below.')); return elecList(); }
+          elecForm(d);
+          var sel = S.body.querySelector('select'), ins = S.body.querySelectorAll('input');
+          if (sel && x.meter_type) { sel.value = x.meter_type; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+          Array.prototype.forEach.call(ins, function (i) { var p = i.placeholder || ''; if (p === 'Meter number') fillIn(i, x.account); else if (/^Amount/.test(p)) fillIn(i, x.amount); else if (i.type === 'tel' && phone) fillIn(i, phone); });
+          Array.prototype.forEach.call(S.body.querySelectorAll('button'), function (b) { if (b.textContent === 'Check meter') setTimeout(function () { b.click(); }, 300); });
+        });
+      }
+      var plansUrl = k === 'data' ? '/api/data/plans?network=' + encodeURIComponent(x.product) : '/api/services/catalog?product=' + encodeURIComponent(x.product);
+      var list = k === 'data' ? NET : k === 'tv' ? TV : EDU, item = find(list, x.product);
+      if (!item) { home(); return; }
+      var form = k === 'data' ? dataForm : k === 'tv' ? tvForm : eduForm, back = k === 'data' ? dataNetworks : k === 'tv' ? tvProducts : eduProducts;
+      loadPlans(plansUrl, item[1], back, function (plans) {
+        var plan = plans.filter(function (p) { return p.code === x.variation_code; })[0];
+        if (!plan) { add(S.body, el('p', 'm', 'That plan has changed. Please choose again.')); planRows(plans, function (p) { form(item, p); }); return; }
+        form(item, plan);
+        Array.prototype.forEach.call(S.body.querySelectorAll('input'), function (i) {
+          var p = i.placeholder || '';
+          if (i.type === 'tel' && phone) fillIn(i, phone);
+          else if (/Smartcard|JAMB/.test(p)) fillIn(i, x.account);
+        });
+        if (k === 'tv') Array.prototype.forEach.call(S.body.querySelectorAll('button'), function (b) { if (b.textContent === 'Check smartcard' && x.account) setTimeout(function () { b.click(); }, 300); });
+      });
+    }).catch(function () { screen('Repeat purchase', null); add(S.body, el('p', null, 'Could not open this purchase. Please try again.')); });
+  }
+  window.Net365Hub = { open: open, repeat: repeat, reveal: revealTiles, contact: getContact, contactCard: contactCard };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', revealTiles); else revealTiles();
 })();
 
@@ -1814,7 +1850,7 @@ function drawUtList(){
     var tm = el('div', 'tm'), ta = el('div', 'ta'); tm.appendChild(el('b', null, x.title));
     var sub = el('span'); sub.appendChild(document.createTextNode((x.account ? utMask(x.account) + ' ' : '') )); sub.appendChild(el('em', null, (x.account ? '· ' : '') + utWhen(x.date))); tm.appendChild(sub);
     ta.appendChild(el('b', null, (x.currency === 'NGN' ? NGN : x.currency + ' ') + Math.round(x.amount).toLocaleString('en-NG'))); ta.appendChild(document.createElement('br')); ta.appendChild(el('span', 'st ' + x.status, x.statusLabel));
-    add3(row, ic, tm, ta); row.addEventListener('click', function(){ viewUtilityTransaction(x.id); }); row.addEventListener('keydown', function(e){ if (e.key === 'Enter') viewUtilityTransaction(x.id); }); box.appendChild(row);
+    add3(row, ic, tm, ta); if (x.kind !== 'insurance') { var rp = el('button', 'btn ghost sm', 'Repeat'); rp.type = 'button'; rp.style.marginLeft = '10px'; rp.title = 'Buy this again. You can change the amount or number first.'; rp.addEventListener('click', function(e){ e.stopPropagation(); repeatUtility(x.id, rp); }); row.appendChild(rp); } row.addEventListener('click', function(){ viewUtilityTransaction(x.id); }); row.addEventListener('keydown', function(e){ if (e.key === 'Enter') viewUtilityTransaction(x.id); }); box.appendChild(row);
   });
   if (list.length > utShown){ var m = el('button', 'btn ghost sm more', 'Show more (' + (list.length - utShown) + ')'); m.type = 'button'; m.addEventListener('click', function(){ utShown += 10; drawUtList(); }); box.appendChild(m); }
 }
@@ -1830,8 +1866,24 @@ function viewUtilityTransaction(id){
   if (x.status === 'PROC') c.appendChild(el('p', 'sub', 'Still processing. This page updates by itself.')).style.marginTop = '12px';
   var act = el('div', 'tx-actions'), cp = el('button', 'btn ghost', 'Copy reference'), cl = el('button', 'btn', 'Close'); cp.type = cl.type = 'button';
   cp.addEventListener('click', function(){ try { navigator.clipboard.writeText(x.id); showToast('Reference copied', 'success'); } catch(e){ showToast(x.id, 'info'); } }); cl.addEventListener('click', function(){ m.remove(); });
-  act.appendChild(cp); act.appendChild(cl); c.appendChild(act); m.appendChild(c); document.body.appendChild(m);
+  if (x.kind !== 'insurance'){ var rb = el('button', 'btn', 'Repeat this payment'); rb.type = 'button'; rb.addEventListener('click', function(){ m.remove(); repeatUtility(x.id, rb); }); act.appendChild(rb); } act.appendChild(cp); act.appendChild(cl); c.appendChild(act); m.appendChild(c); document.body.appendChild(m);
 }
+
+function repeatUtility(ref, btn){
+  var lab = btn ? btn.textContent : ''; if (btn){ btn.disabled = true; btn.textContent = 'Loading...'; }
+  return jget('/api/user/transaction/' + encodeURIComponent(ref) + '/repeat').then(function(r){
+    if (btn){ btn.disabled = false; btn.textContent = lab; }
+    if (!r.ok || !r.data || !r.data.success){ showToast((r.data && r.data.error) || 'This payment cannot be repeated.', 'warning'); return; }
+    var x = r.data.repeat;
+    if (x.kind === 'topup'){ window.location.href = '/?repeat=' + encodeURIComponent(ref); return; }
+    if (x.kind === 'utility'){
+      if (typeof selectBiller === 'function' && x.biller_id){ selectBiller(Number(x.biller_id) || x.biller_id); setTimeout(function(){ var a = $('subscriberAccount'), m = $('paymentAmount') || $('utilityAmount'); if (a) a.value = x.account; if (m) m.value = x.amount; }, 400); }
+      return;
+    }
+    if (window.Net365Hub && window.Net365Hub.repeat) window.Net365Hub.repeat(x); else showToast('Services are loading. Try again in a moment.', 'info');
+  }).catch(function(){ if (btn){ btn.disabled = false; btn.textContent = lab; } showToast('Could not load this payment.', 'error'); });
+}
+(function(){ try { var q = new URLSearchParams(location.search).get('repeat'); if (q) window.addEventListener('load', function(){ setTimeout(function(){ repeatUtility(q); }, 600); }); } catch(e){} })();
 function updateUtilityAnalytics(tx){
   tx = tx || currentUtilityTransactions; var sym = NGN;
   var paid = tx.filter(function(t){ return t.status === 'PAID'; }), bad = tx.filter(function(t){ return t.status === 'FAIL'; }), total = paid.reduce(function(a, t){ return a + t.amount; }, 0), settled = paid.length + bad.length;
