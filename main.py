@@ -9612,11 +9612,15 @@ class ReloadlyWebApp:
                         routed = _route_airtime_via_router()
                     use_routed = bool(routed and routed.get("status") in ("success", "pending"))
 
+                    reloadly_allowed = (not _ng_naira) or ("reloadly" in _rt.order("airtime"))
                     if use_routed:
                         usd_amount = service_amount
                         topup_result = {"status": "SUCCESSFUL" if routed["status"] == "success" else "PENDING",
                                         "transactionId": routed.get("provider_ref") or f"{routed.get('provider')}-{reference}",
                                         "provider": routed.get("provider"), "routed": True}
+                    elif not reloadly_allowed:
+                        raise Exception("No airtime processor could take this order: "
+                                        + str((routed or {}).get("message") or "VTpass unavailable and Reloadly is switched off"))
                     else:
                         if currency == "USD":
                             usd_amount = service_amount
