@@ -503,6 +503,30 @@ def init_orchestration(app, db, admin_required, platform=None):
             note += " (sandbox: Reloadly's test amount may differ from the one you typed)"
         return jsonify({"success": True, "reference": reference, "status": status, "tried": ["reloadly"], "message": note.strip()})
 
+
+    @admin_required
+    def tx_routes():
+        """Which processor(s) handled each order, newest attempt last, so a hanging route stands out."""
+        data = request.get_json(silent=True) or {}
+        refs = [str(r)[:80] for r in (data.get("references") or []) if r][:200]
+        out = {r: [] for r in refs}
+        if refs:
+            q = ",".join("?" * len(refs))
+            try:
+                for a in _query("SELECT reference, provider, status, code, message, latency_ms, polls, needs_action, fault, created_at, updated_at "
+                                "FROM provider_attempts WHERE reference IN (%s) ORDER BY id" % q, refs):
+                    out[a["reference"]].append(a)
+            except Exception:
+                pass
+            try:
+                for a in _query("SELECT reference, 'reloadly' AS provider, status, message, latency_ms, fault, created_at, created_at AS updated_at "
+                                "FROM reloadly_attempts WHERE reference IN (%s) ORDER BY id" % q, refs):
+                    if not any(x["provider"] == "reloadly" for x in out[a["reference"]]):
+                        out[a["reference"]].append(a)
+            except Exception:
+                pass
+        return jsonify({"success": True, "routes": out})
+
     _d["perform_test"] = perform_test
     _d["sells"] = sells
     _d["app"] = app
@@ -513,3 +537,4 @@ def init_orchestration(app, db, admin_required, platform=None):
     app.add_url_rule(base + "/control/<int:control_id>/release", "orch_release", release, methods=["POST"])
     app.add_url_rule(base + "/preview", "orch_preview", preview, methods=["GET"])
     app.add_url_rule(base + "/test", "orch_test", test_order, methods=["POST"])
+    app.add_url_rule("/api/admin/tx-routes", "orch_tx_routes", tx_routes, methods=["POST"])

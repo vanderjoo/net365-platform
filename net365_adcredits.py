@@ -62,6 +62,7 @@ DEFAULTS = {
     "boost_allow_national": "0",       # may a Boost ad be shown nationwide?
     "unknown_location": "hide",        # viewer city unknown: show or hide city-targeted Boost ads
     "boost_approval": "admin",         # admin = every ad is reviewed; auto = word filter only
+    "show_own_ads": "1",               # a business also sees its own adverts (on the success page and in its emails)
     "boost_on_success": "1",
     "boost_on_email": "1",
     "paid_on_success": "off",          # off | sponsored | all : paid Marketplace campaigns on the success page
@@ -191,7 +192,7 @@ _RANGES = {"rollout_pct": (0, 100), "holdout_pct": (0, 50), "fee_estimate_pct": 
            "min_amount_ngn": (0, 1000000), "hold_hours": (0, 720), "expiry_days": (7, 730), "daily_cap": (0, 100000),
            "boost_share_cap": (0, 100), "cold_start_daily_views": (0, 10000000), "views_per_tx": (0, 20),
            "freq_cap": (1, 100), "boost_min_views": (1, 100000), "boost_max_views": (1, 1000000), "max_active_boosts": (1, 50)}
-_FLAGS = ("enabled", "boost_allow_national", "boost_on_success", "boost_on_email")
+_FLAGS = ("enabled", "boost_allow_national", "boost_on_success", "boost_on_email", "show_own_ads")
 _CHOICES = {"unknown_location": ("hide", "show"), "boost_approval": ("admin", "auto"),
             "paid_on_success": ("off", "sponsored", "all")}
 
@@ -250,6 +251,11 @@ def save_settings(updates):
 
 
 # ------------------------------------------------------------------ ledger maths
+# Ledger row kinds. net365_adwallet adds three ways in (buy, gift_in, promo) and two ways out (gift_out, adjust).
+_ADD_KINDS = ("earn", "release", "buy", "gift_in", "promo")
+_TAKE_KINDS = ("spend", "gift_out", "adjust")
+
+
 def _state(user_id, now_iso=None):
     """Balance for one user, computed from the ledger. Returns available, held, expired, earned, spent, reversed."""
     now_iso = now_iso or _iso()
@@ -262,11 +268,11 @@ def _state(user_id, now_iso=None):
     items, spends, reverses = {}, 0, []
     earned = reversed_total = 0
     for r in rows:
-        if r["kind"] in ("earn", "release"):
+        if r["kind"] in _ADD_KINDS:
             items[r["id"]] = {"rem": int(r["views"]), "av": r["available_at"] or "", "ex": r["expires_at"] or "9999"}
             if r["kind"] == "earn":
                 earned += int(r["views"])
-        elif r["kind"] == "spend":
+        elif r["kind"] in _TAKE_KINDS:
             spends += -int(r["views"])
         elif r["kind"] == "reverse":
             reverses.append(r)
@@ -283,7 +289,7 @@ def _state(user_id, now_iso=None):
             left = 0
         it["rem"] = left
     consume = spends
-    for it in sorted(items.values(), key=lambda x: x["ex"]):
+    for it in sorted(items.values(), key=lambda x: (x["av"] > now_iso, x["ex"])):   # usable lots first, held ones last
         take = min(it["rem"], consume)
         it["rem"] -= take
         consume -= take
@@ -794,8 +800,15 @@ def pick_boost(surface, ctx):
             cap = _i("freq_cap", 3)
             today = _now().strftime("%Y-%m-%d")
             for r in rows:
-                if viewer and r["user_id"] == viewer:
-                    continue                                      # never show a business its own ad
+                if viewer and r["user_id"] == viewer and settings().get("show_own_ads", "1") != "1":
+                    continue                                      # admin can stop a business seeing its own ad
+                try:                                              # the customer's own choices always win
+                    import net365_adidentity as _idn
+                    _cat = r["category"] if "category" in r.keys() else None
+                    if not _idn.allowed(viewer, "web" if surface == "success" else "email", f"boost:{r['id']}", f"u{r['user_id']}", _cat):
+                        continue
+                except ImportError:
+                    _idn = None
                 if r["city"]:
                     if city:
                         if _norm(city) != _norm(r["city"]):
@@ -819,7 +832,17 @@ def pick_boost(surface, ctx):
                         c.execute("UPDATE boost_ads SET status='completed' WHERE id=? AND views_used >= views_total",
                                   (r["id"],))
                     _commit(c)
+                    try:   # AutoPilot: top the ad up from the owner's credit in the background (never delays the receipt)
+                        import net365_adwallet as _aw
+                        _aw.kick(r["user_id"])
+                    except Exception:
+                        pass
                 d = dict(r)
+                try:
+                    if _idn and is_new:
+                        _idn.note_shown(viewer, "web" if surface == "success" else "email", f"boost:{r['id']}", f"u{r['user_id']}", d.get("category"), r["title"])
+                except Exception:
+                    pass
                 return d
         finally:
             c.close()
@@ -1020,6 +1043,38 @@ def init_adcredits(app, db, admin_required, login_required):
     except Exception:
         logger.exception("adserve: init failed; Phase 2 serving only")
 
+    try:
+        from net365_adidentity import init_adidentity
+        init_adidentity(app, db, admin_required, login_required)
+    except ImportError:
+        logger.info("adidentity module not installed; customers cannot choose which adverts they see")
+    except Exception:
+        logger.exception("adidentity: init failed")
+    try:
+        from net365_adwallet import init_adwallet
+        init_adwallet(app, db, admin_required, login_required)
+    except ImportError:
+        logger.info("adwallet module not installed; credits are earn-only")
+    except Exception:
+        logger.exception("adwallet: init failed; credits are earn-only")
+
+    @app.get("/api/adcredits/ledger")
+    @login_required
+    def adcredits_ledger():
+        """Older credit activity, 20 at a time. ?before=<id of the oldest row you have>"""
+        try:
+            before = int(request.args.get("before") or 0)
+        except ValueError:
+            before = 0
+        c = _conn()
+        try:
+            sql = ("SELECT id, kind, views, note, created_at, available_at, expires_at FROM ad_credit_ledger WHERE user_id=? "
+                   + ("AND id < ? " if before else "") + "ORDER BY id DESC LIMIT 21")
+            rows = [dict(r) for r in c.execute(sql, (g.current_user_id, before) if before else (g.current_user_id,)).fetchall()]
+        finally:
+            c.close()
+        return jsonify(success=True, ledger=rows[:20], more=len(rows) > 20)
+
     @app.get("/api/adcredits/me")
     @login_required
     def adcredits_me():
@@ -1028,7 +1083,7 @@ def init_adcredits(app, db, admin_required, login_required):
         c = _conn()
         try:
             led = [dict(r) for r in c.execute(
-                "SELECT kind, views, note, created_at, available_at, expires_at FROM ad_credit_ledger "
+                "SELECT id, kind, views, note, created_at, available_at, expires_at FROM ad_credit_ledger "
                 "WHERE user_id=? ORDER BY id DESC LIMIT 20", (uid,)).fetchall()]
             boosts = [_public_boost(r) for r in c.execute(
                 "SELECT * FROM boost_ads WHERE user_id=? ORDER BY id DESC LIMIT 50", (uid,)).fetchall()]

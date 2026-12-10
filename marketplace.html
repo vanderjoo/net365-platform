@@ -287,6 +287,28 @@ td.y{color:var(--st-live);font-weight:800;} td.n{color:var(--text-tertiary);}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important;}}
 </style>
+<style id="nx-no-wallet">
+/* Wallets are controlled ONLY by the server .env (WALLET_ENABLED / WALLET_TRANSFERS_ENABLED).
+   Hidden by default; the gate script below removes this block when /api/app/config says they are on. */
+#walletFuturistic,#walletPaymentMethodBtn,#homeFundBtn,#walletChip,#homeWalletCard,#view-wallet,#addMoneyModal,#transferModal,
+[data-method="wallet"],[data-provider="wallet"],.wallet-option,.stat-card:has(#statBalance),.nx-wallet-only,.nx-wallet-metric,
+[onclick*="handleAddMoneyClick"],[onclick*="onFundWallet"],[onclick*="showView('wallet')"],[onclick*="payUtilityFromWallet"],
+[onclick*="selectBulkPaymentMethod('wallet'"],.dropdown-item[href*="go=wallet"]{display:none !important}
+.stats-grid,.nx-strip{grid-template-columns:repeat(auto-fit,minmax(150px,1fr)) !important}
+</style>
+<script id="nx-wallet-gate">
+(function(){
+  window.NET365_WALLET_OFF = true; window.NET365_TRANSFERS_ON = false;
+  fetch('/api/app/config', { credentials: 'include' }).then(function(r){ return r.json(); }).then(function(c){
+    if (!c || c.wallet_enabled !== true) { dropOpts(); return; }   /* fail-safe: stay hidden */
+    window.NET365_WALLET_OFF = false; window.NET365_TRANSFERS_ON = c.transfers_enabled === true;
+    var st = document.getElementById('nx-no-wallet'); if (st) st.remove();
+    document.documentElement.classList.add('nx-wallet-on');
+    try { if (typeof updateWalletBalanceDisplay === 'function') updateWalletBalanceDisplay(); } catch (e) {}
+  }).catch(function(){ dropOpts(); });
+  function dropOpts(){ function go(){ [].forEach.call(document.querySelectorAll('option.nx-wallet-only'), function(o){ o.remove(); }); } if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go(); }
+})();
+</script>
 </head>
 <body>
 
@@ -331,6 +353,8 @@ td.y{color:var(--st-live);font-weight:800;} td.n{color:var(--text-tertiary);}
     <button class="tab" role="tab" data-tab="plans"><i class="fas fa-layer-group"></i> Plans</button>
     <button class="tab" role="tab" data-tab="create"><i class="fas fa-wand-magic-sparkles"></i> Campaign studio</button>
     <button class="tab" role="tab" data-tab="campaigns"><i class="fas fa-chart-line"></i> My campaigns <span class="count" id="tabCount">0</span></button>
+    <button class="tab" role="tab" data-tab="credits"><i class="fas fa-coins"></i> Ad credits</button>
+    <button class="tab" role="tab" data-tab="prefs"><i class="fas fa-sliders"></i> Ad preferences</button>
   </div>
 
   <!-- ===================== OVERVIEW ===================== -->
@@ -431,12 +455,21 @@ td.y{color:var(--st-live);font-weight:800;} td.n{color:var(--text-tertiary);}
           <small id="adCharCount">0 / 400 characters</small>
         </div>
         <div class="form-group"><label for="adCtaUrl">Link</label><input type="text" id="adCtaUrl" placeholder="https://..." /></div>
+        <div class="form-group"><label for="adCategory">What kind of advert is this?</label><select id="adCategory"><option value="">Choose a category…</option></select><small>Customers can hide a whole kind of advert, so pick the one that honestly describes what you sell. Admin checks it. Faith and politics adverts only reach customers who opted in.</small></div>
+        <div class="form-group" id="adPicGroup">
+          <label for="adPicture">Full-colour picture <span style="font-weight:400;opacity:.7">(optional)</span></label>
+          <input type="file" id="adPicture" accept="image/png,image/jpeg" />
+          <div class="form-row" style="margin-top:8px"><div class="form-group" style="margin:0"><label for="adPicLang">Language of your advert</label>
+            <select id="adPicLang"><option value="en">English</option><option value="ig">Igbo</option><option value="yo">Yoruba</option><option value="ha">Hausa</option><option value="pcm">Pidgin</option></select></div></div>
+          <small>Shown as a picture on customers' Telegram receipts after Net365 has checked it. PNG or JPG, at least 600 x 200 pixels, under 400 KB. A wide banner or a square works best. Text on the picture should be easy to read on a phone.</small>
+          <img id="adPicPreview" alt="" style="display:none;max-width:100%;max-height:160px;border-radius:12px;margin-top:8px" />
+        </div>
 
         <div id="adTargetingSection">
           <div class="target-title">🎯 Targeting <span>(optional, leave blank to show to everyone)</span></div>
           <div class="form-row">
             <div class="form-group"><label for="adTargetTxType">Only show to customers buying</label>
-              <select id="adTargetTxType"><option value="">Any purchase type</option><option value="airtime">Airtime</option><option value="data">Data</option><option value="utility">Utility bills</option><option value="topup">Wallet top-up</option><option value="giftcard">Gift cards</option></select></div>
+              <select id="adTargetTxType"><option value="">Any purchase type</option><option value="airtime">Airtime</option><option value="data">Data</option><option value="utility">Utility bills</option><option value="topup" class="nx-wallet-only">Wallet top-up</option><option value="giftcard">Gift cards</option></select></div>
             <div class="form-group"><label for="adTargetCustomerType">Customer type</label>
               <select id="adTargetCustomerType"><option value="">New or returning</option><option value="new">New customers only (first transaction)</option><option value="returning">Returning customers only</option></select></div>
           </div>
@@ -504,6 +537,47 @@ td.y{color:var(--st-live);font-weight:800;} td.n{color:var(--text-tertiary);}
     </div>
     <div class="section-head"><div><h2>All campaigns</h2></div></div>
     <div id="myReceiptAdsList"><div class="skel" style="height:90px"></div></div>
+  </section>
+
+  <!-- ===================== AD CREDITS ===================== -->
+  <section class="panel" id="panel-credits" role="tabpanel">
+    <div class="section-head">
+      <div><h2>Your ad credits</h2><p>Ad credit is counted in views. It only pays for adverts: it is not wallet money and cannot be withdrawn.</p></div>
+    </div>
+    <div class="grid g4 mb" id="crBalance"><div class="skel" style="height:90px"></div></div>
+    <div class="grid g2 mb">
+      <div class="card" id="crBuyCard">
+        <h3><i class="fas fa-bag-shopping"></i> Buy ad credit</h3>
+        <p class="sub" id="crBuyInfo">Pay from your Net365 wallet.</p>
+        <div class="form-group"><label for="crBuyNaira">Amount (₦)</label><input type="number" id="crBuyNaira" min="100" step="100" placeholder="e.g. 100" oninput="crBuyPreview()"><small id="crBuyPrev"></small></div>
+        <button class="btn btn-primary-bg" id="crBuyBtn" type="button" onclick="crBuy()"><i class="fas fa-bolt"></i> Buy credit</button>
+      </div>
+      <div class="card" id="crGiftCard">
+        <h3><i class="fas fa-gift"></i> Send credit to someone</h3>
+        <p class="sub" id="crGiftInfo">Send some of your available views to another Net365 user.</p>
+        <div class="form-group"><label for="crGiftEmail">Their Net365 email</label><input type="email" id="crGiftEmail" placeholder="name@example.com"></div>
+        <div class="form-group"><label for="crGiftViews">Views to send</label><input type="number" id="crGiftViews" min="1" step="100" placeholder="e.g. 1000"></div>
+        <button class="btn btn-primary-bg" id="crGiftBtn" type="button" onclick="crGift()"><i class="fas fa-paper-plane"></i> Send credit</button>
+      </div>
+    </div>
+    <div class="card mb" id="crAutoCard">
+      <h3><i class="fas fa-robot"></i> AutoPilot ad</h3>
+      <p class="sub">Save one standing advert. Whenever it runs low, Net365 takes the next views from your credit, so it keeps showing until your credit is finished. Every advert is reviewed before it shows.</p>
+      <div id="crAutoBody"></div>
+    </div>
+    <div class="card">
+      <h3><i class="fas fa-list"></i> Recent credit activity</h3>
+      <div id="crLedger" class="sub">Loading…</div>
+      <div id="crLedgerMore" style="margin-top:10px"></div>
+    </div>
+  </section>
+
+  <!-- ===================== AD PREFERENCES (Net365 Ad Identity) ===================== -->
+  <section class="panel" id="panel-prefs" role="tabpanel">
+    <div class="section-head">
+      <div><h2>Your ad preferences</h2><p>You decide what adverts you see. These choices follow your Net365 account on every channel: web, Telegram, WhatsApp and email. Net365 never guesses your religion or any personal trait; it only uses what you choose here.</p></div>
+    </div>
+    <div id="pfBody"><div class="skel" style="height:120px"></div></div>
   </section>
 </div>
 
@@ -589,18 +663,181 @@ function toggleTheme() {
 /* =========================================================
    TABS
    ========================================================= */
-const TABS = ['overview', 'plans', 'create', 'campaigns'];
+const TABS = ['overview', 'plans', 'create', 'campaigns', 'credits', 'prefs'];
 function goTab(name, push = true) {
   if (!TABS.includes(name)) name = 'overview';
   document.querySelectorAll('.tab').forEach(b => { const on = b.dataset.tab === name; b.classList.toggle('active', on); b.setAttribute('aria-selected', on); });
   document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + name));
   if (push) { try { history.replaceState(null, '', '#' + name); } catch (e) {} }
   if (name === 'overview') { renderCpm(); }
+  if (name === 'credits') { loadCredits(); }
+  if (name === 'prefs') { loadPrefs(); }
   window.scrollTo({ top: Math.min(window.scrollY, 360) < 120 ? 0 : 330, behavior: 'smooth' });
 }
 document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => goTab(b.dataset.tab)));
 document.querySelectorAll('[data-go]').forEach(a => a.addEventListener('click', (e) => { e.preventDefault(); goTab(a.dataset.go); }));
 window.addEventListener('hashchange', () => goTab((location.hash || '').slice(1), false));
+
+
+
+/* =========================================================
+   AD PREFERENCES (Net365 Ad Identity): what the customer chose to see. Saved on the account, used on every channel.
+   ========================================================= */
+let pfCats = [];
+function crCatOptions() { return '<option value="">Choose a category…</option>' + pfCats.map(c => `<option value="${esc(c.slug)}">${esc(c.name)}${c.sensitive ? ' (opt-in only)' : ''}</option>`).join(''); }
+async function loadCategoryOptions() {
+  try { const r = await fetch('/api/adidentity/categories'); const d = await r.json(); if (d.success) { pfCats = d.categories; const el = $('adCategory'); if (el) el.innerHTML = crCatOptions(); } } catch (e) {}
+}
+async function pfSend(path, body) { const d = await crCall(path, body); if (d.success) renderPrefs(d); else showToast(d.error || 'Could not save that.', 'error'); return d; }
+async function loadPrefs() {
+  let d = null; try { const r = await fetch('/api/adidentity/me'); d = await r.json(); } catch (e) {}
+  if (!d || !d.success) { $('pfBody').innerHTML = '<div class="card">Please sign in to choose your ad preferences.</div>'; return; }
+  renderPrefs(d);
+}
+function renderPrefs(d) {
+  const p = d.prefs, chNames = { web: 'Website', telegram: 'Telegram', whatsapp: 'WhatsApp', email: 'Email receipts' };
+  const stateLabel = { allow: 'Show', less: 'Show me fewer', block: 'Hide', off: 'Off', optin: 'Show (opted in)' };
+  const catRows = d.categories.map(c => {
+    const opts = c.sensitive ? [['off', 'Off'], ['optin', 'Show (opt in)']] : [['allow', 'Show'], ['less', 'Show me fewer'], ['block', 'Hide']];
+    return `<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border-color)"><span>${esc(c.name)}${c.sensitive ? ' <small class="sub">(never shown unless you opt in)</small>' : ''}</span>
+      <select onchange="pfSend('/api/adidentity/category', { slug: '${esc(c.slug)}', state: this.value })" style="max-width:190px">${opts.map(o => `<option value="${o[0]}" ${c.state === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>`;
+  }).join('');
+  const advRows = d.advertisers.length ? d.advertisers.map(a => `<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:6px 0"><span>${esc(a.label || 'A business')} <small class="sub">blocked ${esc(String(a.created_at).slice(0, 10))}</small></span><button class="btn btn-ghost" onclick="pfSend('/api/adidentity/unblock', { id: ${Number(a.id)} })">Unblock</button></div>`).join('') : '<p class="sub">You have not blocked any business.</p>';
+  $('pfBody').innerHTML = `
+    <div class="card mb"><h3><i class="fas fa-power-off"></i> All adverts</h3>
+      <p class="sub">${p.off_all ? 'Adverts are paused' + (p.off_until ? ' until ' + esc(String(p.off_until).slice(0, 16)) + ' UTC' : ' until you turn them back on') + '.' : 'Adverts are on.'}</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${p.off_all ? '<button class="btn btn-primary-bg" onclick="pfSend(\'/api/adidentity/prefs\', { off_all: false })">Turn adverts back on</button>'
+        : [1, 7, 30].map(n => `<button class="btn btn-ghost" onclick="pfSend('/api/adidentity/prefs', { off_all: true, days: ${n} })">Pause ${n} day${n > 1 ? 's' : ''}</button>`).join('') + '<button class="btn btn-ghost" onclick="pfSend(\'/api/adidentity/prefs\', { off_all: true, days: 0 })">Pause until I switch back on</button>'}</div></div>
+    <div class="grid g2 mb">
+      <div class="card"><h3><i class="fas fa-tower-broadcast"></i> Where I get adverts</h3>
+        ${Object.keys(chNames).map(ch => `<label style="display:flex;gap:10px;align-items:center;padding:6px 0"><input type="checkbox" style="width:auto" ${p.channels[ch] ? 'checked' : ''} onchange="pfSend('/api/adidentity/prefs', { channels: { ${ch}: this.checked } })"> ${chNames[ch]}</label>`).join('')}
+        <p class="sub">Receipts and payment confirmations are never affected.</p></div>
+      <div class="card"><h3><i class="fas fa-ban"></i> Businesses I blocked</h3>${advRows}
+        <p class="sub" style="margin-top:8px">${d.hidden_ads} single advert${d.hidden_ads === 1 ? '' : 's'} hidden.</p>
+        <button class="btn btn-ghost" onclick="if (confirm('Clear every choice and start again?')) pfSend('/api/adidentity/restore', {})">Restore everything</button></div>
+    </div>
+    <div class="card"><h3><i class="fas fa-layer-group"></i> Kinds of advert</h3><p class="sub">Choose what you want more or less of. Hiding one advert never hides a whole kind.</p>${catRows}</div>`;
+}
+loadCategoryOptions();
+
+/* =========================================================
+   AD CREDITS (buy, send, AutoPilot). Credit is counted in views and is kept apart from the wallet.
+   ========================================================= */
+let crState = null;
+let crRid = { buy: null, gift: null };
+const crNewId = () => { try { return crypto.randomUUID().replace(/-/g, ''); } catch (e) { return 'r' + Date.now() + Math.random().toString(36).slice(2, 10); } };
+async function crCall(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  let d = null; try { d = await r.json(); } catch (e) {}
+  return d || { success: false, error: 'Something went wrong. Please try again.' };
+}
+async function loadCredits() {
+  let d = null;
+  try { const r = await fetch('/api/adwallet/me'); d = await r.json(); } catch (e) {}
+  if (!d || !d.success) {
+    $('crBalance').innerHTML = '<div class="card" style="grid-column:1/-1">Please sign in to see your ad credits.</div>';
+    $('crLedger').textContent = ''; return;
+  }
+  crState = d;
+  const b = d.balance, st = d.settings;
+  const nx = b.next_expiry ? new Date(b.next_expiry).toLocaleDateString() : '—';
+  $('crBalance').innerHTML = [
+    ['Available now', fmt(b.available), 'views you can use'],
+    ['On hold', fmt(b.held), 'ready after the hold period'],
+    ['Used so far', fmt(b.spent), 'views spent on adverts'],
+    ['Next expiry', nx, 'unused earned views expire']
+  ].map(x => `<div class="card"><p class="sub">${esc(x[0])}</p><h3 style="font-size:26px;margin:4px 0">${esc(x[1])}</h3><p class="sub">${esc(x[2])}</p></div>`).join('');
+  if (!d.enabled) { ['crBuyCard', 'crGiftCard', 'crAutoCard'].forEach(i => $(i).style.display = 'none'); }
+  else { ['crBuyCard', 'crGiftCard', 'crAutoCard'].forEach(i => $(i).style.display = ''); }
+  $('crBuyInfo').textContent = st.buy_enabled ? `₦${fmt(st.price_per_view_ngn)} per view${st.bonus_pct ? ` plus ${st.bonus_pct}% bonus views` : ''}. Pay from your Net365 wallet. Between ₦${fmt(st.min_buy_ngn)} and ₦${fmt(st.max_buy_ngn)}.` : 'Buying ad credit is not available yet.';
+  $('crBuyBtn').disabled = !st.buy_enabled; $('crBuyNaira').disabled = !st.buy_enabled;
+  $('crGiftInfo').textContent = st.gift_enabled ? `Send at least ${fmt(st.gift_min_views)} views, up to ${fmt(st.gift_daily_max)} a day. The receiver can use a gift after ${st.gift_delay_hours} hours.` : 'Sending credit is not available yet.';
+  $('crGiftBtn').disabled = !st.gift_enabled;
+  crBuyPreview(); renderAutopilot(d);
+  const names = { earn: 'Earned', release: 'Returned', buy: 'Bought', gift_in: 'Gift received', gift_out: 'Gift sent', promo: 'Bonus', spend: 'Used on an advert', adjust: 'Adjustment', reverse: 'Cancelled (refund)' };
+  crLedgerNames = names; crLedgerRows = d.ledger.slice(); crLedgerMoreFlag = d.ledger.length >= 20; crDrawLedger();
+}
+let crLedgerNames = {}, crLedgerRows = [], crLedgerMoreFlag = false;
+function crDrawLedger() {
+  const names = crLedgerNames;
+  $('crLedger').innerHTML = crLedgerRows.length ? '<div style="display:grid;gap:6px">' + crLedgerRows.map(l =>
+    `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><span>${esc(names[l.kind] || l.kind)}${l.note ? ' · ' + esc(l.note) : ''}</span><span><b style="color:${l.views < 0 ? 'var(--danger,#c93434)' : 'var(--success,#1a9d5a)'}">${l.views > 0 ? '+' : ''}${fmt(l.views)}</b> · ${esc(String(l.created_at).slice(0, 10))}</span></div>`).join('') + '</div>' : 'Nothing yet. Credit appears here when you pay, buy or receive some.';
+  $('crLedgerMore').innerHTML = crLedgerMoreFlag ? '<button class="btn btn-ghost" onclick="crLedgerOlder()">Show older activity</button>' : '';
+}
+async function crLedgerOlder() {
+  const last = crLedgerRows[crLedgerRows.length - 1]; if (!last) return;
+  try {
+    const r = await fetch('/api/adcredits/ledger?before=' + last.id); const d = await r.json();
+    if (d.success) { crLedgerRows = crLedgerRows.concat(d.ledger); crLedgerMoreFlag = !!d.more; crDrawLedger(); }
+  } catch (e) { /* keep what is shown */ }
+}
+function crBuyPreview() {
+  const st = crState && crState.settings; const el = $('crBuyPrev'); if (!st || !el) return;
+  const n = Number($('crBuyNaira').value || 0);
+  const v = Math.floor(Math.floor(n / st.price_per_view_ngn) * (1 + st.bonus_pct / 100));
+  el.textContent = n >= st.min_buy_ngn ? `You will get ${fmt(v)} views.` : '';
+}
+async function crBuy() {
+  const naira = Number($('crBuyNaira').value || 0);
+  if (!naira) { showToast('Enter an amount in naira.', 'error'); return; }
+  crRid.buy = crRid.buy || crNewId();
+  const btn = $('crBuyBtn'); btn.disabled = true;
+  const d = await crCall('/api/adwallet/buy', { naira, request_id: crRid.buy });
+  btn.disabled = false;
+  if (d.success) { crRid.buy = null; $('crBuyNaira').value = ''; showToast(`${fmt(d.views)} views added.`, 'success'); loadCredits(); }
+  else showToast(d.error || 'Could not buy credit.', 'error');
+}
+async function crGift() {
+  const to_email = $('crGiftEmail').value.trim(), views = Number($('crGiftViews').value || 0);
+  if (!to_email || !views) { showToast('Enter their email and the number of views.', 'error'); return; }
+  if (!confirm(`Send ${fmt(views)} views to ${to_email}? Gifts cannot be taken back.`)) return;
+  crRid.gift = crRid.gift || crNewId();
+  const btn = $('crGiftBtn'); btn.disabled = true;
+  const d = await crCall('/api/adwallet/gift', { to_email, views, request_id: crRid.gift });
+  btn.disabled = false;
+  if (d.success) { crRid.gift = null; $('crGiftEmail').value = ''; $('crGiftViews').value = ''; showToast('Credit sent.', 'success'); loadCredits(); }
+  else showToast(d.error || 'Could not send credit.', 'error');
+}
+function renderAutopilot(d) {
+  const ap = d.autopilot, box = $('crAutoBody');
+  if (!d.settings.autopilot_enabled) { box.innerHTML = '<p class="sub">AutoPilot is not available yet.</p>'; return; }
+  if (ap) {
+    const left = ap.views_total - ap.views_used, pct = ap.views_total ? Math.round(ap.views_used / ap.views_total * 100) : 0;
+    const label = { pending: 'Waiting for review', approved: 'Live', paused: 'Paused', completed: 'Out of views. It restarts when you have credit.' }[ap.status] || ap.status;
+    box.innerHTML = `<p><b>${esc(ap.title)}</b> · ${esc(label)}</p>
+      <div style="height:8px;background:var(--border-color);border-radius:8px;overflow:hidden;margin:8px 0"><div style="height:100%;width:${pct}%;background:var(--nx-orange)"></div></div>
+      <p class="sub">${fmt(ap.views_used)} of ${fmt(ap.views_total)} views shown · ${fmt(left)} left in this ad · ${fmt(d.balance.available)} more in your credit</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        ${ap.status === 'approved' ? `<button class="btn btn-ghost" onclick="crAutoAct(${ap.id},'pause')">Pause</button>` : ''}
+        ${ap.status === 'paused' ? `<button class="btn btn-ghost" onclick="crAutoAct(${ap.id},'resume')">Resume</button>` : ''}
+        <button class="btn btn-ghost" onclick="crAutoAct(${ap.id},'cancel')">Stop and return unused views</button></div>`;
+    return;
+  }
+  box.innerHTML = `<div class="form-group"><label>Business name</label><input id="apName" maxlength="60" placeholder="e.g. Ada Fabrics"></div>
+    <div class="form-group"><label>Advert title (5-80 characters)</label><input id="apTitle" maxlength="80" placeholder="e.g. Ankara and lace sale"></div>
+    <div class="form-group"><label>Message (20-240 characters)</label><textarea id="apBody" maxlength="240" placeholder="What should customers see?"></textarea></div>
+    <div class="form-group"><label>Link (https://)</label><input id="apUrl" placeholder="https://"></div>
+    <div class="form-group"><label>Button text</label><input id="apCta" maxlength="24" placeholder="e.g. Shop now"></div>
+    <div class="form-group"><label>City</label><input id="apCity" maxlength="40" placeholder="e.g. Aba"></div>
+    <div class="form-group"><label>Category</label><select id="apCat">${crCatOptions()}</select></div>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-bottom:12px"><input type="checkbox" id="apAck" style="width:auto;margin-top:3px"> My advert follows Nigerian advertising rules.</label>
+    <button class="btn btn-primary-bg" id="apBtn" type="button" onclick="crAutoCreate()"><i class="fas fa-robot"></i> Start AutoPilot</button>
+    <p class="sub" style="margin-top:8px">You need at least ${fmt(20)} available views to start. It starts with what you have now and refills itself.</p>`;
+}
+async function crAutoCreate() {
+  const body = { business_name: $('apName').value.trim(), title: $('apTitle').value.trim(), body: $('apBody').value.trim(), cta_url: $('apUrl').value.trim(),
+                 cta_text: $('apCta').value.trim(), city: $('apCity').value.trim(), compliance_ack: $('apAck').checked };
+  const btn = $('apBtn'); btn.disabled = true;
+  const d = await crCall('/api/adwallet/autopilot', body);
+  btn.disabled = false;
+  if (d.success && $('apCat').value) { try { await crCall('/api/adidentity/set-category', { kind: 'boost', id: d.boost_id, category: $('apCat').value }); } catch (e) {} }
+  if (d.success) { showToast(d.message || 'AutoPilot started.', 'success'); loadCredits(); } else showToast(d.error || 'Could not start AutoPilot.', 'error');
+}
+async function crAutoAct(id, action) {
+  if (action === 'cancel' && !confirm('Stop this advert? Views it has not shown go back to your credit.')) return;
+  const d = await crCall(`/api/adcredits/boost/${id}/${action}`, {});
+  if (d.success) loadCredits(); else showToast(d.error || 'Could not do that.', 'error');
+}
 
 /* =========================================================
    PRICING MATHS (all from live pricing)
@@ -880,7 +1117,7 @@ function renderKpis() {
   const avg = run.length ? Math.round(run.reduce((s, c) => s + deliveredPct(c), 0) / run.length) : 0;
   const clicks = l.reduce((s, c) => s + Number(c.clicks_delivered || 0), 0);
   const k = [
-    { i: 'fa-wallet', n: spend, f: money, lab: 'Total invested', note: `${l.length} campaign${l.length === 1 ? '' : 's'}` },
+    { i: 'fa-coins', n: spend, f: money, lab: 'Total invested', note: `${l.length} campaign${l.length === 1 ? '' : 's'}` },
     { i: 'fa-eye', n: imp, f: (v) => fmt(Math.round(v)), lab: 'Receipt views delivered', note: clicks ? `${fmt(clicks)} clicks` : 'Across all campaigns' },
     { i: 'fa-signal', n: active, f: (v) => String(Math.round(v)), lab: 'Live now', note: active ? 'Showing on receipts' : 'Nothing live right now' },
     { i: 'fa-gauge-high', n: avg, f: (v) => Math.round(v) + '%', lab: 'Average delivery', note: run.length ? 'Live and completed campaigns' : 'No delivery yet' }
@@ -935,15 +1172,54 @@ function renderCampaignList() {
         ${ctr ? `<div><span>CTR</span><b>${ctr}</b></div>` : ''}${perf && c.conversions_delivered ? `<div><span>Conversions</span><b>${fmt(c.conversions_delivered)}</b></div>` : ''}</div></div>
       <div class="camp-ai"><i class="fas fa-wand-magic-sparkles"></i><span>${esc(campaignInsight(c))}</span></div>
       ${c.status === 'rejected' && c.rejection_reason ? `<div class="reason">Reason: ${esc(c.rejection_reason)}</div>` : ''}
-      ${canPause ? `<button class="btn btn-ghost" style="margin-top:12px;font-size:12px;padding:8px 14px" onclick="pauseReceiptAd(${Number(c.id)})"><i class="fas fa-pause"></i> Pause campaign</button>` : ''}</div>`;
+      ${picLineHtml(c)}
+      ${canPause ? `<button class="btn btn-ghost" style="margin-top:12px;font-size:12px;padding:8px 14px" onclick="pauseReceiptAd(${Number(c.id)})"><i class="fas fa-pause"></i> Pause campaign</button>` : ''}
+      ${c.status === 'paused' ? `<button class="btn btn-primary" style="margin-top:12px;font-size:12px;padding:8px 14px" onclick="resumeReceiptAd(${Number(c.id)})"><i class="fas fa-play"></i> Resume campaign</button>` : ''}</div>`;
   }).join('');
 }
+/* ---- picture for Telegram receipts ---- */
+let creatives = {};
+async function loadMyCreatives() {
+  try { const r = await fetch('/api/receipt-ads/creatives'); const d = await r.json(); creatives = (d && d.success && d.creatives) || {}; } catch (e) { creatives = {}; }
+}
+const PIC_TXT = { pending: 'Picture waiting for review', approved: 'Picture approved: shown on Telegram receipts', rejected: 'Picture not approved' };
+function picLineHtml(c) {
+  const p = creatives[String(c.id)], st = p ? p.status : null;
+  const canAdd = ['pending_review', 'approved', 'paused'].includes(c.status);
+  return `<div class="reason" style="background:none;border:1px dashed var(--line,#8884);margin-top:10px"><i class="fas fa-image"></i> ${st ? esc(PIC_TXT[st] || st) : 'No picture yet'}${st === 'rejected' && p.reason ? ': ' + esc(p.reason) : ''}
+    ${canAdd ? ` <label class="btn btn-ghost" style="font-size:12px;padding:6px 12px;margin-left:8px;cursor:pointer">${st ? 'Change picture' : 'Add picture'}<input type="file" accept="image/png,image/jpeg" style="display:none" onchange="uploadCampaignPicture(${Number(c.id)}, this)"></label>` : ''}</div>`;
+}
+function checkPicture(f) {
+  if (!f) return null;
+  if (!/^image\/(png|jpeg)$/.test(f.type)) return 'Please choose a PNG or JPG picture.';
+  if (f.size > 400 * 1024) return 'The picture is too large. Please keep it under 400 KB.';
+  return null;
+}
+async function sendPicture(id, file, lang) {
+  const fd = new FormData(); fd.append('picture', file); fd.append('language', lang || 'en');
+  const res = await fetch(`/api/receipt-ads/campaigns/${id}/creative`, { method: 'POST', body: fd }); return res.json();
+}
+async function uploadCampaignPicture(id, input) {
+  const f = input.files && input.files[0]; if (!f) return;
+  const bad = checkPicture(f); if (bad) { showToast(bad, 'warning'); input.value = ''; return; }
+  try { const d = await sendPicture(id, f, $('adPicLang') ? $('adPicLang').value : 'en');
+    if (d.success) { showToast(d.message || 'Picture received.', 'success'); await loadMyCreatives(); renderCampaignList(); } else showToast(d.error || 'Could not upload the picture.', 'error');
+  } catch (e) { showToast('Network error. Please try again.', 'error'); }
+  input.value = '';
+}
+$('adPicture').addEventListener('change', function () {
+  const f = this.files && this.files[0], img = $('adPicPreview');
+  if (!f) { img.style.display = 'none'; return; }
+  const bad = checkPicture(f); if (bad) { showToast(bad, 'warning'); this.value = ''; img.style.display = 'none'; return; }
+  img.src = URL.createObjectURL(f); img.style.display = 'block';
+});
 async function loadMyReceiptAds() {
   try {
     const res = await fetch('/api/receipt-ads/campaigns'); const data = await res.json();
     campaigns = (data && data.success && Array.isArray(data.campaigns)) ? data.campaigns : [];
   } catch (e) { campaigns = []; $('myReceiptAdsList').innerHTML = '<div class="empty"><i class="fas fa-plug-circle-xmark"></i>Could not load your campaigns right now.</div>'; }
   campaignsLoaded = true;
+  await loadMyCreatives();
   $('tabCount').textContent = campaigns.length;
   renderKpis(); renderStatusViz(); renderTierViz();
   if ($('myReceiptAdsList').querySelector('.skel') || campaigns.length || !$('myReceiptAdsList').querySelector('.empty')) renderCampaignList();
@@ -952,6 +1228,12 @@ async function loadMyReceiptAds() {
 document.querySelectorAll('.view-toggle button').forEach(b => b.addEventListener('click', () => {
   statusView = b.dataset.v; document.querySelectorAll('.view-toggle button').forEach(x => x.classList.toggle('on', x === b)); renderStatusViz();
 }));
+async function resumeReceiptAd(id) {
+  try {
+    const res = await fetch(`/api/receipt-ads/campaigns/${id}/resume`, { method: 'POST' }); const data = await res.json();
+    if (data.success) { showToast('Campaign is live again.', 'info'); loadMyReceiptAds(); } else showToast(data.error || 'Could not resume campaign.', 'error');
+  } catch (e) { showToast('Network error. Please try again.', 'error'); }
+}
 async function pauseReceiptAd(id) {
   try {
     const res = await fetch(`/api/receipt-ads/campaigns/${id}/pause`, { method: 'POST' }); const data = await res.json();
@@ -991,6 +1273,14 @@ async function submitReceiptAdCampaign() {
     const data = await res.json();
     if (data.success) {
       showToast(data.message || 'Campaign submitted for review!', 'success');
+      const catSel = $('adCategory') && $('adCategory').value;
+      if (catSel && data.campaign && data.campaign.id) { try { await crCall('/api/adidentity/set-category', { kind: 'promo', id: data.campaign.id, category: catSel }); } catch (e) {} }
+      const pic = $('adPicture').files && $('adPicture').files[0];
+      if (pic && data.campaign && data.campaign.id) {
+        try { const pd = await sendPicture(data.campaign.id, pic, $('adPicLang').value); showToast(pd.success ? 'Picture received. It will be checked before it is used.' : (pd.error || 'Your campaign was saved, but the picture could not be uploaded. You can add it from My campaigns.'), pd.success ? 'success' : 'warning'); }
+        catch (e) { showToast('Your campaign was saved, but the picture could not be uploaded. You can add it from My campaigns.', 'warning'); }
+        $('adPicture').value = ''; $('adPicPreview').style.display = 'none';
+      }
       ['adTitle','adBody','adCtaText','adCtaUrl','adBudget','adClicks','adTargetTxType','adTargetCustomerType','adTargetMinAmount','adTargetMaxAmount','adTargetHourStart','adTargetHourEnd'].forEach(id => { const el = $(id); if (el) el.value = ''; });
       updateAdCharCount(); updatePreview(); updateEstimate();
       await loadMyReceiptAds(); loadReceiptAdPricing(); goTab('campaigns');
@@ -1011,64 +1301,6 @@ goTab((location.hash || '').slice(1) || 'overview', false);
 loadReceiptAdPricing();
 loadMyReceiptAds();
 </script>
-<script id="net365-sidebar">
-/* Net365 sidebar: the same navigation as the home page, on every page that loads this script. */
-(function(){
-  if (window.__nxSide) return; window.__nxSide = 1;
-  var path = location.pathname.replace(/\/+$/, '') || '/';
-  var ITEMS = [
-    ['/', 'fa-home', 'Home'], ['/?go=transactions', 'fa-exchange-alt', 'Transactions'], ['/?go=wallet', 'fa-wallet', 'Wallet'], ['/scheduler', 'fa-calendar-check', 'Scheduled Payments'],
-    ['/?go=rewards', 'fa-star', 'Rewards'], ['/?go=contacts', 'fa-address-book', 'Contacts'], ['/utilities', 'fa-bolt', 'Utilities'], ['/business', 'fa-briefcase', 'Business'],
-    ['/?go=bulk', 'fa-upload', 'Bulk Recharge'], ['/?go=referrals', 'fa-users', 'Referrals'], ['/?go=settings', 'fa-cog', 'Settings'], ['/?go=help', 'fa-question-circle', 'Help Center'],
-    ['/services', 'fa-toolbox', 'Services'], ['/bots?src=sidebar', 'fa-comments', 'Chat Bots', 'New']
-  ];
-  function active(h){ var b = h.split('?')[0]; if (b === '/') return false; if (b === '/business') return path === '/business' || path === '/ads' || path === '/marketplace'; return b === path; }
-  var css = document.createElement('style');
-  css.textContent = [
-    'body.nx-side-on{padding-left:236px}',
-    '.nx-side{position:fixed;left:0;top:0;bottom:0;width:236px;z-index:90;padding:20px 12px;overflow-y:auto;border-right:1px solid rgba(140,160,210,.14);background:#090e1b;color:#c6d0e3;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:14px}',
-    'body:not(.dark-mode) .nx-side{background:#ffffff;border-right-color:rgba(15,23,42,.09);color:#2f3b52;box-shadow:6px 0 30px rgba(15,23,42,.04)}',
-    '.nx-side *{box-sizing:border-box}',
-    '.nx-logo{display:flex;align-items:center;gap:10px;padding:4px 8px 18px;text-decoration:none;color:inherit;font-weight:800;font-size:19px;letter-spacing:-.03em}',
-    '.nx-logo img{height:38px;width:auto;display:block;object-fit:contain}',
-    '.nx-mark{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#ff3b30,#ff6a1a 55%,#ffb547);display:none;place-items:center;color:#fff;font-size:15px}',
-    '.nx-item{display:flex;align-items:center;gap:12px;padding:10px 12px;margin:1px 0;border-radius:12px;text-decoration:none;color:#8f9cb6;font-weight:500;transition:background .2s,color .2s}',
-    'body:not(.dark-mode) .nx-item{color:#5f6c84}',
-    '.nx-item i{width:18px;text-align:center;font-size:14px}',
-    '.nx-item:hover{background:rgba(143,156,182,.12);color:#f3f6fc}body:not(.dark-mode) .nx-item:hover{background:rgba(15,23,42,.05);color:#0b1020}',
-    '.nx-item.on{color:#f3f6fc;background:linear-gradient(90deg,rgba(255,106,26,.2),transparent);box-shadow:inset 2px 0 0 #ff6a1a}body:not(.dark-mode) .nx-item.on{color:#0b1020}',
-    '.nx-item.on i{color:#ff6a1a}',
-    '.nx-item em{margin-left:auto;font-style:normal;font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;background:linear-gradient(135deg,#ff3b30,#ff6a1a);color:#fff}',
-    '.nx-invite{margin:18px 2px 0;padding:14px;border-radius:16px;border:1px solid rgba(140,160,210,.14);background:rgba(24,32,56,.5);cursor:pointer;position:relative;overflow:hidden}',
-    'body:not(.dark-mode) .nx-invite{background:#f3f5f9;border-color:rgba(15,23,42,.09)}',
-    '.nx-invite h4{font-size:14px;margin:0 0 4px;color:inherit}.nx-invite p{font-size:12px;margin:0 0 10px;opacity:.75}',
-    '.nx-invite button{border:0;border-radius:9px;padding:7px 12px;background:linear-gradient(135deg,#ff3b30,#ff6a1a 55%,#ffb547);color:#fff;font-weight:600;font-size:12px;cursor:pointer}',
-    '.nx-invite .g{position:absolute;right:8px;bottom:2px;font-size:32px;opacity:.5}',
-    '.nx-fab{display:none;position:fixed;left:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:91;width:48px;height:48px;border-radius:50%;border:0;background:linear-gradient(135deg,#ff3b30,#ff6a1a 55%,#ffb547);color:#fff;font-size:18px;box-shadow:0 10px 28px rgba(255,106,26,.45);cursor:pointer}',
-    '.nx-back{display:none}',
-    '@media (max-width:900px){body.nx-side-on{padding-left:0}.nx-side{transform:translateX(-104%);transition:transform .3s ease;width:274px;box-shadow:24px 0 60px rgba(0,0,0,.45)}.nx-side.open{transform:none}.nx-fab{display:block}.nx-back.on{display:block;position:fixed;inset:0;z-index:89;background:rgba(3,5,12,.6)}}',
-    '@media (prefers-reduced-motion:reduce){.nx-side{transition:none}}'
-  ].join('\n');
-  document.head.appendChild(css);
-  function build(){
-    var s = document.createElement('aside'); s.className = 'nx-side'; s.id = 'nxSide'; s.setAttribute('aria-label', 'Main navigation');
-    var h = '<a href="/" class="nx-logo" aria-label="Net365 home"><img src="/static/logo.png" alt="Net365" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'"><span class="nx-mark"><i class="fas fa-bolt"></i></span></a>';
-    ITEMS.forEach(function(it){ h += '<a href="' + it[0] + '" class="nx-item' + (active(it[0]) ? ' on' : '') + '"' + (active(it[0]) ? ' aria-current="page"' : '') + '><i class="fas ' + it[1] + '"></i><span>' + it[2] + '</span>' + (it[3] ? '<em>' + it[3] + '</em>' : '') + '</a>'; });
-    h += '<div class="nx-invite" onclick="location.href=\'/?go=referrals\'"><h4>Invite &amp; Earn</h4><p>Invite friends and earn rewards as they recharge.</p><button type="button" onclick="event.stopPropagation();location.href=\'/?go=referrals\'">Invite now</button><div class="g">🎁</div></div>';
-    s.innerHTML = h;
-    var back = document.createElement('div'); back.className = 'nx-back'; back.id = 'nxBack';
-    var fab = document.createElement('button'); fab.className = 'nx-fab'; fab.type = 'button'; fab.setAttribute('aria-label', 'Open menu'); fab.innerHTML = '<i class="fas fa-bars"></i>';
-    function tog(){ var o = !s.classList.contains('open'); s.classList.toggle('open', o); back.classList.toggle('on', o); }
-    fab.addEventListener('click', tog); back.addEventListener('click', tog);
-    document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && s.classList.contains('open')) tog(); });
-    document.body.appendChild(s); document.body.appendChild(back); document.body.appendChild(fab); document.body.classList.add('nx-side-on');
-  }
-  if (document.body) build(); else document.addEventListener('DOMContentLoaded', build);
-
-/* remember which page the customer started from, so the payment success page can send them back there */
-(function(){ function mark(){ try { var p = location.pathname.replace(/\/+$/, '') || '/'; localStorage.setItem('n365_return', JSON.stringify({ to: p, t: Date.now() })); } catch (e) {} }
-  window.addEventListener('beforeunload', mark); window.addEventListener('pagehide', mark); })();
-})();
-</script>
+<script id="net365-sidebar" src="/static/net365-sidebar.js?v=3" defer></script>
 </body>
 </html>

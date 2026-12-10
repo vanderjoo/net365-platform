@@ -775,6 +775,7 @@
                     <h3><i class="fas fa-chart-pie"></i> Totals (in views)</h3>
                     <div id="acTotals" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;"></div>
                 </div>
+                <div class="panel" id="adWalletPanel">Loading ad wallet...</div>
                 <div class="panel">
                     <h3><i class="fas fa-magnifying-glass"></i> Look up a customer</h3>
                     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
@@ -1498,6 +1499,9 @@
                         <div class="empty-state">Loading pending campaigns...</div>
                     </div>
                 </div>
+
+                <div class="panel" id="chatAdsPanel">Loading picture ads...</div>
+                <div class="panel" id="adIdentityPanel">Loading ad choices...</div>
 
                 <div class="panel">
                     <h3><i class="fas fa-history"></i> Recent Approved / Rejected / Completed</h3>
@@ -2823,6 +2827,7 @@
         const AC_SWITCHES = [
             { k: 'enabled', label: 'Credits enabled', type: 'flag', help: 'Master switch: earning, spending and Boost ads.' },
             { k: 'boost_on_success', label: 'Boost ads on success page', type: 'flag', help: 'Shown in a free slot after paid ads.' },
+            { k: 'show_own_ads', label: 'Show a business its own adverts', type: 'flag', help: 'On: customers who advertise also see their own adverts on the success page and in their emails. Their own views count like any other.' },
             { k: 'boost_on_email', label: 'Boost ads in receipt emails', type: 'flag', help: 'Replaces house promos only; paid campaigns keep priority.' },
             { k: 'paid_on_success', label: 'Paid campaigns on success page', type: 'select', opts: [['off', 'Off (email and receipts only)'], ['sponsored', 'Sponsored only'], ['all', 'All paid tiers']], help: 'Today paid campaigns appear only in emails and receipts.' },
             { k: 'boost_approval', label: 'Boost approval', type: 'select', opts: [['admin', 'Admin reviews every ad'], ['auto', 'Automatic (word filter only)']], help: 'Start with admin review.' },
@@ -2915,7 +2920,52 @@
                     + d.by_product.map(r => '<tr><td style="padding:4px;">' + escapeHtml(r.service + ' / ' + (r.product || '?')) + (r.est ? ' *' : '') + '</td><td style="padding:4px;">' + escapeHtml(r.provider || '') + '</td><td style="padding:4px;text-align:right;">' + n(r.n) + '</td><td style="padding:4px;text-align:right;' + (r.net < 0 ? 'color:#c93434;' : '') + '">' + n(r.net) + '</td><td style="padding:4px;text-align:right;">' + n(r.nomargin) + '</td><td style="padding:4px;text-align:right;">' + n(r.views) + '</td></tr>').join('') + '</tbody></table></div><p style="font-size:11.5px;color:var(--text-secondary);">* estimated commission (no rate row).</p>';
             } catch (e) { box.textContent = 'Could not load'; }
         }
+        const AW_FIELDS = [['price_per_view_ngn', 'Price of one view (₦)'], ['bonus_pct', 'Bonus views on a purchase (%)'], ['min_buy_ngn', 'Smallest purchase (₦)'],
+            ['max_buy_ngn', 'Largest purchase (₦)'], ['bought_expiry_days', 'Bought views last (days)'], ['gift_min_views', 'Smallest gift (views)'],
+            ['gift_daily_max', 'Most one customer can send per day (views)'], ['gift_delay_hours', 'Hours before a gift can be used']];
+        const AW_FLAGS = [['buy_enabled', 'Advertisers can BUY credit with wallet money'], ['gift_enabled', 'Customers can SEND credit to each other'],
+            ['autopilot_enabled', 'AutoPilot ads refill themselves from credit'], ['check_inventory', 'Refuse a purchase bigger than Net365 can show (recommended)']];
+        async function loadAdWallet() {
+            const box = document.getElementById('adWalletPanel'); if (!box) return;
+            let d; try { d = await adminFetch('/api/admin/adwallet/overview'); } catch (e) { d = { success: false, error: e.message }; }
+            if (!d || !d.success) { box.innerHTML = `<h3><i class="fas fa-wallet"></i> Ad wallet</h3><p style="color:#c93434">Not available: ${escapeHtml((d && d.error) || 'install net365_adwallet.py and restart')}</p>`; return; }
+            const s = d.settings, inv = d.inventory;
+            const flags = AW_FLAGS.map(f => `<label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="aw_${f[0]}" ${s[f[0]] === '1' ? 'checked' : ''} style="width:auto"> ${f[1]}</label>`).join('');
+            const nums = AW_FIELDS.map(f => `<label style="display:block;font-size:13px">${f[1]}<input type="number" step="any" id="aw_${f[0]}" value="${escapeHtml(s[f[0]])}" style="width:100%"></label>`).join('');
+            const aps = d.autopilot.map(a => `<tr><td>${a.id}</td><td>${escapeHtml(a.email || '')}</td><td>${escapeHtml(a.title)}</td><td>${escapeHtml(a.status)}</td><td>${a.views_used}/${a.views_total}</td></tr>`).join('');
+            const gifts = d.gifts.map(g => `<tr><td>${escapeHtml(String(g.created_at).slice(0, 16))}</td><td>${escapeHtml(g.from_email || '')}</td><td>${escapeHtml(g.to_email || '')}</td><td>${g.views}</td></tr>`).join('');
+            box.innerHTML = `<h3><i class="fas fa-wallet"></i> Ad wallet: buy, send and AutoPilot</h3>
+                <p style="font-size:13px;margin:6px 0 12px">Everything below is OFF until you switch it on. Credit counts in views, is kept apart from wallet money, and can never be withdrawn. Bought so far: <b>${d.bought_views.toLocaleString()}</b> views in ${d.bought_count} purchases. Sent between customers: <b>${d.gifted_views.toLocaleString()}</b> views in ${d.gifted_count} gifts.</p>
+                <p style="font-size:13px;margin:0 0 12px;opacity:.85">Net365 shows about <b>${inv.daily_forecast}</b> ad views a day, so it can promise about <b>${inv.capacity.toLocaleString()}</b> views in the credit lifetime. Already promised: ${inv.outstanding.toLocaleString()} (balances and ads) plus ${inv.paid_backlog.toLocaleString()} bought by paying campaigns.</p>
+                ${flags}
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:12px 0">${nums}</div>
+                <button class="btn btn-primary" onclick="saveAdWallet()"><i class="fas fa-save"></i> Save ad wallet settings</button> <span id="awMsg" style="font-size:13px;margin-left:8px"></span>
+                <h4 style="margin:18px 0 8px;font-size:14px">Add or remove views for one customer</h4>
+                <div style="display:flex;gap:10px;flex-wrap:wrap"><input id="awUser" placeholder="User id or email" style="flex:1;min-width:200px"><input id="awViews" type="number" placeholder="Views (minus to remove)" style="width:200px"><input id="awNote" placeholder="Reason" style="flex:1;min-width:160px"><button class="btn btn-primary" onclick="grantAdWallet()">Apply</button></div>
+                <h4 style="margin:18px 0 8px;font-size:14px">AutoPilot ads (${d.autopilot.length})</h4>
+                <div style="overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>Ad</th><th>Owner</th><th>Title</th><th>Status</th><th>Views</th></tr></thead><tbody>${aps || '<tr><td colspan="5">None yet.</td></tr>'}</tbody></table></div>
+                <h4 style="margin:18px 0 8px;font-size:14px">Recent gifts</h4>
+                <div style="overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>When (UTC)</th><th>From</th><th>To</th><th>Views</th></tr></thead><tbody>${gifts || '<tr><td colspan="4">None yet.</td></tr>'}</tbody></table></div>`;
+        }
+        async function saveAdWallet() {
+            const body = {};
+            AW_FLAGS.forEach(f => body[f[0]] = document.getElementById('aw_' + f[0]).checked);
+            AW_FIELDS.forEach(f => body[f[0]] = document.getElementById('aw_' + f[0]).value);
+            const m = document.getElementById('awMsg');
+            try { const d = await adminFetch('/api/admin/adwallet/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+                m.style.color = d.success ? '#1a9d5a' : '#c93434'; m.textContent = d.success ? 'Saved.' : (d.error || 'Not saved.'); if (d.success) loadAdWallet();
+            } catch (e) { m.style.color = '#c93434'; m.textContent = e.message; }
+        }
+        async function grantAdWallet() {
+            const user = document.getElementById('awUser').value.trim(), views = Number(document.getElementById('awViews').value), note = document.getElementById('awNote').value.trim();
+            if (!user || !views) { alert('Enter the user and a number of views.'); return; }
+            if (!confirm(`${views > 0 ? 'Add' : 'Remove'} ${Math.abs(views).toLocaleString()} views ${views > 0 ? 'to' : 'from'} ${user}?`)) return;
+            try { const d = await adminFetch('/api/admin/adwallet/grant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user, views, note, request_id: 'a' + Date.now() + Math.random().toString(36).slice(2, 8) }) });
+                alert(d.success ? 'Done. Their available balance is now ' + d.balance.available.toLocaleString() + ' views.' : (d.error || 'Not applied.'));
+            } catch (e) { alert(e.message); }
+        }
         async function loadAdCredits() {
+            loadAdWallet();
             try {
                 const d = await adminFetch('/api/admin/adcredits/overview');
                 if (!d.success) { document.getElementById('acSwitches').innerHTML = '<p style="color:#c93434">' + escapeHtml(d.error || 'Could not load') + '</p>'; return; }
@@ -3055,7 +3105,7 @@
             if (tab === 'companies') { loadCompanies(); loadBotSummary(); }
             if (tab === 'referrals') { loadReferrals(); }
             if (tab === 'bonus') { loadBonusConfig(); loadBonusHistory(); loadSeasonalPromo(); }
-            if (tab === 'ads') { loadPendingAds(); loadModeratedAds(); }
+            if (tab === 'ads') { loadPendingAds(); loadModeratedAds(); loadChatAds(); loadAdIdentity(); }
             if (tab === 'promotions') loadPromotions();
             if (tab === 'brands') loadBrands();
             if (tab === 'sms') loadSmsConfig();
@@ -3557,13 +3607,32 @@
                 const d = await adminFetch('/api/admin/txdir?' + qs); if (qs !== TX.lastQs) return;
                 if (!d.success) { t.innerHTML = `<div class="empty-state" style="padding:30px">${escapeHtml(d.error || 'Could not load')}</div>`; return; }
                 const fresh = TX.seen.size && TX.page === 1 ? d.transactions.filter(r => !TX.seen.has(r.reference)).map(r => r.reference) : [];
-                d.transactions.forEach(r => TX.seen.add(r.reference)); TX.rows = d.transactions; TX.d = d; txRender(fresh);
+                d.transactions.forEach(r => TX.seen.add(r.reference)); TX.rows = d.transactions; TX.d = d; txRender(fresh); txLoadRoutes();
             } catch (e) { t.innerHTML = `<div class="empty-state" style="padding:30px">${escapeHtml(e.message || 'Failed to load')}</div>`; }
+        }
+        function txRouteCell(a, r) {
+            if (!a) return '<span class="ud-dim">-</span>';
+            if (!a.length) return '<span class="ud-dim">' + (['delivered', 'completed', 'fulfilled', 'fulfillment_failed', 'processing', 'pending_fulfillment'].includes(r && r.status) ? 'no record' : '-') + '</span>';
+            return a.map(x => { const bad = /fail|error|timeout|declin/i.test(x.status || '') || x.fault, wait = /pend|process|queue/i.test(x.status || '');
+                return `<span title="${escapeHtml((x.status || '') + (x.message ? ' - ' + x.message : '') + (x.latency_ms ? ' - ' + x.latency_ms + ' ms' : '') + (x.polls ? ' - checked ' + x.polls + 'x' : ''))}" style="display:inline-block;margin-right:4px;padding:1px 7px;border-radius:10px;font-size:11px;text-transform:capitalize;background:${bad ? 'rgba(239,68,68,.18)' : wait ? 'rgba(245,158,11,.2)' : 'rgba(16,185,129,.18)'}">${escapeHtml(x.provider)}${x.latency_ms ? ' ' + (x.latency_ms >= 1000 ? (x.latency_ms / 1000).toFixed(1) + 's' : x.latency_ms + 'ms') : ''}${bad ? ' \u2717' : wait ? ' \u23f3' : ''}</span>`; }).join('');
+        }
+        async function txLoadRoutes() {
+            const refs = (TX.rows || []).map(r => r.reference); if (!refs.length) return;
+            try { const d = await adminFetch('/api/admin/tx-routes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ references: refs }) });
+                if (!d.success) return; TX.routes = Object.assign(TX.routes || {}, d.routes);
+                document.querySelectorAll('[data-route]').forEach(td => { const r = TX.rows.find(x => x.reference === td.getAttribute('data-route')); td.innerHTML = txRouteCell(TX.routes[td.getAttribute('data-route')], r); });
+            } catch (e) { }
+        }
+        async function txRouteSection(ref) {
+            try { const d = await adminFetch('/api/admin/tx-routes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ references: [ref] }) });
+                const a = (d.routes || {})[ref] || [], box = document.getElementById('txRouteBox'); if (!box) return;
+                box.innerHTML = a.length ? a.map((x, i) => `<div style="font-size:12.5px;padding:5px 0;border-bottom:1px solid var(--border-color)"><b style="text-transform:capitalize">${i + 1}. ${escapeHtml(x.provider)}</b> - ${escapeHtml(x.status || '')}${x.latency_ms ? ' - ' + x.latency_ms + ' ms' : ''}${x.polls ? ' - status checked ' + x.polls + ' times' : ''}${x.needs_action ? ' - <b>needs action</b>' : ''}<div class="ud-sub" style="max-width:none;white-space:normal">${escapeHtml(String(x.message || x.code || '').slice(0, 200))}</div></div>`).join('') : '<div class="ud-dim" style="font-size:12.5px">No processor attempt recorded for this order (not yet sent, or an older order).</div>';
+            } catch (e) { }
         }
         function txRender(fresh) {
             const d = TX.d, rows = TX.rows; fresh = fresh || [];
-            let h = '<table class="ud-t"><thead><tr><th>Time</th><th>Reference</th><th>Customer</th><th>What</th><th>Amount</th><th>Status</th><th>Gateway</th><th>Channel</th><th>Paid by</th></tr></thead><tbody>';
-            if (!rows.length) h += '<tr><td colspan="8"><div class="empty-state" style="padding:36px;text-align:center">No payments match these filters.</div></td></tr>';
+            let h = '<table class="ud-t"><thead><tr><th>Time</th><th>Reference</th><th>Customer</th><th>What</th><th>Amount</th><th>Status</th><th>Gateway</th><th>Route</th><th>Channel</th><th>Paid by</th></tr></thead><tbody>';
+            if (!rows.length) h += '<tr><td colspan="10"><div class="empty-state" style="padding:36px;text-align:center">No payments match these filters.</div></td></tr>';
             rows.forEach(r => {
                 h += `<tr class="row ${fresh.includes(r.reference) ? 'tx-new' : ''}" onclick="txOpen('${escapeHtml(r.reference)}')"><td style="white-space:nowrap">${udAgo(r.created_at)}<div class="ud-sub">${escapeHtml(String(r.created_at || '').slice(5, 16))} UTC</div></td>
                 <td><code style="font-size:11px">${escapeHtml(r.reference)}</code></td>
@@ -3572,6 +3641,7 @@
                 <td class="ud-money" style="white-space:nowrap">${escapeHtml(r.currency || 'NGN')} ${Number(r.amount || 0).toLocaleString()}</td>
                 <td><span class="tx-st tx-s-${escapeHtml(r.status || '')}">${escapeHtml(String(r.status || '').replace(/_/g, ' '))}</span></td>
                 <td style="text-transform:capitalize">${escapeHtml(r.gateway || '-')}</td>
+                <td data-route="${escapeHtml(r.reference)}" style="white-space:nowrap">${txRouteCell((TX.routes || {})[r.reference], r)}</td>
                 <td><span class="tx-pill" style="background:${txChCol(r.channel)}">${escapeHtml(txChName(r.channel))}</span></td>
                 <td class="ud-sub" style="text-transform:capitalize">${escapeHtml(r.pay_type || '-')}</td></tr>`;
             });
@@ -3606,11 +3676,12 @@
                     <div style="margin-top:12px;display:flex;gap:6px;flex-wrap:wrap">${t.status === 'fulfillment_failed' ? `<button class="btn btn-sm btn-warning" onclick="retryFulfillment('${escapeHtml(t.reference)}')">↻ Retry fulfillment</button>` : ''}<button class="btn btn-sm btn-outline" onclick="viewTransaction('${escapeHtml(t.reference)}')">Raw details</button>${t.user_id ? `<button class="btn btn-sm btn-outline" onclick="txClose();txOpenUser(${t.user_id})">Open customer</button>` : ''}</div></div>
                 <div class="ud-sec"><h4>Summary</h4><div class="ud-grid">${fact('When', local ? escapeHtml(local.toLocaleString()) + `<div class="ud-sub">${udAgo(t.created_at)}</div>` : '-')}${fact('Customer', t.guest ? 'Guest' : escapeHtml(t.customer_name || 'User #' + t.user_id) + `<div class="ud-sub">${escapeHtml(t.customer_email || '')}</div>`)}${fact('Service', escapeHtml((t.tx_type || '').replace(/_/g, ' ')) + (t.network ? `<div class="ud-sub">${escapeHtml(t.network)}</div>` : ''))}${fact('Gateway', escapeHtml(t.gateway || '-'))}${fact('Paid by', escapeHtml(t.pay_type || 'not recorded'))}${fact('Sales channel', escapeHtml(txChName(t.channel)) + (t.device ? `<div class="ud-sub">${escapeHtml(t.device)}${t.origin_country ? ' · ' + escapeHtml(t.origin_country) : ''}</div>` : ''))}${t.service_amount ? fact('Service amount', '₦' + Number(t.service_amount).toLocaleString()) : ''}${t.fee_amount ? fact('Fee', '₦' + Number(t.fee_amount).toLocaleString()) : ''}${t.recipient_masked ? fact('Recipient', escapeHtml(t.recipient_masked)) : ''}</div>
                     ${t.error || t.error_message || t.failure_reason ? `<div class="ud-insight" style="background:rgba(239,68,68,.1);border-color:rgba(239,68,68,.4)">⚠️ ${escapeHtml(t.error || t.error_message || t.failure_reason)}</div>` : ''}</div>
+                <div class="ud-sec"><h4>Route (processors tried)</h4><div id="txRouteBox"><div class="ud-dim" style="font-size:12.5px">Loading...</div></div></div>
                 ${(d.events || []).length ? `<div class="ud-sec"><h4>Timeline</h4>${d.events.map(e => `<div style="font-size:12.5px;padding:4px 0"><span class="ud-dim">${udAgo(e.created_at)}</span> · ${escapeHtml(String(e.event_type).replace(/_/g, ' '))} <span class="ud-dim">${escapeHtml(String(e.details || '').slice(0, 90))}</span></div>`).join('')}</div>` : ''}
                 ${(d.ledger || []).length ? `<div class="ud-sec"><h4>Wallet movements</h4>${d.ledger.map(l => `<div style="font-size:12.5px;padding:3px 0">${escapeHtml(l.type || l.tx_type || '')} · ${escapeHtml(l.currency || 'NGN')} ${Number(l.amount || 0).toLocaleString()} <span class="ud-dim">${escapeHtml(l.description || '')}</span></div>`).join('')}</div>` : ''}
                 ${Object.keys(t.payload || {}).length ? `<div class="ud-sec"><h4>Details recorded (private fields hidden)</h4><div class="ud-sub" style="max-width:none;white-space:normal;line-height:1.9">${Object.entries(t.payload).slice(0, 24).map(([k, v]) => `<span class="ud-dim">${escapeHtml(k.replace(/_/g, ' '))}:</span> ${escapeHtml(String(v).slice(0, 60))}`).join(' · ')}</div></div>` : ''}
                 ${(d.related || []).length ? `<div class="ud-sec"><h4>Same customer, other payments</h4>${d.related.map(r => `<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:5px 0;cursor:pointer" onclick="txOpen('${escapeHtml(r.reference)}')"><span>${escapeHtml(r.description || '')} <span class="ud-dim">${udAgo(r.created_at)}</span></span><span class="ud-money">${escapeHtml(r.currency || 'NGN')} ${Number(r.amount || 0).toLocaleString()} <span class="tx-st tx-s-${escapeHtml(r.status || '')}">${escapeHtml(String(r.status || '').replace(/_/g, ' '))}</span></span></div>`).join('')}</div>` : ''}`;
-            } catch (e) { dr.innerHTML = `<div class="ud-sec"><button class="btn btn-sm" onclick="txClose()">✕ Close</button><p style="margin-top:12px">${escapeHtml(e.message || 'Could not load this payment')}</p></div>`; }
+            txRouteSection(ref); } catch (e) { dr.innerHTML = `<div class="ud-sec"><button class="btn btn-sm" onclick="txClose()">✕ Close</button><p style="margin-top:12px">${escapeHtml(e.message || 'Could not load this payment')}</p></div>`; }
         }
         function showTxSub(w) {
             txEl('txSubCenter').style.display = w === 'center' ? '' : 'none'; txEl('txSubClassic').style.display = w === 'classic' ? '' : 'none';
@@ -5625,6 +5696,177 @@ Completed: ${r.completed_at ? formatDate(r.completed_at) : 'N/A'}
             } catch (e) {}
         }
 
+        async function loadAdIdentity() {
+            const box = document.getElementById('adIdentityPanel'); if (!box) return;
+            let d; try { d = await adminFetch('/api/admin/adidentity/overview'); } catch (e) { d = { success: false, error: e.message }; }
+            if (!d || !d.success) { box.innerHTML = `<h3><i class="fas fa-sliders"></i> Customer ad choices</h3><p style="color:#c93434">Not available: ${escapeHtml((d && d.error) || 'install net365_adidentity.py and restart')}</p>`; return; }
+            const a = d.actions, nm = {}; d.categories.forEach(c => nm[c.slug] = c.name);
+            const cat = d.by_category.map(c => `<tr><td>${escapeHtml(nm[c.category] || c.category)}</td><td>${c.shown}</td><td>${c.hides}</td><td>${c.rate === null ? '-' : c.rate + '%'}</td></tr>`).join('');
+            const adv = d.advertisers.map(x => `<tr><td>${escapeHtml(x.label || x.advertiser)}</td><td>${x.hides}</td><td>${x.customers}</td></tr>`).join('');
+            const rep = d.reports.map(r => `<tr><td>${escapeHtml(r.ad_ref)}</td><td>${escapeHtml(r.label || '')}</td><td>${escapeHtml(r.reason || '')}</td><td>${escapeHtml(r.status)}</td><td>${r.status === 'open' ? `<button class="btn btn-primary" onclick="adIdReport(${r.id},'reviewed')">Reviewed</button> <button class="btn" onclick="adIdReport(${r.id},'dismissed')">Dismiss</button>` : ''}</td></tr>`).join('');
+            const opts = d.categories.map(c => `<option value="${escapeHtml(c.slug)}">${escapeHtml(c.name)}</option>`).join('');
+            box.innerHTML = `<h3><i class="fas fa-sliders"></i> Customer ad choices (last ${d.days} days)</h3>
+                <p style="font-size:13px;margin:6px 0 12px">Customers choose what they see and you cannot override it. You see totals only, never who. Adverts shown: <b>${d.shown}</b>. Hidden, muted or reported: <b>${d.hides}</b>${d.rejection_rate === null ? '' : ` (${d.rejection_rate}% of adverts shown)`}. Customers with all adverts paused now: <b>${d.paused_now}</b>. Switched off by channel: web ${d.channel_off.web}, Telegram ${d.channel_off.telegram}, WhatsApp ${d.channel_off.whatsapp}, email ${d.channel_off.email}.</p>
+                <p style="font-size:13px;margin:0 0 10px">Hide one advert: ${a.hide} · Mute a business: ${a.mute_advertiser} · Mute a kind: ${a.mute_category} · Show fewer: ${a.less} · Reported: ${a.report} · Paused everything: ${a.pause_all}</p>
+                <div style="overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>Category</th><th>Shown</th><th>Hidden</th><th>Rate</th></tr></thead><tbody>${cat || '<tr><td colspan="4">No activity yet.</td></tr>'}</tbody></table></div>
+                <h4 style="margin:14px 0 6px;font-size:14px">Businesses customers hid most</h4>
+                <div style="overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>Advert</th><th>Hides</th><th>Customers</th></tr></thead><tbody>${adv || '<tr><td colspan="3">None yet.</td></tr>'}</tbody></table></div>
+                <h4 style="margin:14px 0 6px;font-size:14px">Reports waiting for review</h4>
+                <div style="overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>Advert</th><th>Title</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody>${rep || '<tr><td colspan="5">No reports.</td></tr>'}</tbody></table></div>
+                <h4 style="margin:14px 0 6px;font-size:14px">Customer asked to get adverts back</h4>
+                <p style="font-size:12px;margin:0 0 8px;opacity:.8">Use only when the customer asks you. It ends their pauses and channel switches. Businesses and kinds they blocked stay blocked. It is logged.</p>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px"><input id="aiResUser" placeholder="User id or email" style="flex:1;min-width:200px"><input id="aiResWhy" placeholder="Why (e.g. customer asked on WhatsApp)" style="flex:1;min-width:220px"><button class="btn btn-primary" onclick="adIdResume()">Switch adverts back on</button></div>
+                <h4 style="margin:14px 0 6px;font-size:14px">Set an advert's category (${d.uncategorised_live} live adverts have none)</h4>
+                <p style="font-size:12px;margin:0 0 8px;opacity:.8">Check that faith and politics adverts are filed under their own category, so they only reach customers who opted in.</p>
+                <div style="display:flex;gap:10px;flex-wrap:wrap"><select id="aiKind"><option value="promo">Paid campaign</option><option value="boost">Boost / AutoPilot</option><option value="house">Net365 success-page advert</option></select><input id="aiId" type="number" placeholder="Advert number" style="width:150px"><select id="aiCat">${opts}</select><button class="btn btn-primary" onclick="adIdSetCat()">Save category</button></div>`;
+        }
+        async function adIdResume() {
+            const user = document.getElementById('aiResUser').value.trim(), reason = document.getElementById('aiResWhy').value.trim();
+            if (!user || !reason) { alert('Enter the user and the reason.'); return; }
+            try { const d = await adminFetch('/api/admin/adidentity/resume-user', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user, reason }) }); alert(d.success ? 'Adverts are back on for that customer.' : (d.error || 'Not applied.')); } catch (e) { alert(e.message); }
+        }
+        async function adIdReport(id, status) {
+            try { const d = await adminFetch('/api/admin/adidentity/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, status }) }); if (d.success) loadAdIdentity(); } catch (e) { alert(e.message); }
+        }
+        async function adIdSetCat() {
+            const kind = document.getElementById('aiKind').value, id = Number(document.getElementById('aiId').value), category = document.getElementById('aiCat').value;
+            if (!id) { alert('Enter the advert number.'); return; }
+            try { const d = await adminFetch('/api/admin/adidentity/set-category', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id, category }) }); alert(d.success ? 'Saved.' : (d.error || 'Not saved.')); if (d.success) loadAdIdentity(); } catch (e) { alert(e.message); }
+        }
+        async function loadChatAds() {
+            const box = document.getElementById('chatAdsPanel'); if (!box) return;
+            let d;
+            try { d = await adminFetch('/api/admin/chatads'); } catch (e) { d = { success: false, error: e.message }; }
+            if (!d || !d.success) { box.innerHTML = `<span style="color:#c93434">Could not load picture ads: ${escapeHtml((d && d.error) || 'check that net365_chatads.py is on the server')}</span>`; return; }
+            const on = d.settings.telegram_images === '1', r = d.ready;
+            const chk = (ok, t) => `<span style="color:${ok ? '#16a34a' : '#c93434'}">${ok ? '&#10003;' : '&#10007;'} ${t}</span>`;
+            const cards = d.pending.map(p => `<div style="border:1px solid var(--border,#334);border-radius:12px;padding:12px;max-width:420px">
+                <img src="${escapeHtml(p.url)}" alt="Advert picture" style="width:100%;border-radius:10px;display:block;margin-bottom:8px">
+                <div><b>${escapeHtml(p.title || 'Campaign #' + p.promo_id)}</b> <span style="font-size:12px;opacity:.75">#${p.promo_id} · ${escapeHtml(p.language_name)} · ${p.width}x${p.height}</span></div>
+                <div style="font-size:13px;margin:4px 0">${escapeHtml(p.body || '')}</div>
+                <div style="font-size:12px;margin-bottom:8px">Button: <b>${escapeHtml(p.cta_text || 'Learn more')}</b> &rarr; ${escapeHtml(p.cta_url || '(no link)')}</div>
+                <div style="font-size:12px;opacity:.8;margin-bottom:8px">Check: not misleading, no gift cards, virtual numbers or donation drives, no promise of money, language and spelling correct, advertiser has the right to use the picture.</div>
+                <button class="btn btn-sm btn-success" onclick="chatAdReview(${p.id},'approve')">Approve</button>
+                <button class="btn btn-sm btn-danger" onclick="chatAdReview(${p.id},'reject')">Reject</button>
+                <button class="btn btn-sm btn-info" onclick="chatAdReview(${p.id},'preview')">Send preview to my Telegram</button></div>`).join('');
+            box.innerHTML = `<h3><i class="fas fa-image"></i> Picture ads for Telegram <span class="badge-count">${d.pending.length}</span></h3>
+                <p style="font-size:13px;margin:6px 0 10px">Advertisers can add one full-colour picture to a paid receipt campaign. You approve each picture here. When the switch below is ON, the Telegram bot sends the receipt first, then an approved picture as a second message with a tracked button. Customers who muted adverts never get one.</p>
+                <div style="border:2px solid ${on ? '#d97706' : '#cbd5e1'};border-radius:10px;padding:10px;margin-bottom:12px">
+                    <b>Telegram picture ads: ${on ? 'ON' : 'OFF'}</b> &middot; sent today ${d.sent_today} &middot; total ${d.sent_total} &middot; clicks ${d.clicks_total} &middot; approved pictures ${d.approved}
+                    <div style="font-size:12px;margin:6px 0">${chk(r.public_url, 'NET365_PUBLIC_URL set (https)')} &nbsp; ${chk(r.pillow, 'Pillow installed')} &nbsp; ${chk(r.telegram_token, 'Telegram token')} &nbsp; ${chk(r.preview_chats > 0, 'Preview chat set (PROVIDER_ALERT_CHAT_IDS)')}</div>
+                    <div class="filters">Max picture ads per customer per day <input id="caCap" type="number" min="0" max="1000000" value="${escapeHtml(d.settings.daily_cap)}" style="width:70px">
+                    <button class="btn btn-sm btn-primary" onclick="chatAdSettings({daily_cap: document.getElementById('caCap').value})">Save</button>
+                    <button class="btn btn-sm btn-info" onclick="document.getElementById('caCap').value=1000000; chatAdSettings({daily_cap: 1000000})" title="For testing: sets the limit to 1,000,000">No limit (testing)</button>
+                    &nbsp; Show a picture on every <input id="caEvery" type="number" min="1" max="20" value="${escapeHtml(d.settings.picture_every_n || '1')}" style="width:60px"> recharge (1 = every recharge, 3 = every third)
+                    <button class="btn btn-sm btn-primary" onclick="chatAdSettings({picture_every_n: document.getElementById('caEvery').value})">Save</button>
+                    ${on ? '<button class="btn btn-sm btn-danger" onclick="chatAdSettings({telegram_images:\'0\'})">Switch OFF</button>' : '<button class="btn btn-sm btn-danger" onclick="chatAdOn()">Switch ON</button>'}</div></div>
+                <div style="display:flex;gap:14px;flex-wrap:wrap">${cards || '<div class="empty-state">No pictures waiting for review.</div>'}</div>
+                <div id="adEdits" style="margin-top:18px"></div>
+                <div id="adPrices" style="margin-top:18px"></div>
+                <div id="adWhere" style="margin-top:18px"></div>
+                <div id="chatMutes" style="margin-top:18px"></div>`;
+            loadAdEdits();
+            loadAdPrices();
+            loadAdWhere(7);
+            loadChatMutes();
+        }
+        async function loadAdEdits() {
+            const box = document.getElementById('adEdits'); if (!box) return;
+            let d; try { d = await adminFetch('/api/admin/campaign-edits'); } catch (e) { d = { success: false, error: e.message }; }
+            if (!d || !d.success) { box.innerHTML = `<span style="color:#c93434">Could not load edits: ${escapeHtml((d && d.error) || 'update net365_chatads.py')}</span>`; return; }
+            const names = { title: 'Title', body: 'Message', cta_text: 'Button text', cta_url: 'Link', target_tx_type: 'Purchase type', target_customer_type: 'Customer type', target_min_amount: 'Smallest amount', target_max_amount: 'Largest amount', target_hour_start: 'From hour', target_hour_end: 'To hour' };
+            const show = (x) => x === null || x === undefined || x === '' ? '<i>empty</i>' : escapeHtml(String(x));
+            box.innerHTML = `<h3><i class="fas fa-pen-to-square"></i> Campaign changes waiting for approval (${d.edits.length})</h3>` + (d.edits.length ? d.edits.map(e => `
+                <div class="ad-campaign-item"><div class="ad-title">Campaign #${e.promo_id} <span class="badge badge-warning">${escapeHtml(e.tier || '')}</span></div>
+                <table style="width:100%;font-size:13px"><tr><th align="left">Field</th><th align="left">Now</th><th align="left">Proposed</th></tr>
+                ${e.changes.map(c => `<tr><td>${escapeHtml(names[c.field] || c.field)}</td><td>${show(c.old)}</td><td><b>${show(c.new)}</b></td></tr>`).join('')}</table>
+                <div style="margin-top:8px;display:flex;gap:8px"><button class="btn btn-sm btn-success" onclick="adDecideEdit(${e.id}, true)">Approve and resume</button>
+                <button class="btn btn-sm btn-danger" onclick="adDecideEdit(${e.id}, false)">Reject</button></div></div>`).join('') : '<p style="font-size:13px">Nothing waiting.</p>');
+        }
+        async function adDecideEdit(id, approve) {
+            let reason = '';
+            if (!approve) { reason = prompt('Reason for the advertiser (shown to them):') || ''; if (reason.trim().length < 3) { alert('Please give a short reason.'); return; } }
+            try {
+                const d = await adminFetch('/api/admin/campaign-edits/' + id + '/decide', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approve, reason }) });
+                if (d.success) { loadAdEdits(); loadModeratedAds(); } else alert(d.error || 'Could not save the decision');
+            } catch (e) { alert('Network error. Please try again.'); }
+        }
+        async function loadAdWhere(days) {
+            const box = document.getElementById('adWhere'); if (!box) return;
+            let d; try { d = await adminFetch('/api/admin/chatads/where?days=' + days); } catch (e) { d = { success: false, error: e.message }; }
+            if (!d || !d.success) { box.innerHTML = `<span style="color:#c93434">Could not load: ${escapeHtml((d && d.error) || 'update net365_chatads.py')}</span>`; return; }
+            const names = { telegram: 'Telegram chat', web: 'Payment success page', whatsapp: 'WhatsApp chat' };
+            const sn = { web: 'Web / mobile site', telegram: 'Telegram bot', whatsapp: 'WhatsApp bot' };
+            const byAd = {}; d.ads.forEach(r => { (byAd[r.promo_id] = byAd[r.promo_id] || { t: r.title, c: {} }).c[r.channel] = r.n; });
+            const adRows = Object.keys(byAd).map(id => `<tr><td>#${id} ${escapeHtml(byAd[id].t || '')}</td><td>${byAd[id].c.telegram || 0}</td><td>${byAd[id].c.web || 0}</td></tr>`).join('') || '<tr><td colspan="3">No picture adverts shown in this period.</td></tr>';
+            const txRows = d.transactions.map(r => `<tr><td>${escapeHtml(sn[r.source] || r.source)}</td><td>${r.n}</td><td>${r.ok}</td><td>₦${Number(r.amount).toLocaleString()}</td></tr>`).join('') || '<tr><td colspan="4">No transactions.</td></tr>';
+            const rec = d.recent.map(r => `<tr><td style="font-family:monospace;font-size:11px">${escapeHtml(r.reference)}</td><td>${escapeHtml(r.tx_type)}</td><td>₦${Number(r.amount).toLocaleString()}</td><td>${escapeHtml(r.status)}</td><td>${escapeHtml(sn[r.source] || r.source)}</td></tr>`).join('');
+            box.innerHTML = `<h3><i class="fas fa-location-crosshairs"></i> Where adverts were seen and where purchases came from</h3>
+                <p style="font-size:13px;margin:6px 0">Last <select onchange="loadAdWhere(this.value)">${[1,7,30,90].map(x => `<option value="${x}" ${x == d.days ? 'selected' : ''}>${x} day${x > 1 ? 's' : ''}</option>`).join('')}</select>.
+                Picture adverts are counted per place. Purchases are grouped by where they started. The mobile site is counted with the web, and a purchase made through a partner API is not told apart yet.</p>
+                <table style="width:100%;font-size:13px"><tr><th align="left">Picture advert</th><th align="left">${names.telegram}</th><th align="left">${names.web}</th></tr>${adRows}</table>
+                <table style="width:100%;font-size:13px;margin-top:12px"><tr><th align="left">Purchases started from</th><th align="left">Count</th><th align="left">Completed</th><th align="left">Value</th></tr>${txRows}</table>
+                <details style="margin-top:10px"><summary>Latest 25 transactions and their source</summary><table style="width:100%;font-size:12px"><tr><th align="left">Reference</th><th align="left">Type</th><th align="left">Amount</th><th align="left">Status</th><th align="left">From</th></tr>${rec}</table></details>`;
+        }
+        async function loadAdPrices() {
+            const box = document.getElementById('adPrices'); if (!box) return;
+            let d; try { d = await adminFetch('/api/admin/adprices'); } catch (e) { d = { success: false, error: e.message }; }
+            if (!d || !d.success) { box.innerHTML = `<span style="color:#c93434">Could not load prices: ${escapeHtml((d && d.error) || 'update net365_chatads.py')}</span>`; return; }
+            const f = (k) => `<label style="display:block;font-size:13px;margin:6px 0">${escapeHtml(d.labels[k])} <input id="ap_${k}" type="number" min="1" value="${escapeHtml(d.current[k])}" style="width:130px"> <span style="opacity:.65">built-in: ${Number(d.built_in[k]).toLocaleString()}</span></label>`;
+            box.innerHTML = `<h3><i class="fas fa-tags"></i> Campaign prices</h3>
+                <p style="font-size:13px;margin:6px 0 10px">What an advertiser pays for a package and how many views it buys. New campaigns use these numbers straight away. Campaigns already bought keep the price they paid. Leave a box empty to go back to the built-in number.</p>
+                ${f('price_basic')}${f('impr_basic')}${f('price_dominant')}${f('impr_dominant')}
+                <button class="btn btn-sm btn-primary" onclick="saveAdPrices()">Save prices</button> <span id="apMsg" style="font-size:12px"></span>`;
+        }
+        async function saveAdPrices() {
+            const body = {}; ['price_basic', 'impr_basic', 'price_dominant', 'impr_dominant'].forEach(k => body[k] = document.getElementById('ap_' + k).value);
+            try {
+                const d = await adminFetch('/api/admin/adprices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+                document.getElementById('apMsg').textContent = d.success ? 'Saved.' : (d.error || 'Could not save');
+            } catch (e) { document.getElementById('apMsg').textContent = 'Network error'; }
+        }
+        function muteLeft(until, now) {
+            if (!until) return 'until they turn adverts back on';
+            const ms = new Date(until.replace(' ', 'T') + 'Z') - new Date(now.replace(' ', 'T') + 'Z');
+            if (ms <= 0) return 'ended';
+            const h = Math.round(ms / 3600000);
+            return h < 48 ? h + ' hour' + (h === 1 ? '' : 's') + ' left' : Math.round(h / 24) + ' days left';
+        }
+        async function loadChatMutes() {
+            const box = document.getElementById('chatMutes'); if (!box) return;
+            let d;
+            try { d = await adminFetch('/api/admin/chatads/mutes'); } catch (e) { d = { success: false, error: e.message }; }
+            if (!d || !d.success) { box.innerHTML = `<span style="color:#c93434">Could not load muted customers: ${escapeHtml((d && d.error) || 'update net365_chatads.py')}</span>`; return; }
+            const when = t => t ? escapeHtml(String(t).slice(0, 16)) + ' UTC' : 'before tracking started';
+            const cur = d.current.map(c => `<tr><td>${escapeHtml(c.name)}<div style="font-size:11px;opacity:.7">${escapeHtml(c.email)}</div></td><td>${escapeHtml(c.channel)}</td><td>${when(c.muted_at)}</td><td>${escapeHtml(muteLeft(c.until, d.now))}</td></tr>`).join('');
+            const his = d.history.map(h => `<tr><td>${escapeHtml(h.name)}</td><td>${escapeHtml(h.channel || '')}</td><td>${when(h.muted_at)}</td><td>${h.days ? h.days + ' day' + (h.days === 1 ? '' : 's') : 'until turned on'}</td><td>${when(h.ended_at)}</td><td>${escapeHtml(h.ended_by || '')}</td></tr>`).join('');
+            box.innerHTML = `<h3><i class="fas fa-bell-slash"></i> Customers who muted adverts <span class="badge-count">${d.current.length}</span></h3>
+                <p style="font-size:13px;margin:6px 0 10px">${d.timed} paused for a set time, ${d.forever} until they switch adverts back on. Customers type <b>mute ads</b> in the bot to choose 1, 7 or 30 days, or <b>stop ads</b> to stop until they send <b>start ads</b>. A timed mute ends by itself.</p>
+                <div style="overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>Customer</th><th>Chat</th><th>Muted since</th><th>For how long</th></tr></thead><tbody>${cur || '<tr><td colspan="4">Nobody has muted adverts.</td></tr>'}</tbody></table></div>
+                <details style="margin-top:10px"><summary style="cursor:pointer">Recently switched back on (${d.history.length})</summary>
+                <div style="overflow:auto"><table class="data-table" style="width:100%;font-size:13px"><thead><tr><th>Customer</th><th>Chat</th><th>Muted</th><th>Length</th><th>Back on</th><th>How</th></tr></thead><tbody>${his || '<tr><td colspan="6">None yet.</td></tr>'}</tbody></table></div></details>`;
+        }
+        async function caPost(path, body) {
+            return adminFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        }
+        async function chatAdSettings(body) {
+            try { const d = await caPost('/api/admin/chatads/settings', body); if (!d.success) throw new Error(d.error); showToast('Saved', 'success'); loadChatAds(); }
+            catch (e) { showToast(e.message || 'Could not save', 'error'); }
+        }
+        function chatAdOn() {
+            if (!confirm('Turn ON picture ads? Approved pictures will be sent to customers on Telegram after their receipt, and each one counts as a delivered impression for the advertiser.')) return;
+            chatAdSettings({ telegram_images: '1' });
+        }
+        async function chatAdReview(id, action) {
+            let reason = '';
+            if (action === 'reject') { reason = prompt('Why is this picture rejected? The advertiser will see this.'); if (!reason) return; }
+            try {
+                const d = await caPost('/api/admin/chatads/review', { id, action, reason });
+                if (!d.success) throw new Error(d.error || d.message);
+                showToast(action === 'preview' ? 'Preview sent to your Telegram' : (action === 'approve' ? 'Approved' : 'Rejected'), 'success');
+                if (action !== 'preview') loadChatAds();
+            } catch (e) { showToast(e.message || 'Could not complete', 'error'); }
+        }
         async function loadPendingAds() {
             const container = document.getElementById('pendingAdsContainer');
             try {
@@ -5745,6 +5987,13 @@ Completed: ${r.completed_at ? formatDate(r.completed_at) : 'N/A'}
         // ============================================
         // MODERATED ADS
         // ============================================
+        async function adminCampaignAct(id, act) {
+            if (!confirm((act === 'resume' ? 'Resume' : 'Pause') + ' campaign #' + id + '?')) return;
+            try {
+                const d = await adminFetch('/api/admin/receipt-ads/' + id + '/' + act, { method: 'POST' });
+                if (d.success) { loadModeratedAds(); } else alert(d.error || 'Could not change the campaign');
+            } catch (e) { alert('Network error. Please try again.'); }
+        }
         async function loadModeratedAds() {
             const container = document.getElementById('moderatedAdsContainer');
             try {
@@ -5753,7 +6002,7 @@ Completed: ${r.completed_at ? formatDate(r.completed_at) : 'N/A'}
                     container.innerHTML = '<div class="empty-state">No moderated campaigns yet.</div>';
                     return;
                 }
-                const filtered = data.campaigns.filter(c => c.status === 'approved' || c.status === 'rejected' || c.status === 'completed' || c.status === 'paused');
+                const filtered = data.campaigns.filter(c => c.status === 'approved' || c.status === 'rejected' || c.status === 'completed' || c.status === 'paused').sort((x, y) => (y.status === 'paused') - (x.status === 'paused'));
                 if (filtered.length === 0) {
                     container.innerHTML = '<div class="empty-state">No approved, rejected, or paused campaigns yet.</div>';
                     return;
@@ -5773,6 +6022,8 @@ Completed: ${r.completed_at ? formatDate(r.completed_at) : 'N/A'}
                             ${c.reviewed_at ? `<span>✅ Reviewed: ${formatDate(c.reviewed_at)}</span>` : ''}
                             ${c.rejection_reason ? `<span>❌ Reason: ${escapeHtml(c.rejection_reason)}</span>` : ''}
                         </div>
+                        ${c.status === 'paused' ? `<button class="btn btn-sm btn-success" style="margin-top:8px" onclick="adminCampaignAct(${c.id},'resume')">Resume this campaign</button>` : ''}
+                        ${c.status === 'approved' ? `<button class="btn btn-sm btn-info" style="margin-top:8px" onclick="adminCampaignAct(${c.id},'pause')">Pause this campaign</button>` : ''}
                     </div>
                 `).join('');
             } catch (e) {

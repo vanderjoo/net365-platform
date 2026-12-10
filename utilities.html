@@ -308,7 +308,7 @@ body:not(.dark-mode) .toast{background:#fff}
 .hamb{display:none;width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--panel-2);color:var(--t1);place-items:center}
 .sb-backdrop{display:none}
 @media (max-width:900px){
-  .hamb{display:grid}
+  .hamb{display:none}
   .sidebar{display:block!important;position:fixed;left:0;top:0;bottom:0;height:100vh;width:274px;z-index:120;transform:translateX(-104%);transition:transform .35s var(--ease);background:var(--bg-1);box-shadow:24px 0 60px rgba(0,0,0,.45)}
   .sidebar.open{transform:none}
   .sb-backdrop.on{display:block;position:fixed;inset:0;z-index:110;background:rgba(3,5,12,.6);backdrop-filter:blur(3px)}
@@ -369,38 +369,35 @@ body #n365h .e{color:var(--bad)}
 .icon-btn.nb-alert i{animation:nbRing 2.4s ease-in-out 3}
 @keyframes nbRing{0%,60%,100%{transform:rotate(0)}10%{transform:rotate(14deg)}20%{transform:rotate(-12deg)}30%{transform:rotate(8deg)}40%{transform:rotate(-6deg)}}
 </style>
+<style id="nx-no-wallet">
+/* Wallets are controlled ONLY by the server .env (WALLET_ENABLED / WALLET_TRANSFERS_ENABLED).
+   Hidden by default; the gate script below removes this block when /api/app/config says they are on. */
+#walletFuturistic,#walletPaymentMethodBtn,#homeFundBtn,#walletChip,#homeWalletCard,#view-wallet,#addMoneyModal,#transferModal,
+[data-method="wallet"],[data-provider="wallet"],.wallet-option,.stat-card:has(#statBalance),.nx-wallet-only,.nx-wallet-metric,
+[onclick*="handleAddMoneyClick"],[onclick*="onFundWallet"],[onclick*="showView('wallet')"],[onclick*="payUtilityFromWallet"],
+[onclick*="selectBulkPaymentMethod('wallet'"],.dropdown-item[href*="go=wallet"]{display:none !important}
+.stats-grid,.nx-strip{grid-template-columns:repeat(auto-fit,minmax(150px,1fr)) !important}
+</style>
+<script id="nx-wallet-gate">
+(function(){
+  window.NET365_WALLET_OFF = true; window.NET365_TRANSFERS_ON = false;
+  fetch('/api/app/config', { credentials: 'include' }).then(function(r){ return r.json(); }).then(function(c){
+    if (!c || c.wallet_enabled !== true) { dropOpts(); return; }   /* fail-safe: stay hidden */
+    window.NET365_WALLET_OFF = false; window.NET365_TRANSFERS_ON = c.transfers_enabled === true;
+    var st = document.getElementById('nx-no-wallet'); if (st) st.remove();
+    document.documentElement.classList.add('nx-wallet-on');
+    try { if (typeof updateWalletBalanceDisplay === 'function') updateWalletBalanceDisplay(); } catch (e) {}
+  }).catch(function(){ dropOpts(); });
+  function dropOpts(){ function go(){ [].forEach.call(document.querySelectorAll('option.nx-wallet-only'), function(o){ o.remove(); }); } if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go(); }
+})();
+</script>
 </head>
 <body class="dark-mode">
 
 <div class="app">
-  <aside class="sidebar" id="sidebar" aria-label="Main navigation">
-    <a href="/" class="logo" aria-label="Net365 home"><img src="/static/logo.png" alt="Net365" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"><span class="logo-fallback" style="align-items:center;gap:11px"><span class="logo-icon"><i class="fas fa-bolt"></i></span><span>Net365</span></span></a>
-    <a href="/" class="nav-item"><i class="fas fa-home"></i><span>Home</span></a>
-    <a href="/?go=transactions" class="nav-item"><i class="fas fa-exchange-alt"></i><span>Transactions</span></a>
-    <a href="/?go=wallet" class="nav-item"><i class="fas fa-wallet"></i><span>Wallet</span></a>
-    <a href="/scheduler" class="nav-item"><i class="fas fa-calendar-check"></i><span>Scheduled Payments</span></a>
-    <a href="/?go=rewards" class="nav-item"><i class="fas fa-star"></i><span>Rewards</span></a>
-    <a href="/?go=contacts" class="nav-item"><i class="fas fa-address-book"></i><span>Contacts</span></a>
-    <a href="/utilities" class="nav-item active" aria-current="page"><i class="fas fa-bolt"></i><span>Utilities</span></a>
-    <a href="/business" class="nav-item"><i class="fas fa-briefcase"></i><span>Business</span></a>
-    <a href="/?go=bulk" class="nav-item"><i class="fas fa-upload"></i><span>Bulk Recharge</span></a>
-    <a href="/?go=referrals" class="nav-item"><i class="fas fa-users"></i><span>Referrals</span></a>
-    <a href="/?go=settings" class="nav-item"><i class="fas fa-cog"></i><span>Settings</span></a>
-    <a href="/?go=help" class="nav-item"><i class="fas fa-question-circle"></i><span>Help Center</span></a>
-    <a href="/services" class="nav-item"><i class="fas fa-toolbox"></i><span>Services</span></a>
-    <a href="/bots?src=sidebar" class="nav-item"><i class="fas fa-comments"></i><span>Chat Bots</span><em class="nbl-new">New</em></a>
-    <div class="invite-card" onclick="window.location.href='/?go=referrals'">
-      <h4>Invite &amp; Earn</h4>
-      <p>Invite friends and earn rewards as they recharge.</p>
-      <button onclick="event.stopPropagation(); window.location.href='/?go=referrals'">Invite now</button>
-      <div class="gift">🎁</div>
-    </div>
-  </aside>
-  <div class="sb-backdrop" id="sbBackdrop" onclick="toggleSidebar()"></div>
-
   <div class="main">
     <header class="topbar">
-      <button class="hamb" type="button" onclick="toggleSidebar()" aria-label="Open menu" aria-controls="sidebar"><i class="fas fa-bars"></i></button>
+      <button class="hamb" type="button" onclick="toggleSidebar()" aria-label="Open menu"><i class="fas fa-bars"></i></button>
       <div class="crumb"><span>Net365</span><span>/</span><b>Utilities</b><span class="live"><i></i>Systems online</span></div>
       <div class="top-right">
         <button class="icon-btn" id="nbBell" onclick="toggleNotifications()" aria-label="Notifications"><i class="fas fa-bell"></i><span class="badge" data-nb-badge></span></button>
@@ -416,7 +413,7 @@ body #n365h .e{color:var(--bad)}
         <div class="user-dropdown" id="utilityUserDropdown">
           <a href="/" class="dropdown-item"><i class="fas fa-home"></i> Dashboard</a>
           <a href="/utilities" class="dropdown-item"><i class="fas fa-bolt"></i> Utilities</a>
-          <a href="/?go=wallet" class="dropdown-item"><i class="fas fa-wallet"></i> Fund wallet</a>
+          <a href="/?go=wallet" class="dropdown-item nx-wallet-only"><i class="fas fa-wallet"></i> Fund wallet</a>
           <a href="/?go=rewards" class="dropdown-item"><i class="fas fa-star"></i> Rewards</a>
           <a href="/?go=transactions" class="dropdown-item"><i class="fas fa-exchange-alt"></i> Transactions</a>
           <div class="dropdown-divider"></div>
@@ -566,8 +563,8 @@ body #n365h .e{color:var(--bad)}
     <div>
       <label class="l">Pay with</label>
       <div class="pay-opts" id="payOpts">
-        <button type="button" class="pay-opt wallet-option selected" data-provider="wallet" onclick="selectUtilityPayment('wallet')"><span class="po-ico">💰</span>Net365 Wallet<small id="walletBalanceDisplay">Balance: ₦0.00</small></button>
-        <button type="button" class="pay-opt" data-provider="paystack" onclick="selectUtilityPayment('paystack')"><span class="po-ico">💳</span>Card or bank<small>Paystack</small></button>
+        <button type="button" class="pay-opt wallet-option" data-provider="wallet" onclick="selectUtilityPayment('wallet')"><span class="po-ico">💰</span>Net365 Wallet<small id="walletBalanceDisplay">Balance: ₦0.00</small></button>
+        <button type="button" class="pay-opt selected" data-provider="paystack" onclick="selectUtilityPayment('paystack')"><span class="po-ico">💳</span>Card or bank<small>Paystack</small></button>
         <button type="button" class="pay-opt" data-provider="opay" hidden onclick="selectUtilityPayment('opay')"><span class="po-ico">🟢</span>OPay<small>Wallet, card, USSD</small></button>
         <button type="button" class="pay-opt" data-provider="monnify" hidden onclick="selectUtilityPayment('monnify')"><span class="po-ico">🏦</span>Monnify<small>Transfer, card</small></button>
         <button type="button" class="pay-opt" data-provider="flutterwave" onclick="selectUtilityPayment('flutterwave')"><span class="po-ico">🌊</span>Flutterwave<small>Cards, transfer</small></button>
@@ -1160,8 +1157,8 @@ body #n365h .e{color:var(--bad)}
 
   /* chips that fit the country */
   function chips() {
-    return cur.code === 'NG' ? ['Pay electricity', 'Pay Aba Power', 'DStv', 'Buy data', 'What did I spend?', 'Fund my wallet']
-      : ['Recharge a phone', 'Mobile data', 'What did I spend?', 'Fund my wallet', 'Pay electricity in Nigeria'];
+    return cur.code === 'NG' ? ['Pay electricity', 'Pay Aba Power', 'DStv', 'Buy data', 'What did I spend?'].concat(window.NET365_WALLET_OFF === false ? ['Fund my wallet'] : [])
+      : ['Recharge a phone', 'Mobile data', 'What did I spend?'].concat(window.NET365_WALLET_OFF === false ? ['Fund my wallet'] : []).concat(['Pay electricity in Nigeria']);
   }
   function placeholder() { return cur.code === 'NG' ? null : 'Try “mobile data”, “airtime” or “Starlink”…'; }
 
@@ -1309,7 +1306,7 @@ function toggleNotifications(){
   NB.open = !NB.open; p.classList.toggle('show', NB.open);
   if (NB.open){ var r = $('nbBell').getBoundingClientRect(); p.style.top = (r.bottom + 8) + 'px'; p.style.left = Math.max(12, Math.min(window.innerWidth - p.offsetWidth - 12, r.right - p.offsetWidth)) + 'px'; nbRender(); nbLoad(); }
 }
-function toggleSidebar(){ var s = $('sidebar'), b = $('sbBackdrop'), o = !s.classList.contains('open'); s.classList.toggle('open', o); b.classList.toggle('on', o); }
+function toggleSidebar(){ if (window.nxToggleSidebar) window.nxToggleSidebar(); }
 function toggleUserMenu(){ var d = $('utilityUserDropdown'); d.style.display = d.style.display === 'block' ? 'none' : 'block'; }
 function handleUtilityLogout(){
   jpost(API_BASE + '/auth/logout', {}).then(function(r){
@@ -1402,8 +1399,8 @@ function renderInsights(list){
 
   /* copilot tips: every line comes from the person's own payments */
   var tips = [];
-  if (nxt) tips.push(['fa-bolt', 'You usually buy electricity every ' + gap + ' days. Your next top-up is likely around ' + nxt.toLocaleDateString(undefined, { day:'numeric', month:'short' }) + '. ', '/scheduler', 'Set a reminder']);
-  else tips.push(['fa-bolt', 'Buy electricity here a few times and Net365 learns your rhythm, then reminds you before the meter runs low. ', '/scheduler', 'Set a reminder']);
+  if (nxt) tips.push(['fa-bolt', 'You usually buy electricity every ' + gap + ' days. Your next top-up is likely around ' + nxt.toLocaleDateString(undefined, { day:'numeric', month:'short' }) + '. ', '/autopilot', 'Set a reminder']);
+  else tips.push(['fa-bolt', 'Buy electricity here a few times and Net365 learns your rhythm, then reminds you before the meter runs low. ', '/autopilot', 'Set a reminder']);
   if (parts.length) tips.push(['fa-chart-pie', parts[0].label + ' is your biggest bill: ' + Math.round(parts[0].amount / total * 100) + '% of the last 30 days.']);
   if (chg !== null && chg > 20) tips.push(['fa-arrow-trend-up', 'Spending is up ' + chg + '% on last month. Check your largest payments in Activity.']);
   tips.push(['fa-shield-halved', 'If a provider cannot deliver, Net365 retries and then refunds you automatically.']);
@@ -1591,7 +1588,7 @@ var Elec = (function(){
 /* ============================================================
    GLOBAL BILLERS (directory, favourites, pay drawer)
    ============================================================ */
-var selectedBillerId = null, selectedBillerData = null, selectedUtilityProvider = 'wallet', allBillers = [], viewBillers = [], currentUtilityTransactions = [], pendingUtilityPayment = null, utilityPaymentInterval = null;
+var selectedBillerId = null, selectedBillerData = null, selectedUtilityProvider = 'paystack', allBillers = [], viewBillers = [], currentUtilityTransactions = [], pendingUtilityPayment = null, utilityPaymentInterval = null;
 var utilityFavorites = []; try { utilityFavorites = JSON.parse(localStorage.getItem('utilityFavorites') || '[]'); } catch(e){}
 var BICON = { ELECTRICITY_BILL_PAYMENT:'⚡', WATER_BILL_PAYMENT:'💧', INTERNET_BILL_PAYMENT:'🌐', CABLE_BILL_PAYMENT:'📺', GAS_BILL_PAYMENT:'🔥' };
 var BTYPES = [['','All'],['ELECTRICITY_BILL_PAYMENT','⚡ Electricity'],['WATER_BILL_PAYMENT','💧 Water'],['INTERNET_BILL_PAYMENT','🌐 Internet'],['CABLE_BILL_PAYMENT','📺 Cable TV'],['GAS_BILL_PAYMENT','🔥 Gas']];
@@ -1636,6 +1633,7 @@ function toggleUtilityFavorite(id){
   filterBillers();
 }
 function updateWalletBalanceDisplay(){
+  if (window.NET365_WALLET_OFF !== false) return Promise.resolve(); /* wallets are off (server .env) */
   return jget(API_BASE + '/wallet').then(function(r){
     var d = r.data; if (!(d && d.success && d.wallets)) return;
     var cur = (selectedBillerData && selectedBillerData.countryISOCode !== 'NG') ? 'USD' : 'NGN', w = d.wallets.filter(function(x){ return x.currency === cur; })[0]; if (!w) return;
@@ -1886,7 +1884,7 @@ function runCommand(text, skipGeo){
     case 'history': reply('Here are your recent payments.'); $('activity').scrollIntoView({ behavior:'smooth' }); loadUtilityTransactions(); break;
     case 'summary': reply(currentUtilityUser ? 'You have spent <b>' + esc(money(INSIGHT.thisM)) + '</b> on bills this month. The chart shows where it went.' : 'Sign in and I can summarise your spending.'); $('mix').scrollIntoView({ behavior:'smooth', block:'center' }); break;
     case 'next':
-      if (INSIGHT.nextDate) reply('Your next electricity top-up looks due around <b>' + esc(INSIGHT.nextDate.toLocaleDateString(undefined, { day:'numeric', month:'short' })) + '</b>, based on your last purchases. <a href="/scheduler" style="color:var(--ember);font-weight:600">Set a reminder</a>');
+      if (INSIGHT.nextDate) reply('Your next electricity top-up looks due around <b>' + esc(INSIGHT.nextDate.toLocaleDateString(undefined, { day:'numeric', month:'short' })) + '</b>, based on your last purchases. <a href="/autopilot" style="color:var(--ember);font-weight:600">Set a reminder</a>');
       else reply('I need at least three electricity purchases to predict your next one. Buy here and I will start learning your rhythm.'); break;
     case 'theme': applyTheme(/light/.test(text.toLowerCase()) ? 'light' : 'dark'); reply('Theme changed.'); break;
     case 'export': exportUtilityCSV(); reply('Your payments are downloading as CSV.'); break;
@@ -1914,7 +1912,7 @@ if (window.SpeechRecognition || window.webkitSpeechRecognition) $('voiceCommandB
 drawPills();
 document.addEventListener('DOMContentLoaded', function(){ /* handled below, DOM is already parsed when scripts run at the end of body */ });
 (function init(){
-  nbStart(); loadUtilityUserSession(); var elecReady = Elec.load(); loadBillers(); loadCountries(); loadInsights(); loadUtilityTransactions(); updateWalletBalanceDisplay(); selectUtilityPayment('wallet');
+  nbStart(); loadUtilityUserSession(); var elecReady = Elec.load(); loadBillers(); loadCountries(); loadInsights(); loadUtilityTransactions(); updateWalletBalanceDisplay(); selectUtilityPayment('paystack');
   setInterval(updateWalletBalanceDisplay, 30000); setInterval(loadUtilityTransactions, 30000);
   try { var p = new URLSearchParams(location.search).get('svc'); if (p === 'electricity') goElectricity(); else if (p) openHub(p); } catch(e){}
   try { var ask = new URLSearchParams(location.search).get('ask'); if (ask){ $('askInput').value = ask.slice(0, 240); elecReady.then(function(){ runCommand(ask.slice(0, 240)); }); } } catch(e){}
@@ -1940,7 +1938,7 @@ function layoutPayOptions(){
   payOrder.slice().reverse().forEach(function(n){ var x = box.querySelector('[data-provider="' + n + '"]'); if (x) box.insertBefore(x, box.children[1] || null); });
   var first = lastPayMethod && box.querySelector('[data-provider="' + lastPayMethod + '"]');
   if (first && !first.hidden){ box.insertBefore(first, box.firstChild); var t = document.createElement('span'); t.className = 'po-last'; t.textContent = 'Last used'; first.appendChild(t); }
-  var cur = box.querySelector('.pay-opt.selected'); if (cur && cur.hidden) selectUtilityPayment('wallet');
+  var cur = box.querySelector('.pay-opt.selected'); if (cur && cur.hidden) selectUtilityPayment('paystack');
 }
 (function(){
   fetch('/api/payment/methods', { credentials: 'same-origin' }).then(function(r){ return r.json(); }).then(function(d){ payMethodsOn.opay = !!(d && d.opay); payMethodsOn.monnify = !!(d && d.monnify); payOff = (d && d.off) || []; payOrder = (d && d.order) || []; }).catch(function(){})
@@ -1992,5 +1990,6 @@ function rcAdd(){
 }
 rcLoad();
 </script>
+<script id="net365-sidebar" src="/static/net365-sidebar.js?v=3" defer></script>
 </body>
 </html>

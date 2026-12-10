@@ -138,7 +138,8 @@ def _ensure_schema():
         cols = {r[1] for r in c.execute("PRAGMA table_info(whatsapp_links)").fetchall()}
         for col, ddl in (("is_guest", "INTEGER NOT NULL DEFAULT 0"), ("receipt_email", "TEXT"),
                          ("ads_opt_out", "INTEGER NOT NULL DEFAULT 0"), ("last_ad_at", "TEXT"),
-                         ("frozen", "INTEGER NOT NULL DEFAULT 0"), ("frozen_at", "TEXT")):
+                         ("frozen", "INTEGER NOT NULL DEFAULT 0"), ("frozen_at", "TEXT"),
+                         ("ads_mute_until", "TEXT"), ("ads_muted_at", "TEXT")):
             if col not in cols:
                 run(f"ALTER TABLE whatsapp_links ADD COLUMN {col} {ddl}", f"add {col}")
         ucols = {r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()}
@@ -146,6 +147,8 @@ def _ensure_schema():
             run("ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0", "users.is_guest")
     except Exception as e:
         logger.warning("schema column check failed: %s", e)
+    run("""CREATE TABLE IF NOT EXISTS chat_ad_mutes (id INTEGER PRIMARY KEY AUTOINCREMENT, link_id INTEGER, user_id INTEGER,
+            channel TEXT, muted_at TEXT, days INTEGER, until TEXT, ended_at TEXT, ended_by TEXT)""", "chat_ad_mutes")
     run("""CREATE TABLE IF NOT EXISTS chat_sessions (
             token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, wa_number TEXT,
             pin_verified INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP)""", "chat_sessions")
@@ -263,7 +266,22 @@ def _get_link(wa):
     row = _conn().execute(
         "SELECT * FROM whatsapp_links WHERE wa_number = ? AND active = 1", (wa,)
     ).fetchone()
-    return dict(row) if row else None
+    link = dict(row) if row else None
+    if link and link.get("ads_opt_out") and link.get("ads_mute_until"):
+        try:   # a timed mute that has run out switches promotions back on by itself
+            now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+            if str(link["ads_mute_until"]) <= now:
+                c = _conn()
+                c.execute("UPDATE whatsapp_links SET ads_opt_out = 0, ads_mute_until = NULL WHERE id = ?", (link["id"],))
+                c.execute("UPDATE chat_ad_mutes SET ended_at = ?, ended_by = 'time ran out' WHERE link_id = ? AND ended_at IS NULL", (now, link["id"]))
+                try:
+                    c.commit()
+                except Exception:
+                    pass
+                link["ads_opt_out"], link["ads_mute_until"] = 0, None
+        except Exception:
+            logger.exception("could not end an expired ad mute")
+    return link
 
 
 def _attempts_row(wa):
@@ -1224,20 +1242,43 @@ def wa_guest_email():
 @wa_bp.route("/api/whatsapp/ads", methods=["POST"])
 @bot_required
 def wa_ads_pref():
+    """Mute or unmute promotions. days = 0 (or missing) mutes until the customer turns them back on."""
     data = _body()
     wa = _wa(data)
     link = _get_link(wa) if wa else None
     if not link:
         return jsonify({"success": False, "error": "unknown_chat"}), 404
-    _conn().execute("UPDATE whatsapp_links SET ads_opt_out = ? WHERE id = ?",
-                    (1 if data.get("opt_out") else 0, link["id"]))
+    opt_out = bool(data.get("opt_out"))
     try:
-        _conn().commit()
+        days = max(0, min(int(data.get("days") or 0), 365))
+    except (TypeError, ValueError):
+        days = 0
+    fmt = "%Y-%m-%d %H:%M:%S"
+    now = datetime.utcnow()
+    c = _conn()
+    until = None
+    try:
+        if opt_out:
+            until = (now + timedelta(days=days)).strftime(fmt) if days else None
+            c.execute("UPDATE whatsapp_links SET ads_opt_out = 1, ads_mute_until = ?, ads_muted_at = ? WHERE id = ?",
+                      (until, now.strftime(fmt), link["id"]))
+            c.execute("UPDATE chat_ad_mutes SET ended_at = ?, ended_by = 'changed' WHERE link_id = ? AND ended_at IS NULL", (now.strftime(fmt), link["id"]))
+            c.execute("INSERT INTO chat_ad_mutes (link_id, user_id, channel, muted_at, days, until) VALUES (?,?,?,?,?,?)",
+                      (link["id"], link.get("user_id"), chat_source_for_link(link), now.strftime(fmt), days, until))
+        else:
+            c.execute("UPDATE whatsapp_links SET ads_opt_out = 0, ads_mute_until = NULL WHERE id = ?", (link["id"],))
+            c.execute("UPDATE chat_ad_mutes SET ended_at = ?, ended_by = 'customer' WHERE link_id = ? AND ended_at IS NULL", (now.strftime(fmt), link["id"]))
+        c.commit()
+        if not opt_out and link.get("user_id"):
+            try:   # "start ads" also ends an account-level pause made from the "Not for me" menu or the web page
+                import net365_adidentity as _idr
+                _idr.resume_from_chat(link["user_id"], chat_source_for_link(link))
+            except Exception:
+                logger.debug("could not end the account-level ad pause", exc_info=True)
     except Exception:
-        pass
-    return jsonify({"success": True, "opt_out": bool(data.get("opt_out"))})
-
-
+        logger.exception("could not save the ad preference")
+        return jsonify({"success": False, "error": "could_not_save"}), 500
+    return jsonify({"success": True, "opt_out": opt_out, "days": days, "until": until})
 
 
 # --------------------------------------------------------------------------- repeat / status / invite
@@ -1655,8 +1696,14 @@ def notify_after_fulfillment(reference):
             logger.exception("chat rewards summary failed")
 
         ad = tip = None
-        if not link.get("ads_opt_out"):
-            ad = _pick_ad(kind, amount, reference, tx["user_id"])
+        _ads_open = True
+        try:   # account-level choices (paused everywhere, or adverts switched off on this channel)
+            import net365_adidentity as _idn0
+            _ads_open = _idn0.channel_open(tx["user_id"], chat_source_for_link(link))
+        except ImportError:
+            pass
+        if not link.get("ads_opt_out") and _ads_open:
+            ad = _pick_ad(kind, amount, reference, tx["user_id"], tx_type=tx.get("tx_type"))
             try:
                 import net365_rewards as rw
                 h = rw.get_headlines("pro", 1)
@@ -2010,22 +2057,77 @@ def notify_delay(reference):
         logger.exception("delay notice failed")
 
 
-def _pick_ad(kind, amount, reference, user_id):
+def _pick_ad(kind, amount, reference, user_id, tx_type=None):
     """One promo for a chat message: a matching sponsored ad if there is one, otherwise a Net365 house promo."""
+    try:   # a paid campaign with an approved picture (only when the admin switch for picture ads is on)
+        from net365_chatads import pick_paid_image_ad
+        paid = pick_paid_image_ad(kind, amount, reference, user_id, tx_type=tx_type)
+        if paid:
+            return paid
+    except Exception:
+        logger.exception("picture ad lookup failed")
     try:
         ads = _db.get_receipt_ads(tx_type=kind, country="NG", amount=amount, device_type="telegram")
-        a = (ads or {}).get("primary") or (ads or {}).get("secondary")
+        cands = [x for x in ((ads or {}).get("primary"), (ads or {}).get("secondary"), (ads or {}).get("tertiary")) if x]
+        try:   # honour the customer's own choices; cands keeps only adverts they have not hidden or blocked
+            import net365_adidentity as _idn
+            _ch = "telegram"
+            cands = [x for x in cands if _idn.allowed(user_id, _ch, f"house:{x['id']}",
+                                                       ("n:" + str(x.get("advertiser_name")).strip().lower()[:40]) if x.get("advertiser_name") else "net365",
+                                                       x.get("category"))]
+        except ImportError:
+            _idn = None
+        a = cands[0] if cands else None
+        if len(cands) > 1 and user_id:
+            # rotate: do not show this customer the same advert twice in a row when others are active
+            try:
+                last = _conn().execute("SELECT ad_id FROM success_page_ad_events WHERE user_id = ? AND device_type = 'chat' "
+                                       "AND event = 'impression' ORDER BY id DESC LIMIT 1", (user_id,)).fetchone()
+                last_id = last[0] if last else None
+                if last_id is not None:
+                    ids = [x["id"] for x in cands]
+                    a = cands[(ids.index(last_id) + 1) % len(cands)] if last_id in ids else cands[0]
+            except Exception:
+                logger.exception("ad rotation failed, using the first advert")
         if a:
             _db.record_success_page_ad_event(a["id"], "impression", reference=reference,
                                              user_id=user_id, device_type="chat", country="NG")
-            return {"id": a["id"], "title": a.get("headline"), "body": a.get("subheadline") or a.get("body"),
-                    "cta": a.get("cta_text") or "Learn more", "sponsored": bool(a.get("sponsored")),
-                    "advertiser": a.get("advertiser_name"),
-                    "has_url": bool((a.get("cta_url") or "").startswith("https://"))}
+            out = {"id": a["id"], "title": a.get("headline"), "body": a.get("subheadline") or a.get("body"),
+                   "cta": a.get("cta_text") or "Learn more", "sponsored": bool(a.get("sponsored")),
+                   "advertiser": a.get("advertiser_name"),
+                   "has_url": bool((a.get("cta_url") or "").startswith("https://")),
+                   "image_url": (a.get("image_url") if str(a.get("image_url") or "").startswith("https://") else None)}
+            try:
+                if _idn:
+                    out["ref"] = f"house:{a['id']}"
+                    out["adv"] = ("n:" + str(a.get("advertiser_name")).strip().lower()[:40]) if a.get("advertiser_name") else "net365"
+                    out["cat"] = a.get("category") or None
+                    _idn.note_shown(user_id, "telegram", out["ref"], out["adv"], out["cat"], a.get("headline"))
+            except Exception:
+                pass
+            return out
     except Exception:
         logger.exception("chat ad lookup failed")
     t, b = HOUSE_PROMOS[int(time.time() // 3600) % len(HOUSE_PROMOS)]
     return {"id": None, "title": t, "body": b, "cta": None, "sponsored": False, "has_url": False}
+
+
+@wa_bp.route("/api/whatsapp/adpref", methods=["POST"])
+@bot_required
+def wa_adpref():
+    """A customer's choice about adverts (hide, mute business, mute kind, show less, report, pause all, undo). Saved on their ACCOUNT."""
+    data = _body()
+    wa = _wa(data)
+    link = _get_link(wa) if wa else None
+    if not link or not link.get("user_id"):
+        return jsonify({"success": False, "error": "unknown_chat"}), 404
+    try:
+        import net365_adidentity as ID
+    except ImportError:
+        return jsonify({"success": False, "message": "Ad choices are not available yet."}), 503
+    res = ID.apply_action(link["user_id"], chat_source_for_link(link), str(data.get("action") or ""), ref=data.get("ref"),
+                          days=data.get("days"), reason=data.get("reason"))
+    return jsonify(res), (200 if res.get("success") else 400)
 
 
 @wa_bp.route("/api/whatsapp/offers", methods=["POST"])
@@ -2045,6 +2147,13 @@ def wa_offers():
             if not a or a["id"] in seen:
                 continue
             seen.add(a["id"])
+            try:
+                import net365_adidentity as _idn1
+                if not _idn1.allowed(link["user_id"], "telegram", f"house:{a['id']}",
+                                     ("n:" + str(a.get("advertiser_name")).strip().lower()[:40]) if a.get("advertiser_name") else "net365", a.get("category")):
+                    continue
+            except ImportError:
+                pass
             _db.record_success_page_ad_event(a["id"], "impression", reference="offers",
                                              user_id=link["user_id"], device_type="chat", country="NG")
             items.append({"id": a["id"], "title": a.get("headline"), "body": a.get("subheadline") or a.get("body"),
