@@ -1320,6 +1320,27 @@ body.pg:not(.dark-mode) .sidebar .nav-item.active i{color:#ea580c}
 })();
 </script>
 
+<style id="nx-no-wallet">
+/* Wallets are controlled ONLY by the server .env (WALLET_ENABLED / WALLET_TRANSFERS_ENABLED).
+   Hidden by default; the gate script below removes this block when /api/app/config says they are on. */
+#walletFuturistic,#walletPaymentMethodBtn,#homeFundBtn,#walletChip,#homeWalletCard,#view-wallet,#addMoneyModal,#transferModal,
+[data-method="wallet"],[data-provider="wallet"],.wallet-option,.stat-card:has(#statBalance),.nx-wallet-only,.nx-wallet-metric,
+[onclick*="handleAddMoneyClick"],[onclick*="onFundWallet"],[onclick*="showView('wallet')"],[onclick*="payUtilityFromWallet"],
+[onclick*="selectBulkPaymentMethod('wallet'"],.dropdown-item[href*="go=wallet"]{display:none !important}
+.stats-grid,.nx-strip{grid-template-columns:repeat(auto-fit,minmax(150px,1fr)) !important}
+</style>
+<script id="nx-wallet-gate">
+(function(){
+  window.NET365_WALLET_OFF = true; window.NET365_TRANSFERS_ON = false;
+  fetch('/api/app/config', { credentials: 'include' }).then(function(r){ return r.json(); }).then(function(c){
+    if (!c || c.wallet_enabled !== true) return;               /* fail-safe: stay hidden */
+    window.NET365_WALLET_OFF = false; window.NET365_TRANSFERS_ON = c.transfers_enabled === true;
+    var st = document.getElementById('nx-no-wallet'); if (st) st.remove();
+    document.documentElement.classList.add('nx-wallet-on');
+    try { if (typeof updateWalletBalanceDisplay === 'function') updateWalletBalanceDisplay(); } catch (e) {}
+  }).catch(function(){});
+})();
+</script>
 </head>
 <body data-device="{{ device_type | default('Unknown') | lower }}">
   <script>
@@ -1344,8 +1365,8 @@ body.pg:not(.dark-mode) .sidebar .nav-item.active i{color:#ea580c}
       </div>
       <a href="#" class="nav-item active" onclick="showDashboard();return false"><i class="fas fa-home"></i><span data-i18n="home">Home</span></a>
       <a href="#" class="nav-item" onclick="showAnalytics();return false"><i class="fas fa-exchange-alt"></i><span data-i18n="transactions">Transactions</span></a>
-      <a href="#" class="nav-item" onclick="handleAddMoneyClick();return false"><i class="fas fa-wallet"></i><span data-i18n="wallet">Wallet</span></a>
-      <a href="/scheduler" class="nav-item"><i class="fas fa-calendar-check"></i><span data-i18n="scheduled">Scheduled Payments</span></a>
+      <a href="#" class="nav-item nx-wallet-only" onclick="handleAddMoneyClick();return false"><i class="fas fa-wallet"></i><span data-i18n="wallet">Wallet</span></a>
+      <a href="/autopilot" class="nav-item"><i class="fas fa-rocket"></i><span data-i18n="scheduled">AutoPilot</span></a>
       <a href="#" class="nav-item" onclick="showRewardsDashboard();return false"><i class="fas fa-star"></i><span data-i18n="rewards">Rewards</span></a>
       <a href="#" class="nav-item" onclick="showAllContacts();return false"><i class="fas fa-address-book"></i><span data-i18n="contacts">Contacts</span></a>
       <a href="/utilities" class="nav-item" onclick="showToast('📋 Opening Utilities...', 'info');"><i class="fas fa-bolt"></i><span data-i18n="utilities">Utilities</span></a>
@@ -1422,7 +1443,7 @@ body.pg:not(.dark-mode) .sidebar .nav-item.active i{color:#ea580c}
 
       <!-- GUEST BANNER -->
       <div class="guest-banner" id="guestBanner">
-        <span>👋 Welcome! <strong>Sign in</strong> to access your wallet, rewards, and full features.</span>
+        <span>👋 Welcome! <strong>Sign in</strong> to access your rewards and full features.</span>
         <div>
           <button class="guest-btn" onclick="handleLoginClick()">Sign In</button>
           <button class="guest-btn" onclick="handleRegisterClick()" style="background:#7c3aed; margin-left:8px;">Create Account</button>
@@ -1431,7 +1452,7 @@ body.pg:not(.dark-mode) .sidebar .nav-item.active i{color:#ea580c}
 
       <!-- VERIFY EMAIL REMINDER -->
       <div class="guest-banner" id="verifyEmailBanner" style="display:none; background:#f59e0b;">
-        <span>📧 Please verify your email to fund your wallet and make payments.</span>
+        <span>📧 Please verify your email to make payments.</span>
         <div>
           <button class="guest-btn" style="background:#4f46e5;" onclick="showVerifyEmailScreen(currentUser?.email, {dismissible:true})">Verify Now</button>
         </div>
@@ -1530,9 +1551,9 @@ body.pg:not(.dark-mode) .sidebar .nav-item.active i{color:#ea580c}
                 <div class="action-icon"><i class="fas fa-upload"></i></div>
                 <span>Bulk recharge</span>
               </div>
-              <div class="action-item" role="button" tabindex="0" onclick="window.location.href='/scheduler'">
-                <div class="action-icon"><i class="fas fa-calendar-check"></i></div>
-                <span>Scheduled</span>
+              <div class="action-item" role="button" tabindex="0" onclick="window.location.href='/autopilot'">
+                <div class="action-icon"><i class="fas fa-rocket"></i></div>
+                <span>AutoPilot</span>
               </div>
               <div class="action-item" role="button" tabindex="0" onclick="window.location.href='/bots?src=tiles'">
                 <div class="action-icon"><i class="fas fa-comments"></i></div>
@@ -1745,7 +1766,7 @@ body.pg:not(.dark-mode) .sidebar .nav-item.active i{color:#ea580c}
       <span>Business</span>
     </button>
 
-    <button class="btn-f-secondary" onclick="window.location.href='/scheduler'">
+    <button class="btn-f-secondary" onclick="window.location.href='/autopilot'">
       <i class="fas fa-clock"></i>
       <span>Schedule</span>
     </button>
@@ -2795,11 +2816,11 @@ body.dark-mode .wallet-enhanced {
                   Payment Method
                 </label>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;" id="bulkContactPaymentMethods">
-                  <button type="button" class="payment-method-btn active" data-method="wallet"
+                  <button type="button" class="payment-method-btn" data-method="wallet"
                           onclick="selectBulkPaymentMethod('wallet', event)">
                     💰 Net365 Wallet <small id="bulkContactWalletBalance" style="font-weight:500;opacity:.8;">—</small>
                   </button>
-                  <button type="button" class="payment-method-btn" data-method="paystack"
+                  <button type="button" class="payment-method-btn active" data-method="paystack"
                           onclick="selectBulkPaymentMethod('paystack', event)">💰 Paystack</button>
                   <button type="button" class="payment-method-btn" data-method="stripe"
                           onclick="selectBulkPaymentMethod('stripe', event)">💳 Stripe</button>
@@ -3626,7 +3647,7 @@ const PROVIDER_NAMES = {
 
     // ---- Account types, profile and activation (one identity, many workspaces) ----
     let PF_META = null;
-    const PF_FALLBACK = [{"key": "individual", "label": "Individual", "ecosystem": "personal", "icon": "user", "business": false, "blurb": "Payments and everyday digital services.", "benefits": ["Airtime, data, bills and TV", "Scheduled payments", "Rewards and referrals"], "for": "People paying for themselves and family.", "verification": "Email confirmation.", "fields": [{"key": "country", "label": "Country", "required": true, "type": "text", "options": [], "placeholder": "Nigeria"}]}, {"key": "sme", "label": "SME / Business", "ecosystem": "business", "icon": "store", "business": true, "blurb": "Grow your business, manage payments and advertise.", "benefits": ["Business wallet and bulk recharge", "Transaction reports", "Advertising credits"], "for": "Shops, small companies and freelancers.", "verification": "Business details reviewed by our team.", "fields": [{"key": "business_name", "label": "Business name", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "reg_status", "label": "Registration status", "required": true, "type": "select", "options": ["Registered", "Not yet registered"], "placeholder": ""}, {"key": "business_category", "label": "Business category", "required": true, "type": "select", "options": ["Retail", "Telecoms and airtime", "Services", "Food and hospitality", "Education", "Technology", "Other"], "placeholder": ""}, {"key": "business_email", "label": "Business email", "required": false, "type": "email", "options": [], "placeholder": ""}, {"key": "contact_person", "label": "Contact person", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "business_address", "label": "Business address", "required": false, "type": "text", "options": [], "placeholder": ""}, {"key": "country", "label": "Country", "required": true, "type": "text", "options": [], "placeholder": "Nigeria"}]}, {"key": "corporate", "label": "Corporate", "ecosystem": "business", "icon": "building", "business": true, "blurb": "Enterprise payment management and business integrations.", "benefits": ["Multi-user finance teams", "Approval flows", "Dedicated support"], "for": "Registered companies and organisations.", "verification": "Company registration and authorised representative checked.", "fields": [{"key": "business_name", "label": "Registered company name", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "reg_no", "label": "Registration number", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "tax_id", "label": "Tax identification number", "required": false, "type": "text", "options": [], "placeholder": ""}, {"key": "representative", "label": "Authorised representative", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "business_email", "label": "Corporate email", "required": true, "type": "email", "options": [], "placeholder": ""}, {"key": "business_address", "label": "Business address", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "country", "label": "Country", "required": true, "type": "text", "options": [], "placeholder": "Nigeria"}]}, {"key": "developer", "label": "Developer / API", "ecosystem": "ecosystem", "icon": "code", "business": true, "blurb": "Integrate Net365 services into your applications.", "benefits": ["API keys and webhooks", "Integration analytics", "Airtime, data and bills endpoints"], "for": "Developers and companies building apps.", "verification": "Application and organisation reviewed before live keys.", "fields": [{"key": "business_name", "label": "Developer or organisation name", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "app_name", "label": "Application name", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "integration", "label": "Intended integration", "required": true, "type": "select", "options": ["Airtime and data", "Utilities and bills", "Wallet and payments", "Several of these"], "placeholder": ""}, {"key": "website", "label": "Website or application URL", "required": false, "type": "url", "options": [], "placeholder": ""}, {"key": "country", "label": "Country", "required": true, "type": "text", "options": [], "placeholder": "Nigeria"}]}, {"key": "agent", "label": "Agent / Reseller", "ecosystem": "ecosystem", "icon": "network-wired", "business": true, "blurb": "Sell digital services and earn commissions.", "benefits": ["Wholesale pricing", "Sub-accounts for your sellers", "Commission reports"], "for": "Shops, kiosks and distributors.", "verification": "Identity and trading location checked.", "fields": [{"key": "business_name", "label": "Trading name", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "location", "label": "Town or state", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "contact_person", "label": "Contact person", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "country", "label": "Country", "required": true, "type": "text", "options": [], "placeholder": "Nigeria"}]}, {"key": "partner", "label": "Strategic Partner", "ecosystem": "ecosystem", "icon": "handshake", "business": true, "blurb": "Build commercial and technology partnerships.", "benefits": ["Partner desk", "Co-built services", "Joint reporting"], "for": "Telcos, banks, fintechs and platforms.", "verification": "Reviewed by the partnerships team.", "fields": [{"key": "business_name", "label": "Organisation", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "partnership_type", "label": "Partnership type", "required": true, "type": "select", "options": ["Commercial", "Technology", "Distribution"], "placeholder": ""}, {"key": "contact_person", "label": "Contact person", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "website", "label": "Website", "required": false, "type": "url", "options": [], "placeholder": ""}, {"key": "country", "label": "Country", "required": true, "type": "text", "options": [], "placeholder": "Nigeria"}]}];
+    const PF_FALLBACK = [{"key": "individual", "label": "Individual", "ecosystem": "personal", "icon": "user", "business": false, "blurb": "Payments and everyday digital services.", "benefits": ["Airtime, data, bills and TV", "AutoPilot", "Rewards and referrals"], "for": "People paying for themselves and family.", "verification": "Email confirmation.", "fields": [{"key": "country", "label": "Country", "required": true, "type": "text", "options": [], "placeholder": "Nigeria"}]}, {"key": "sme", "label": "SME / Business", "ecosystem": "business", "icon": "store", "business": true, "blurb": "Grow your business, manage payments and advertise.", "benefits": ["Business wallet and bulk recharge", "Transaction reports", "Advertising credits"], "for": "Shops, small companies and freelancers.", "verification": "Business details reviewed by our team.", "fields": [{"key": "business_name", "label": "Business name", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "reg_status", "label": "Registration status", "required": true, "type": "select", "options": ["Registered", "Not yet registered"], "placeholder": ""}, {"key": "business_category", "label": "Business category", "required": true, "type": "select", "options": ["Retail", "Telecoms and airtime", "Services", "Food and hospitality", "Education", "Technology", "Other"], "placeholder": ""}, {"key": "business_email", "label": "Business email", "required": false, "type": "email", "options": [], "placeholder": ""}, {"key": "contact_person", "label": "Contact person", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "business_address", "label": "Business address", "required": false, "type": "text", "options": [], "placeholder": ""}, {"key": "country", "label": "Country", "required": true, "type": "text", "options": [], "placeholder": "Nigeria"}]}, {"key": "corporate", "label": "Corporate", "ecosystem": "business", "icon": "building", "business": true, "blurb": "Enterprise payment management and business integrations.", "benefits": ["Multi-user finance teams", "Approval flows", "Dedicated support"], "for": "Registered companies and organisations.", "verification": "Company registration and authorised representative checked.", "fields": [{"key": "business_name", "label": "Registered company name", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "reg_no", "label": "Registration number", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "tax_id", "label": "Tax identification number", "required": false, "type": "text", "options": [], "placeholder": ""}, {"key": "representative", "label": "Authorised representative", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "business_email", "label": "Corporate email", "required": true, "type": "email", "options": [], "placeholder": ""}, {"key": "business_address", "label": "Business address", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "country", "label": "Country", "required": true, "type": "text", "options": [], "placeholder": "Nigeria"}]}, {"key": "developer", "label": "Developer / API", "ecosystem": "ecosystem", "icon": "code", "business": true, "blurb": "Integrate Net365 services into your applications.", "benefits": ["API keys and webhooks", "Integration analytics", "Airtime, data and bills endpoints"], "for": "Developers and companies building apps.", "verification": "Application and organisation reviewed before live keys.", "fields": [{"key": "business_name", "label": "Developer or organisation name", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "app_name", "label": "Application name", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "integration", "label": "Intended integration", "required": true, "type": "select", "options": ["Airtime and data", "Utilities and bills", "Wallet and payments", "Several of these"], "placeholder": ""}, {"key": "website", "label": "Website or application URL", "required": false, "type": "url", "options": [], "placeholder": ""}, {"key": "country", "label": "Country", "required": true, "type": "text", "options": [], "placeholder": "Nigeria"}]}, {"key": "agent", "label": "Agent / Reseller", "ecosystem": "ecosystem", "icon": "network-wired", "business": true, "blurb": "Sell digital services and earn commissions.", "benefits": ["Wholesale pricing", "Sub-accounts for your sellers", "Commission reports"], "for": "Shops, kiosks and distributors.", "verification": "Identity and trading location checked.", "fields": [{"key": "business_name", "label": "Trading name", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "location", "label": "Town or state", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "contact_person", "label": "Contact person", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "country", "label": "Country", "required": true, "type": "text", "options": [], "placeholder": "Nigeria"}]}, {"key": "partner", "label": "Strategic Partner", "ecosystem": "ecosystem", "icon": "handshake", "business": true, "blurb": "Build commercial and technology partnerships.", "benefits": ["Partner desk", "Co-built services", "Joint reporting"], "for": "Telcos, banks, fintechs and platforms.", "verification": "Reviewed by the partnerships team.", "fields": [{"key": "business_name", "label": "Organisation", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "partnership_type", "label": "Partnership type", "required": true, "type": "select", "options": ["Commercial", "Technology", "Distribution"], "placeholder": ""}, {"key": "contact_person", "label": "Contact person", "required": true, "type": "text", "options": [], "placeholder": ""}, {"key": "website", "label": "Website", "required": false, "type": "url", "options": [], "placeholder": ""}, {"key": "country", "label": "Country", "required": true, "type": "text", "options": [], "placeholder": "Nigeria"}]}];
     const PF_COUNTRY_LIST = ["Nigeria", "Ghana", "Kenya", "South Africa", "Tanzania", "Uganda", "Rwanda", "Ethiopia", "Egypt", "Morocco", "Algeria", "Tunisia", "Senegal", "Cote d'Ivoire", "Cameroon", "Benin", "Togo", "Burkina Faso", "Mali", "Niger", "Sierra Leone", "Liberia", "Gambia", "Guinea", "Zambia", "Zimbabwe", "Malawi", "Mozambique", "Botswana", "Namibia", "Angola", "DR Congo", "Republic of the Congo", "Gabon", "Sudan", "Somalia", "Mauritius", "United Kingdom", "United States", "Canada", "Ireland", "France", "Germany", "Spain", "Italy", "Netherlands", "Portugal", "Belgium", "Switzerland", "United Arab Emirates", "Saudi Arabia", "Qatar", "India", "Pakistan", "Bangladesh", "China", "Philippines", "Brazil", "Australia", "Other"];
     window.__pfType = window.__pfType || 'individual';
     async function pfMeta() {
@@ -4235,7 +4256,7 @@ const PROVIDER_NAMES = {
       { c: 'account', q: 'How do I change the language or switch to dark mode?', k: 'language dark mode theme light appearance french',
         a: '<p>Open <b>Settings</b> then <b>Appearance</b>. Pick a theme and a language. It applies straight away.</p>', go: ['Open Appearance', "showSettings('nxpApp')"] },
       { c: 'more', q: 'How do scheduled payments work?', k: 'schedule scheduled automatic recurring repeat monthly weekly pause',
-        a: '<p>Open <b>Scheduled Payments</b>, set what to pay, how often and the amount. Net365 runs it for you on time. You can pause or stop a schedule whenever you like.</p>' },
+        a: '<p>Open <b>AutoPilot</b>, set what to pay, how often and the amount. Net365 runs it for you on time. You can pause or stop a schedule whenever you like.</p>' },
       { c: 'more', q: 'How do I earn rewards and referral bonuses?', k: 'rewards referral invite friends earn cashback points bonus',
         a: '<p>Open <b>Referrals</b> in the menu to get your invite link. You earn rewards as your friends recharge. See your level and cashback under <b>Rewards</b>.</p>' },
       { c: 'more', q: 'How do I recharge many numbers at once?', k: 'bulk recharge many numbers upload csv file group staff',
@@ -7680,7 +7701,7 @@ async function submitBulkContactRecharge() {
   }
 }
 
-let selectedBulkPaymentMethod = 'wallet';
+let selectedBulkPaymentMethod = 'paystack';
 
 function selectBulkPaymentMethod(method, event) {
   selectedBulkPaymentMethod = method;
@@ -7753,7 +7774,7 @@ function downloadBulkTemplate() {
     // SCHEDULER
     // ============================================
     async function openScheduler() {
-      window.location.href = '/scheduler';
+      window.location.href = '/autopilot';
     }
 
     function closeScheduler() { }
@@ -7906,13 +7927,13 @@ function nbStart(){
     // LANGUAGE
     // ============================================
     const LANG_PACKS = {
-      en: { home: 'Home', transactions: 'Transactions', wallet: 'Wallet', scheduled: 'Scheduled Payments', rewards: 'Rewards', contacts: 'Contacts', send_money: 'Send Money', utilities: 'Utilities', business: 'Business', settings: 'Settings', help: 'Help Center', quick_recharge: 'Quick Recharge', country: 'Country', operator: 'Mobile Network Operator', amount: 'Amount to Send' },
-      fr: { home: 'Accueil', transactions: 'Transactions', wallet: 'Portefeuille', scheduled: 'Paiements programmés', rewards: 'Récompenses', contacts: 'Contacts', send_money: 'Envoyer de l\'argent', utilities: 'Services', business: 'Entreprise', settings: 'Paramètres', help: 'Centre d\'aide', quick_recharge: 'Recharge rapide', country: 'Pays', operator: 'Opérateur mobile', amount: 'Montant à envoyer' },
-      de: { home: 'Startseite', transactions: 'Transaktionen', wallet: 'Wallet', scheduled: 'Geplante Zahlungen', rewards: 'Prämien', contacts: 'Kontakte', send_money: 'Geld senden', utilities: 'Dienste', business: 'Geschäft', settings: 'Einstellungen', help: 'Hilfe', quick_recharge: 'Schnellaufladung', country: 'Land', operator: 'Mobilfunkanbieter', amount: 'Zu sendender Betrag' },
-      ar: { home: 'الرئيسية', transactions: 'المعاملات', wallet: 'المحفظة', scheduled: 'المدفوعات المجدولة', rewards: 'المكافآت', contacts: 'جهات الاتصال', send_money: 'إرسال الأموال', utilities: 'الخدمات', business: 'الأعمال', settings: 'الإعدادات', help: 'مركز المساعدة', quick_recharge: 'شحن سريع', country: 'الدولة', operator: 'مشغل شبكة الهاتف', amount: 'المبلغ المراد إرساله' },
-      zh: { home: '首页', transactions: '交易', wallet: '钱包', scheduled: '计划付款', rewards: '奖励', contacts: '联系人', send_money: '转账', utilities: '服务缴费', business: '商务', settings: '设置', help: '帮助中心', quick_recharge: '快速充值', country: '国家', operator: '移动网络运营商', amount: '充值金额' },
-      es: { home: 'Inicio', transactions: 'Transacciones', wallet: 'Billetera', scheduled: 'Pagos programados', rewards: 'Recompensas', contacts: 'Contactos', send_money: 'Enviar dinero', utilities: 'Servicios', business: 'Negocios', settings: 'Configuración', help: 'Centro de ayuda', quick_recharge: 'Recarga rápida', country: 'País', operator: 'Operador móvil', amount: 'Importe a enviar' },
-      pt: { home: 'Início', transactions: 'Transações', wallet: 'Carteira', scheduled: 'Pagamentos agendados', rewards: 'Recompensas', contacts: 'Contactos', send_money: 'Enviar dinheiro', utilities: 'Serviços', business: 'Negócios', settings: 'Configurações', help: 'Central de ajuda', quick_recharge: 'Recarga rápida', country: 'País', operator: 'Operadora móvel', amount: 'Valor a enviar' }
+      en: { home: 'Home', transactions: 'Transactions', wallet: 'Wallet', scheduled: 'AutoPilot', rewards: 'Rewards', contacts: 'Contacts', send_money: 'Send Money', utilities: 'Utilities', business: 'Business', settings: 'Settings', help: 'Help Center', quick_recharge: 'Quick Recharge', country: 'Country', operator: 'Mobile Network Operator', amount: 'Amount to Send' },
+      fr: { home: 'Accueil', transactions: 'Transactions', wallet: 'Portefeuille', scheduled: 'AutoPilot', rewards: 'Récompenses', contacts: 'Contacts', send_money: 'Envoyer de l\'argent', utilities: 'Services', business: 'Entreprise', settings: 'Paramètres', help: 'Centre d\'aide', quick_recharge: 'Recharge rapide', country: 'Pays', operator: 'Opérateur mobile', amount: 'Montant à envoyer' },
+      de: { home: 'Startseite', transactions: 'Transaktionen', wallet: 'Wallet', scheduled: 'AutoPilot', rewards: 'Prämien', contacts: 'Kontakte', send_money: 'Geld senden', utilities: 'Dienste', business: 'Geschäft', settings: 'Einstellungen', help: 'Hilfe', quick_recharge: 'Schnellaufladung', country: 'Land', operator: 'Mobilfunkanbieter', amount: 'Zu sendender Betrag' },
+      ar: { home: 'الرئيسية', transactions: 'المعاملات', wallet: 'المحفظة', scheduled: 'AutoPilot', rewards: 'المكافآت', contacts: 'جهات الاتصال', send_money: 'إرسال الأموال', utilities: 'الخدمات', business: 'الأعمال', settings: 'الإعدادات', help: 'مركز المساعدة', quick_recharge: 'شحن سريع', country: 'الدولة', operator: 'مشغل شبكة الهاتف', amount: 'المبلغ المراد إرساله' },
+      zh: { home: '首页', transactions: '交易', wallet: '钱包', scheduled: 'AutoPilot', rewards: '奖励', contacts: '联系人', send_money: '转账', utilities: '服务缴费', business: '商务', settings: '设置', help: '帮助中心', quick_recharge: '快速充值', country: '国家', operator: '移动网络运营商', amount: '充值金额' },
+      es: { home: 'Inicio', transactions: 'Transacciones', wallet: 'Billetera', scheduled: 'AutoPilot', rewards: 'Recompensas', contacts: 'Contactos', send_money: 'Enviar dinero', utilities: 'Servicios', business: 'Negocios', settings: 'Configuración', help: 'Centro de ayuda', quick_recharge: 'Recarga rápida', country: 'País', operator: 'Operador móvil', amount: 'Importe a enviar' },
+      pt: { home: 'Início', transactions: 'Transações', wallet: 'Carteira', scheduled: 'AutoPilot', rewards: 'Recompensas', contacts: 'Contactos', send_money: 'Enviar dinheiro', utilities: 'Serviços', business: 'Negócios', settings: 'Configurações', help: 'Central de ajuda', quick_recharge: 'Recarga rápida', country: 'País', operator: 'Operadora móvel', amount: 'Valor a enviar' }
     };
 
     async function applyLanguage(lang) {
@@ -8623,7 +8644,7 @@ async function importSelectedContacts() {
     <div class="schedule-card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;">
         <div>
-          <h2 style="margin:0;color:var(--text-primary);">📅 Scheduled Payments</h2>
+          <h2 style="margin:0;color:var(--text-primary);">📅 AutoPilot</h2>
           <p style="margin:5px 0 0;color:var(--text-secondary);font-size:13px;">Redirecting to full scheduler...</p>
         </div>
         <button onclick="closeScheduler()" style="border:0;background:var(--bg-primary);border-radius:10px;padding:9px 12px;cursor:pointer;color:var(--text-primary);">✕</button>
@@ -11245,7 +11266,7 @@ window.N365QR={matrix:function(text){var q=new QR(-1,EC.M);q.addData(String(text
     PULSE.thisM = thisM; PULSE.nextDate = nxt; PULSE.gap = gap; PULSE.loaded = true;
     box.appendChild(tile('Spent this month', money(thisM), chg === null ? 'First month on Net365' : (chg > 0 ? '▲ ' : chg < 0 ? '▼ ' : '') + Math.abs(chg) + '% vs last month', chg === null ? '' : chg > 0 ? 'dn' : 'up'));
     var days = nxt ? Math.ceil((nxt - now) / 864e5) : null;
-    box.appendChild(tile('Next electricity top-up', nxt ? (days <= 0 ? 'Due now' : 'in ' + days + ' days') : '—', nxt ? 'About every ' + gap + ' days · set a reminder' : 'Needs 3 purchases', '', nxt ? function () { window.location.href = '/scheduler'; } : null));
+    box.appendChild(tile('Next electricity top-up', nxt ? (days <= 0 ? 'Due now' : 'in ' + days + ' days') : '—', nxt ? 'About every ' + gap + ' days · set a reminder' : 'Needs 3 purchases', '', nxt ? function () { window.location.href = '/autopilot'; } : null));
     box.appendChild(tile('Delivered', rel + '%', settled.length + ' completed orders', rel >= 95 ? 'up' : ''));
   }
   function loadPulse() {
@@ -11289,7 +11310,7 @@ window.N365QR={matrix:function(text){var q=new QR(-1,EC.M);q.addData(String(text
       case 'airtime': reply('Taking you to <b>Recharge</b>.'); var rs = $('rechargeSection'); if (rs) rs.scrollIntoView({ behavior: 'smooth' }); break;
       case 'history': reply(signedIn() && PULSE.loaded ? 'You have spent <b>' + esc(money(PULSE.thisM)) + '</b> on bills this month. Opening your analytics.' : 'Opening your analytics.'); if (typeof showAnalytics === 'function') showAnalytics(); break;
       case 'wallet': reply('Opening your wallet.'); if (typeof handleAddMoneyClick === 'function') handleAddMoneyClick(); break;
-      case 'schedule': reply(PULSE.nextDate ? 'Your next electricity top-up looks due around <b>' + esc(PULSE.nextDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })) + '</b>. Opening Scheduled Payments.' : 'Opening Scheduled Payments.'); setTimeout(function () { window.location.href = '/scheduler'; }, 600); break;
+      case 'schedule': reply(PULSE.nextDate ? 'Your next electricity top-up looks due around <b>' + esc(PULSE.nextDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })) + '</b>. Opening AutoPilot.' : 'Opening AutoPilot.'); setTimeout(function () { window.location.href = '/autopilot'; }, 600); break;
       case 'bulk': reply('Opening Bulk Recharge.'); if (typeof showBulkRecharge === 'function') showBulkRecharge(); break;
       case 'refer': reply('Opening Referrals.'); if (typeof showReferralDashboard === 'function') showReferralDashboard(); break;
       case 'theme': reply('Theme changed.'); if (typeof toggleTheme === 'function') toggleTheme(); break;
@@ -11797,7 +11818,7 @@ function nxOpenExplore(){
         ['fa-graduation-cap','#6366f1','Exam PINs','WAEC and JAMB, when available.',"Net365Hub.open('education')"],
         ['fa-toolbox','#64748b','All services','The full services page.',"location.href='/services'"]]],
       ['Save time',[
-        ['fa-calendar-check','#16a34a','Scheduled payments','Set a top-up or bill to repeat.',"location.href='/scheduler'"],
+        ['fa-rocket','#16a34a','AutoPilot','Set a top-up or bill to repeat.',"location.href='/autopilot'"],
         ['fa-upload','#ea580c','Bulk recharge','Top up many numbers at once.',"showBulkRecharge()"],
         ['fa-address-book','#0ea5e9','Contacts','Saved people, one tap to top up.',"showAllContacts()"]]],
       ['Earn and share',[
@@ -11903,7 +11924,7 @@ function nxCloseVideo(){ nxVClear(); var r=document.getElementById('nxVid'); if(
     tries++;
     if (typeof window[fn] === 'function' && document.readyState === 'complete'){
       clearInterval(t);
-      setTimeout(function(){ try { window[fn](); history.replaceState(null, '', location.pathname); } catch (e) {} }, 800);
+      setTimeout(function(){ try { if (go === 'wallet' && window.NET365_WALLET_OFF !== false) { history.replaceState(null, '', location.pathname); return; } window[fn](); history.replaceState(null, '', location.pathname); } catch (e) {} }, 800);
     } else if (tries > 40) clearInterval(t);
   }, 250);
 })();
@@ -12217,7 +12238,7 @@ body .footer{border-top:1px solid var(--rx-line)}
   var A={
     tx:['See my transactions','showAnalytics'], help:['Open Help Centre','showHelpCenter'], wallet:['Open my wallet','handleAddMoneyClick'], profile:['Open my profile','showProfile'],
     settings:['Open Settings','showSettings'], bulk:['Bulk recharge','showBulkRecharge'], refer:['Referrals','showReferralDashboard'], login:['Sign in','handleLoginClick'],
-    sync:['Refresh my balance','nxSyncBalance'], sched:['Scheduled payments','@/scheduler'], bots:['Pay by chat','@/bots?src=qa'], recharge:['Recharge a number','@recharge'], util:['Open Utilities','@/utilities']
+    sync:['Refresh my balance','nxSyncBalance'], sched:['AutoPilot','@/autopilot'], bots:['Pay by chat','@/bots?src=qa'], recharge:['Recharge a number','@recharge'], util:['Open Utilities','@/utilities']
   };
   var Q=[
     ['paid', /(paid|debited|deducted|charged|money (?:gone|left)).*(not|no|never|didn'?t|nothing).*(receiv|arriv|deliver|get|got|credit|show|come|came)|nothing (came|arrived|was received|was delivered)|(paid|debited|deducted|charged).*(but|yet)|(not|never|didn'?t|haven'?t).*(receiv|arriv|deliver|credit).*(airtime|data|token|value|bill|recharge)|(airtime|data|token|recharge).*(not|never|hasn'?t|didn'?t).*(arriv|deliver|come|received|credit)|\bpending\b|still processing/i,
@@ -12239,7 +12260,7 @@ body .footer{border-top:1px solid var(--rx-line)}
     ['chat', /whatsapp|telegram|bot\b|chat (pay|bot)|pay (by|via|with|through) chat/i,
       'Pay by chat','You can top up and pay bills from the WhatsApp or Telegram chat you already use. The <b>Watch how it works</b> animation under this box shows an example.',['bots']],
     ['sched', /recurring|repeat|every (week|month|day)|auto(matic)? (pay|top|recharge)|automatically/i,
-      'Repeat payments','Use <b>Scheduled payments</b> to set a top-up or bill to repeat. You choose the day and the amount.',['sched']],
+      'Repeat payments','Use <b>AutoPilot</b> to set a top-up or bill to repeat. You choose the day and the amount.',['sched']],
     ['bulk', /many numbers|multiple numbers|several numbers|staff|everyone|my team|lots of numbers|bulk/i,
       'Many numbers at once','<b>Bulk recharge</b> lets you add several numbers and amounts and pay for them together.',['bulk']],
     ['else', /(for|to) (someone|somebody|my (mum|mom|dad|brother|sister|wife|husband|friend|family|parents))|someone else|another person|abroad|diaspora|send (airtime|data|credit)/i,
