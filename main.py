@@ -14525,6 +14525,63 @@ class ReloadlyWebApp:
                 logger.exception("Customer receipt lookup failed for user %s", user_id)
                 return jsonify({"success": False, "error": "Could not load this receipt yet"}), 500
 
+        # ============ REPEAT A PAST PURCHASE ============
+        @self.app.route("/api/user/transaction/<reference>/repeat", methods=["GET"])
+        @login_required
+        def get_user_transaction_repeat(reference):
+            """Details needed to buy the same thing again (phone, meter, plan, amount).
+
+            Only the signed-in owner can read it; phone and meter numbers are decrypted
+            for them. Nothing is charged here: the customer reviews and pays on the usual screens.
+            """
+            user_id = g.current_user_id
+            wanted = str(reference).strip()
+            try:
+                tx = None
+                for off in (0, 100, 200, 300, 400):
+                    batch = db.get_transactions(user_id, 100, off) or []
+                    tx = next((t for t in batch if str(t.get("reference") or t.get("id") or "") == wanted), None)
+                    if tx or len(batch) < 100:
+                        break
+                if not tx:
+                    return jsonify({"success": False, "error": "Transaction not found in your account"}), 404
+                p = tx.get("payload") or {}
+                if isinstance(p, str):
+                    try:
+                        p = json.loads(p) if p else {}
+                    except Exception:
+                        p = {}
+                p = decrypt_payload(dict(p or {}))
+                kind = str(tx.get("tx_type") or tx.get("type") or "").lower()
+                if kind in ("airtime", "topup"):
+                    kind = "topup"
+                if kind == "data" and not (p.get("product") or p.get("variation_code")):
+                    kind = "topup"          # data bundles bought through the airtime flow
+                if kind not in ("topup", "data", "electricity", "tv", "education", "utility"):
+                    return jsonify({"success": False, "code": "NOT_REPEATABLE",
+                                    "error": "This type of payment cannot be repeated automatically."}), 422
+                acct = p.get("subscriber_account") or ""
+                if kind == "utility" and not (p.get("biller_id") and acct):
+                    return jsonify({"success": False, "code": "NOT_REPEATABLE", "error": "Details for this payment are not available."}), 422
+                amount = p.get("service_amount")
+                if amount is None:
+                    amount = p.get("amount") if p.get("amount") is not None else tx.get("amount")
+                out = {
+                    "reference": wanted, "kind": kind, "currency": tx.get("currency") or p.get("currency") or "NGN",
+                    "amount": float(amount or 0), "total_paid": float(tx.get("amount") or 0),
+                    "phone": p.get("phone") or "", "account": acct,
+                    "operator_id": p.get("operator_id"), "operator_name": p.get("operator_name") or "",
+                    "country_code": p.get("country_code") or "NG",
+                    "product": p.get("product") or "", "variation_code": p.get("variation_code") or "",
+                    "disco": p.get("disco") or "", "meter_type": p.get("meter_type") or "",
+                    "biller_id": p.get("biller_id"), "biller_name": p.get("biller_name") or "",
+                    "quantity": p.get("quantity") or 1,
+                }
+                return jsonify({"success": True, "repeat": out})
+            except Exception:
+                logger.exception("Repeat lookup failed for user %s", user_id)
+                return jsonify({"success": False, "error": "Could not load this payment to repeat it"}), 500
+
         # ============ USER EVENTS / LOGS ============
         @self.app.route("/api/events", methods=["GET"])
         @login_required
