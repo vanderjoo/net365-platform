@@ -4444,7 +4444,7 @@ def get_client_ip() -> str:
 # Page routes to log as visits. Deliberately NOT logging /api/* — this app polls its own
 # APIs every few seconds per page load, so logging every API call would flood the table
 # with noise rather than meaningful visit data.
-VISITOR_TRACKED_PATHS = {"/", "/scheduler", "/analytics", "/business", "/utilities", "/giftcards"}
+VISITOR_TRACKED_PATHS = {"/", "/autopilot", "/scheduler", "/analytics", "/business", "/utilities", "/giftcards"}
 
 
 
@@ -4811,7 +4811,7 @@ def _wallet_policy_guard():
     if request.method not in ("POST", "PUT", "PATCH") or not request.path.startswith("/api/"):
         return None
     path = request.path
-    if path.rstrip("/") == "/api/wallet/transfer" and not WALLET_TRANSFERS_ENABLED:
+    if path.rstrip("/") == "/api/wallet/transfer" and not (WALLET_ENABLED and WALLET_TRANSFERS_ENABLED):
         return jsonify({"success": False, "code": "TRANSFERS_DISABLED",
                         "error": "Wallet transfers are not available."}), 403
     if WALLET_ENABLED:
@@ -5106,6 +5106,11 @@ def _get_transaction_promo(
                                                "tx_type": str(tx_type or "").lower(), "amount": amount})
         except Exception:
             pass
+        try:
+            from net365_chatads import email_picture as _email_pic
+            promo = _email_pic(promo, user_id)
+        except Exception:
+            pass
         return promo
     except Exception as e:
         logger.error(f"Transaction email promo lookup failed (non-fatal): {e}")
@@ -5137,6 +5142,12 @@ def _build_email_promo_html(promo):
         cta_href = cta_url
     else:
         cta_href = FRONTEND_URL
+
+    img_html = ""
+    _img = str(promo.get("image_url") or "").strip()
+    if _img.startswith("https://"):
+        img_html = (f'<div style="margin-bottom:16px;"><img src="{_html.escape(_img, quote=True)}" alt="{title}" width="504" '
+                    f'style="display:block;width:100%;max-width:504px;height:auto;border:0;border-radius:8px;"></div>')
 
     cta_html = ""
 
@@ -5183,6 +5194,8 @@ def _build_email_promo_html(promo):
                             margin-bottom:14px;">
                     NET365 EXCLUSIVE
                 </div>
+
+                {img_html}
 
                 <div style="font-family:Georgia,serif;
                             font-size:25px;
@@ -7408,7 +7421,7 @@ def _execute_schedule_fulfillment(schedule: Dict, user_id: int, platform) -> Dic
             return {
                 "success": False,
                 "error": (
-                    f"Scheduled payments require a valid {country_code} phone number. "
+                    f"AutoPilot schedules require a valid {country_code} phone number. "
                     f"Received: '{phone}'. Please re-enter using international format "
                     f"(e.g. without a leading 0) and try again."
                 ),
@@ -8620,6 +8633,16 @@ class ReloadlyWebApp:
                 except Exception as _orch_e:
                     logger.error(f"Provider orchestration NOT loaded (no manual lock or maintenance): {_orch_e}", exc_info=True)
                 try:
+                    from net365_adidentity import init_adidentity
+                    init_adidentity(self.app, db, admin_required, login_required)
+                except Exception as _id_e:
+                    logger.error(f"Ad identity (customer ad choices) NOT loaded: {_id_e}", exc_info=True)
+                try:
+                    from net365_chatads import init_chatads
+                    init_chatads(self.app, db, admin_required, login_required, email_verified_required)
+                except Exception as _ca_e:
+                    logger.error(f"Chat picture ads NOT loaded: {_ca_e}", exc_info=True)
+                try:
                     from net365_monitor import init_monitor
                     init_monitor(self.app, db, admin_required, platform=self.platform)
                 except Exception as _mon_e:
@@ -8808,12 +8831,15 @@ class ReloadlyWebApp:
 
         def _public_app_config():
             """Lets the web pages hide wallet features that the server will refuse anyway."""
-            return jsonify({
+            resp = jsonify({
                 "success": True,
                 "wallet_enabled": WALLET_ENABLED,
-                "transfers_enabled": WALLET_TRANSFERS_ENABLED,
+                "transfers_enabled": bool(WALLET_ENABLED and WALLET_TRANSFERS_ENABLED),
+                "autopilot_path": "/autopilot",
                 "limits": {"per_transaction_ngn": LIMIT_PER_TX_NGN, "daily_ngn": LIMIT_DAILY_NGN},
             })
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
         self.app.add_url_rule("/api/app/config", "public_app_config", _public_app_config, methods=["GET"])
         self.app.before_request(log_page_visit)
 
@@ -11373,20 +11399,29 @@ class ReloadlyWebApp:
                 device_type=device_type,
             )
 
-        @self.app.route("/scheduler")
-        def scheduler_page():
-            scheduler_path = os.path.join(
-                os.path.dirname(os.path.abspath(__file__)), "scheduler.html"
+        # AutoPilot (formerly "Scheduled Payments"). The page file is still scheduler.html unless an
+        # autopilot.html exists next to app.py, which then wins.
+        @self.app.route("/autopilot")
+        @self.app.route("/autopilot/")
+        def autopilot_page():
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+            for name in ("autopilot.html", "scheduler.html"):
+                if os.path.exists(os.path.join(base_dir, name)):
+                    resp = send_from_directory(base_dir, name)
+                    resp.headers["Cache-Control"] = "no-cache"
+                    return resp
+            return (
+                "AutoPilot page not found. Please create autopilot.html (or scheduler.html) in the root directory.",
+                404,
             )
-            if os.path.exists(scheduler_path):
-                return send_from_directory(
-                    os.path.dirname(scheduler_path), "scheduler.html"
-                )
-            else:
-                return (
-                    "Scheduler page not found. Please create scheduler.html in the root directory.",
-                    404,
-                )
+
+        @self.app.route("/scheduler")
+        @self.app.route("/scheduler/")
+        @self.app.route("/scheduler.html")
+        def scheduler_page():
+            # Old address: keep bookmarks, emails and saved links working (query string is kept).
+            qs = request.query_string.decode("utf-8", "ignore")
+            return redirect("/autopilot" + ("?" + qs if qs else ""), code=301)
 
         # Scheduler assets are served ONLY from a dedicated folder (scheduler_static/) and only
         # for an allow-list of file types. The old route served the whole application directory,
@@ -11394,6 +11429,7 @@ class ReloadlyWebApp:
         _SCHEDULER_ASSET_EXT = {".js", ".css", ".png", ".jpg", ".jpeg", ".svg", ".ico", ".webp", ".woff", ".woff2"}
 
         @self.app.route("/scheduler/<path:filename>")
+        @self.app.route("/autopilot/<path:filename>")
         def scheduler_static(filename):
             ext = os.path.splitext(filename)[1].lower()
             parts = [p for p in filename.replace("\\", "/").split("/") if p]
@@ -12469,6 +12505,11 @@ class ReloadlyWebApp:
                         ads = fill_success_slots(ads, {
                             "reference": reference, "user_id": _uid, "tx_type": tx.get("tx_type"),
                             "amount": tx.get("amount"), "city": viewer_city(_uid, get_client_ip())})
+                        try:
+                            from net365_chatads import attach_pictures as _att_pics
+                            ads = _att_pics(ads, _uid, {"reference": reference, "tx_type": tx.get("tx_type"), "amount": tx.get("amount")})
+                        except Exception:
+                            pass
                 except Exception as e:
                     logger.warning(f"Boost/paid slot fill failed: {e}")
 
@@ -14178,7 +14219,7 @@ class ReloadlyWebApp:
         @self.app.route("/api/wallet/transfer", methods=["POST"])
         @login_required
         def wallet_transfer():
-            if not WALLET_TRANSFERS_ENABLED:
+            if not (WALLET_ENABLED and WALLET_TRANSFERS_ENABLED):
                 return jsonify({"success": False, "code": "TRANSFERS_DISABLED",
                                 "error": "Wallet transfers are not available."}), 403
             data = request.json or {}
@@ -15410,18 +15451,37 @@ class ReloadlyWebApp:
         def get_receipt_ad_pricing():
             # Public — the business.html form reads this to show live pricing
             # instead of hardcoding numbers that could drift from the backend.
+            try:
+                from net365_chatads import price_override as _po
+            except Exception:
+                _po = lambda k, d: d
+            b_price = _po("price_basic", db.RECEIPT_AD_BASIC_PRICE)
+            b_impr = _po("impr_basic", db.RECEIPT_AD_BASIC_IMPRESSIONS)
+            d_price = _po("price_dominant", db.RECEIPT_AD_DOMINANT_PRICE)
+            d_impr = _po("impr_dominant", db.RECEIPT_AD_DOMINANT_IMPRESSIONS)
+            ppi = db.RECEIPT_AD_PREMIUM_PRICE_PER_IMPRESSION
+            occupied = db.dominant_slot_is_occupied()
             return jsonify(
                 {
                     "success": True,
-                    "price_per_impression": db.RECEIPT_AD_PREMIUM_PRICE_PER_IMPRESSION,
+                    "price_per_impression": ppi,
                     "dominant_price_per_impression": 5.0,  # Hardcoded fallback
-                    "dominant_price": db.RECEIPT_AD_DOMINANT_PRICE,
-                    "dominant_impressions": db.RECEIPT_AD_DOMINANT_IMPRESSIONS,
+                    "dominant_price": d_price,
+                    "dominant_impressions": d_impr,
                     "min_impressions": db.RECEIPT_AD_MIN_IMPRESSIONS,
                     "max_impressions": db.RECEIPT_AD_MAX_IMPRESSIONS,
                     "valid_tx_types": sorted(db.RECEIPT_AD_VALID_TX_TYPES),
-                    "dominant_slot_occupied": db.dominant_slot_is_occupied(),
+                    "dominant_slot_occupied": occupied,
                     "currency": "NGN",
+                    "tiers": {
+                        "basic": {"price": b_price, "impressions": b_impr},
+                        "premium": {"min_budget": round(db.RECEIPT_AD_MIN_IMPRESSIONS * ppi, 2),
+                                    "max_budget": round(db.RECEIPT_AD_MAX_IMPRESSIONS * ppi, 2), "price_per_impression": ppi},
+                        "dominant": {"price": d_price, "impressions": d_impr, "slot_occupied": occupied},
+                        "performance": {"cost_per_click": getattr(db, "RECEIPT_AD_PERFORMANCE_DEFAULT_COST_PER_CLICK", 200),
+                                        "min_clicks": getattr(db, "RECEIPT_AD_PERFORMANCE_MIN_CLICKS", 100),
+                                        "max_clicks": getattr(db, "RECEIPT_AD_PERFORMANCE_MAX_CLICKS", 100000)},
+                    },
                 }
             )
 
@@ -16942,6 +17002,7 @@ class ReloadlyWebApp:
 
         # ============ SCHEDULER API ROUTES ============
         @self.app.route("/api/scheduler/schedules", methods=["GET"])
+        @self.app.route("/api/autopilot/schedules", methods=["GET"])
         @login_required
         def get_scheduler_schedules():
             user_id = g.current_user_id
@@ -17032,6 +17093,7 @@ class ReloadlyWebApp:
                 return jsonify({"success": False, "error": str(e)}), 500
 
         @self.app.route("/api/scheduler/schedules", methods=["POST"])
+        @self.app.route("/api/autopilot/schedules", methods=["POST"])
         @login_required
         @email_verified_required
         def create_scheduler_schedule():
@@ -17263,6 +17325,7 @@ class ReloadlyWebApp:
                 return jsonify({"success": False, "error": str(e)}), 500
 
         @self.app.route("/api/scheduler/schedules/<schedule_id>", methods=["PUT"])
+        @self.app.route("/api/autopilot/schedules/<schedule_id>", methods=["PUT"])
         @login_required
         def update_scheduler_schedule(schedule_id):
             user_id = g.current_user_id
@@ -17395,6 +17458,7 @@ class ReloadlyWebApp:
                 return jsonify({"success": False, "error": str(e)}), 500
 
         @self.app.route("/api/scheduler/schedules/<schedule_id>", methods=["DELETE"])
+        @self.app.route("/api/autopilot/schedules/<schedule_id>", methods=["DELETE"])
         @login_required
         def delete_scheduler_schedule(schedule_id):
             user_id = g.current_user_id
@@ -17438,6 +17502,7 @@ class ReloadlyWebApp:
                 return jsonify({"success": False, "error": str(e)}), 500
 
         @self.app.route("/api/scheduler/schedules/<schedule_id>/run", methods=["POST"])
+        @self.app.route("/api/autopilot/schedules/<schedule_id>/run", methods=["POST"])
         @login_required
         def run_scheduler_schedule(schedule_id):
             user_id = g.current_user_id
@@ -19008,8 +19073,12 @@ class ReloadlyWebApp:
                 )
 
             elif campaign_tier == "basic":
-                impressions = db.RECEIPT_AD_BASIC_IMPRESSIONS
-                price = db.RECEIPT_AD_BASIC_PRICE
+                try:
+                    from net365_chatads import price_override as _po
+                except Exception:
+                    _po = lambda k, d: d
+                impressions = _po("impr_basic", db.RECEIPT_AD_BASIC_IMPRESSIONS)
+                price = _po("price_basic", db.RECEIPT_AD_BASIC_PRICE)
 
             elif campaign_tier == "dominant":
                 if db.dominant_slot_is_occupied():
@@ -19022,8 +19091,12 @@ class ReloadlyWebApp:
                         ),
                         409,
                     )
-                impressions = db.RECEIPT_AD_DOMINANT_IMPRESSIONS
-                price = db.RECEIPT_AD_DOMINANT_PRICE
+                try:
+                    from net365_chatads import price_override as _po2
+                except Exception:
+                    _po2 = lambda k, d: d
+                impressions = _po2("impr_dominant", db.RECEIPT_AD_DOMINANT_IMPRESSIONS)
+                price = _po2("price_dominant", db.RECEIPT_AD_DOMINANT_PRICE)
 
             def _clean_hour(v):
                 if v is None or v == "":
