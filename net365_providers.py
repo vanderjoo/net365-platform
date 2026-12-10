@@ -211,7 +211,8 @@ class VTpassAdapter(Adapter):
 
     @property
     def base(self):
-        live = os.getenv("VTPASS_ENV", "sandbox").strip().lower() == "live"
+        env = os.getenv("VTPASS_ENV", "sandbox").strip().strip("\"'").strip().lower()
+        live = env in ("live", "production", "prod")
         return "https://vtpass.com/api" if live else "https://sandbox.vtpass.com/api"
 
     def configured(self):
