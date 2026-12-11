@@ -917,6 +917,7 @@
                 <div id="cmpList">Loading...</div>
             </div>
             <div class="tab-panel" id="tab-routing">
+                <div class="panel" id="payHealthPanel"><h3>💳 Payment health</h3><span style="font-size:13px;opacity:.7;">Loading…</span></div>
                 <div class="panel" id="qrCard">
                     <h3><i class="fas fa-bolt"></i> Quick Recharge (airtime)</h3>
                     <p style="color:var(--text-secondary);font-size:13px;margin-bottom:12px;">Choose which processor receives airtime orders first. The other stays on standby and is used only when the first one definitely did not accept the order, so nobody is charged twice. Change it back at any time. It takes effect on the next order.</p>
@@ -3124,7 +3125,7 @@
             if (tab === 'transactions') showTxSub('center');
             if (tab === 'promos') loadPromos();
             if (tab === 'chat') { loadChatConversations(); startAdminChatPolling(); }
-            if (tab === 'routing') { loadQuickRecharge(); loadRouting(); loadVtpassMaster(); loadSupplierPanel(); loadGatewayPanel(); loadAlertsPanel(); loadOrchestration(); loadMonitor(); }
+            if (tab === 'routing') { if (typeof loadPayHealth === 'function') loadPayHealth(); loadQuickRecharge(); loadRouting(); loadVtpassMaster(); loadSupplierPanel(); loadGatewayPanel(); loadAlertsPanel(); loadOrchestration(); loadMonitor(); }
             if (tab === 'messages') loadCampaigns();
             if (tab === 'homeads') loadHomeAds();
             if (tab === 'askq') loadAsk();
@@ -7881,6 +7882,7 @@ function showCreateSuccessAdModal() {
     <script src="/admin_profit.js"></script>
     <script src="/admin_systemads.js"></script>
     <script src="/admin_purge.js"></script>
+    <script src="/admin_payhealth.js"></script>
 <div class="ud-drawer-bg" id="udDrawerBg" onclick="udCloseDrawer()"></div><div class="ud-drawer" id="udDrawer"></div>
 <div class="ud-drawer-bg" id="txDrawerBg" onclick="txClose()"></div><div class="ud-drawer" id="txDrawer"></div>
 </body>
