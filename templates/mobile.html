@@ -1039,6 +1039,62 @@ body[data-view]:not([data-view=home]) #n3AskFab{display:none}
 .ct-i.c1{background:#ff6a1a}.ct-i.c2{background:#22c55e}.ct-i.c3{background:#2aa3e0}.ct-i.c4{background:#6d5cff}.ct-i.c5{background:#e11d48}
 .sheet-close .n3i{width:18px;height:18px;margin:auto}
 </style>
+
+<style id="n3-tracker-css">
+/* ===== live delivery tracker ===== */
+#n3Live:empty{display:none}
+#n3Live{display:flex;flex-direction:column;gap:10px;margin-top:16px}
+.lv{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border-radius:18px;border:1px solid var(--line-strong);background:var(--pg-panel,var(--card));color:var(--ink);cursor:pointer;text-align:left;font:inherit;position:relative;overflow:hidden}
+.lv:after{content:"";position:absolute;left:0;bottom:0;height:3px;width:var(--p,25%);background:linear-gradient(90deg,#3be3ff,#22b8ff);transition:width .6s}
+.lv.st-delivered:after{background:#22c55e}.lv.st-retrying:after{background:#f59e0b}.lv.st-failed:after{background:#ef4444}
+.lv-ico{width:42px;height:42px;border-radius:50%;flex:none;display:grid;place-items:center;color:#fff;background:linear-gradient(145deg,var(--c1,#4fa8ff),var(--c2,#1d4ed8))}
+.lv-ico .n3i{width:20px;height:20px}
+.lv-t{flex:1;min-width:0}.lv-t b{display:block;font-size:14.5px}
+.lv-t small{display:block;font-size:12.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lv-s{flex:none;font-size:12px;font-weight:800;padding:5px 10px;border-radius:999px;background:rgba(59,227,255,.14);color:#0ea5c6}
+.st-delivered .lv-s{background:rgba(34,197,94,.15);color:#16a34a}.st-retrying .lv-s{background:rgba(245,158,11,.15);color:#d97706}
+.st-failed .lv-s,.st-refunded .lv-s{background:rgba(239,68,68,.14);color:#dc2626}
+body.pg-dark .lv-s{color:#7ff0ff}body.pg-dark .st-delivered .lv-s{color:#4ade80}body.pg-dark .st-retrying .lv-s{color:#fbbf24}body.pg-dark .st-failed .lv-s{color:#f87171}
+.dots:after{content:"";display:inline-block;width:1.2em;text-align:left;animation:n3dots 1.2s steps(4) infinite}
+@keyframes n3dots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
+/* sheet */
+.trk-amt{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:14px 16px;border-radius:16px;background:var(--pg-panel-2,#f3f6fb);margin-bottom:16px}
+.trk-amt b{font-size:24px;letter-spacing:-.02em}.trk-amt span{font-size:13px;color:var(--ink-3)}
+.trk-head{font-size:19px;font-weight:900;margin:0 0 4px}
+.trk-note{font-size:14px;color:var(--ink-2);margin:0 0 18px;line-height:1.5}
+.trail{list-style:none;margin:0 0 18px;padding:0}
+.trail li{position:relative;display:flex;gap:14px;padding-bottom:20px}
+.trail li:last-child{padding-bottom:0}
+.trail li:before{content:"";position:absolute;left:13px;top:28px;bottom:2px;width:2px;background:var(--line-strong)}
+.trail li.done:before{background:#22c55e}
+.trail li:last-child:before{display:none}
+.tdot{position:relative;z-index:1;flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;border:2px solid var(--line-strong);background:var(--pg-panel,var(--card));color:#fff}
+.trail li.done .tdot{background:#22c55e;border-color:#22c55e}
+.trail li.now .tdot{border-color:#22b8ff;background:#22b8ff}
+.trail li.now .tdot:after{content:"";position:absolute;inset:-7px;border-radius:50%;border:2px solid #22b8ff;animation:n3pulse 1.6s ease-out infinite}
+.trail li.bad .tdot{background:#f59e0b;border-color:#f59e0b}
+.trail li.bad.failed .tdot{background:#ef4444;border-color:#ef4444}
+.tdot .n3i{width:15px;height:15px}
+.tl b{display:block;font-size:15px}.tl small{display:block;font-size:12.5px;color:var(--ink-3);margin-top:2px}
+.trail li:not(.done):not(.now):not(.bad) .tl b{color:var(--ink-3)}
+.trk-token{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;border:1px dashed #22c55e;margin-bottom:16px}
+.trk-token code{flex:1;font-size:17px;font-weight:800;letter-spacing:.06em;word-break:break-all;color:var(--ink)}
+.trk-btns{display:flex;gap:10px}
+.trk-btns button{flex:1;padding:13px;border-radius:14px;font:700 14.5px inherit;cursor:pointer;border:1px solid var(--line-strong);background:var(--pg-panel,var(--card));color:var(--ink)}
+.trk-btns .pri{border:0;color:#fff;background:linear-gradient(135deg,#ff6a1a,#e8430f)}
+.trk-btns .mini{flex:none;padding:10px 12px;font-size:13px}
+/* ===== living orbs ===== */
+.orb-live{position:absolute;inset:-6px;width:calc(100% + 12px);height:calc(100% + 12px);transform:rotate(-90deg);pointer-events:none}
+.orb-live circle{fill:none;stroke-width:3.5;stroke-linecap:round}
+.orb-live .bg{stroke:rgba(127,140,170,.25)}
+.orb-live .fg{transition:stroke-dashoffset 1s ease}
+.orb-hint{font-size:10.5px;font-weight:800;line-height:1;margin-top:-2px;padding:3px 7px;border-radius:999px;white-space:nowrap}
+.orb-hint.ok{color:#16a34a;background:rgba(34,197,94,.14)}.orb-hint.mid{color:#b45309;background:rgba(245,158,11,.16)}.orb-hint.low{color:#dc2626;background:rgba(239,68,68,.14)}
+body.pg-dark .orb-hint.ok{color:#4ade80}body.pg-dark .orb-hint.mid{color:#fbbf24}body.pg-dark .orb-hint.low{color:#f87171}
+.orb.is-low .orb-ball{animation-name:n3float,n3glow;animation-duration:calc(4.2s + var(--i) * .55s),1.8s;animation-iteration-count:infinite,infinite;animation-timing-function:ease-in-out,ease-in-out}
+@keyframes n3glow{50%{box-shadow:0 0 0 6px rgba(239,68,68,.22),0 12px 26px -6px var(--sh),inset 0 -6px 12px rgba(0,0,0,.22)}}
+@media (prefers-reduced-motion:reduce){.trail li.now .tdot:after,.dots:after,.orb.is-low .orb-ball{animation:none}}
+</style>
 </head>
 <body data-view="home">
 
@@ -1097,7 +1153,10 @@ body[data-view]:not([data-view=home]) #n3AskFab{display:none}
       </div>
     </div>
 
-<!-- ZONE 4: Net365 Intelligence (Ask Net365 opens in a sheet) -->
+<!-- Live orders on their way (net365_tracker.py) -->
+    <div id="n3Live" aria-live="polite"></div>
+
+    <!-- ZONE 4: Net365 Intelligence (Ask Net365 opens in a sheet) -->
     <div class="zone-label">Net365 Intelligence</div>
     <button type="button" class="ask-launch" onclick="n3Ask()" aria-label="Ask Net365">
       <span class="al-orb"><svg class="n3i " viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.5l-1.8-5L5 9.7l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></span>
@@ -1395,6 +1454,19 @@ body[data-view]:not([data-view=home]) #n3AskFab{display:none}
       <div class="pg-reply" id="pgReply" aria-live="polite"></div>
 
     </section>
+  </div>
+</div>
+
+<!-- ============ ORDER TRACKER SHEET ============ -->
+<div class="sheet-backdrop" id="trackSheet" onclick="if(event.target===this) n3TrackClose()">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="trkTitle">
+    <div class="sheet-handle"></div>
+    <div class="sheet-relative">
+      <button class="sheet-close" onclick="n3TrackClose()" aria-label="Close"><svg class="n3i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      <div class="sheet-title" id="trkTitle">Your order</div>
+      <div class="sheet-sub" id="trkSub"></div>
+    </div>
+    <div id="trkBody"></div>
   </div>
 </div>
 
@@ -6295,6 +6367,191 @@ async function net365PickPhoneContact(fallback) {
     setTimeout(adopt, 1500); setTimeout(function () { layout(true); }, 400);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+
+<script id="n3-tracker-js">
+/* Live delivery tracker + living orbs. Server: net365_tracker.py */
+(function () {
+  var SVG = function (p) { return '<svg class="n3i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>'; };
+  var ICO = {
+    check: '<path d="M20 6 9 17l-5-5"/>', bang: '<path d="M12 8v5M12 17h.01"/>', loop: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+    airtime: '<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>', data: '<path d="M5 12.6a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/>',
+    electricity: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>', tv: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/>',
+    other: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>'
+  };
+  var COL = { airtime: ['#ff8a3d', '#e8430f'], data: ['#4fa8ff', '#1d4ed8'], electricity: ['#ffd23f', '#f59e0b'], tv: ['#c084fc', '#7c3aed'], other: ['#34e39a', '#059669'] };
+  var SYM = { NGN: '₦', USD: '$', GBP: '£', EUR: '€' };
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function kind(svc) { svc = String(svc || ''); return svc === 'topup' || svc === 'airtime' ? 'airtime' : (COL[svc] ? svc : 'other'); }
+  function money(a, c) { var n = Number(a || 0); return (SYM[c] || (c || '') + ' ') + n.toLocaleString('en-NG', { maximumFractionDigits: 2 }); }
+  function signedIn() { try { return !!currentUser; } catch (e) { return false; } }
+  function vib(p) { try { navigator.vibrate && navigator.vibrate(p); } catch (e) { } }
+  function t(iso) { if (!iso) return ''; var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
+  function dur(sec) { if (sec == null) return ''; sec = Math.max(0, sec); return sec < 60 ? sec + 's' : sec < 3600 ? Math.round(sec / 60) + ' min' : Math.round(sec / 3600) + ' h'; }
+  function get(url) { return fetch(url, { credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' } }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); }
+  var LABEL = { paid: 'Paid', sending: 'Sending', retrying: 'Retrying', delivered: 'Delivered', failed: 'Problem', refunded: 'Refunded', awaiting_payment: 'Unpaid' };
+  var PROG = { awaiting_payment: 10, paid: 45, sending: 75, retrying: 75, delivered: 100, failed: 100, refunded: 100 };
+
+  /* ---------------- home card ---------------- */
+  var seen = {}, timer = null, openRef = null, sheetTimer = null;
+  function card(o) {
+    var k = kind(o.service), c = COL[k], moving = /paid|sending|retrying/.test(o.state);
+    return '<button type="button" class="lv st-' + o.state + '" style="--p:' + PROG[o.state] + '%" data-ref="' + esc(o.reference) + '">' +
+      '<span class="lv-ico" style="--c1:' + c[0] + ';--c2:' + c[1] + '">' + SVG(o.state === 'delivered' ? ICO.check : ICO[k]) + '</span>' +
+      '<span class="lv-t"><b class="' + (moving ? 'dots' : '') + '">' + esc(o.headline) + '</b><small>' + esc(o.service_name) + (o.recipient ? ' · ' + esc(o.recipient) : '') + ' · ' + money(o.amount, o.currency) + '</small></span>' +
+      '<span class="lv-s">' + (LABEL[o.state] || '') + '</span></button>';
+  }
+  function poll() {
+    clearTimeout(timer);
+    if (!signedIn() || document.hidden) { timer = setTimeout(poll, 15000); return; }
+    get('/api/user/orders/live').then(function (d) {
+      var box = document.getElementById('n3Live');
+      if (d && d.success && box) {
+        d.orders.forEach(function (o) {
+          var was = seen[o.reference];
+          if (was && was !== 'delivered' && o.state === 'delivered') { vib([15, 60, 25]); if (typeof toast === 'function') toast(o.service_name + ' delivered ✓', 'success'); }
+          seen[o.reference] = o.state;
+        });
+        box.innerHTML = d.orders.map(card).join('');
+        Array.prototype.forEach.call(box.querySelectorAll('[data-ref]'), function (b) { b.onclick = function () { window.n3Track(b.getAttribute('data-ref')); }; });
+      }
+      timer = setTimeout(poll, d && d.active ? (d.poll_seconds || 5) * 1000 : 30000);
+    });
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
+
+  /* ---------------- tracker sheet ---------------- */
+  function step(st, idx, cur) {
+    var cls = st.problem ? 'bad ' + (st.key === 'failed' ? 'failed' : '') : st.done ? 'done' : (idx === cur ? 'now' : '');
+    var icon = st.problem ? (st.key === 'retrying' ? ICO.loop : ICO.bang) : st.done ? ICO.check : '';
+    return '<li class="' + cls + '"><span class="tdot">' + (icon ? SVG(icon) : '') + '</span><span class="tl"><b>' + esc(st.label) + '</b>' +
+      (st.at && (st.done || st.problem) ? '<small>' + t(st.at) + '</small>' : (idx === cur ? '<small>In progress…</small>' : '')) + '</span></li>';
+  }
+  function render(o) {
+    document.getElementById('trkTitle').textContent = o.service_name;
+    document.getElementById('trkSub').textContent = (o.recipient ? 'To ' + o.recipient + ' · ' : '') + 'Ref ' + o.reference;
+    var cur = o.steps.findIndex(function (s) { return !s.done && !s.problem; });
+    var html = '<div class="trk-amt"><b>' + money(o.amount, o.currency) + '</b><span>' + (o.state === 'delivered' && o.seconds != null ? 'Delivered in ' + dur(o.seconds) : t(o.created_at)) + '</span></div>' +
+      '<p class="trk-head ' + (/paid|sending|retrying/.test(o.state) ? 'dots' : '') + '">' + esc(o.headline) + '</p><p class="trk-note">' + esc(o.note) + '</p>' +
+      '<ol class="trail">' + o.steps.map(function (s, i) { return step(s, i, cur); }).join('') + '</ol>';
+    if (o.token) html += '<div class="trk-token"><code>' + esc(o.token) + '</code><button type="button" class="mini" id="trkCopy" style="border:0;background:#22c55e;color:#fff;border-radius:10px;padding:8px 12px;font-weight:800">Copy</button></div>';
+    html += '<div class="trk-btns"><button type="button" id="trkReceipt">Receipt</button>' +
+      ((o.slow || /failed|retrying/.test(o.state)) ? '<button type="button" class="pri" id="trkHelp">Get help</button>' : '<button type="button" id="trkDone">Done</button>') + '</div>';
+    document.getElementById('trkBody').innerHTML = html;
+    var cp = document.getElementById('trkCopy');
+    if (cp) cp.onclick = function () { try { navigator.clipboard.writeText(o.token); cp.textContent = 'Copied'; } catch (e) { } };
+    document.getElementById('trkReceipt').onclick = function () { window.n3TrackClose(); if (window.__n3OrigReceipt) window.__n3OrigReceipt(o.reference); };
+    var h = document.getElementById('trkHelp');
+    if (h) h.onclick = function () { window.n3TrackClose(); if (window.Net365Support && Net365Support.open) Net365Support.open(); else if (typeof openSheet === 'function') openSheet('supportSheet'); };
+    var dn = document.getElementById('trkDone'); if (dn) dn.onclick = window.n3TrackClose;
+  }
+  function refresh() {
+    clearTimeout(sheetTimer);
+    if (!openRef) return;
+    get('/api/user/orders/' + encodeURIComponent(openRef) + '/track').then(function (d) {
+      if (!openRef) return;
+      if (!d || !d.success) { document.getElementById('trkBody').innerHTML = '<p class="trk-note">We could not load this order right now. Pull down to refresh, or tap Help.</p>'; return; }
+      var prev = seen[openRef]; seen[openRef] = d.order.state;
+      if (prev && prev !== 'delivered' && d.order.state === 'delivered') vib([15, 60, 25]);
+      render(d.order);
+      if (!d.order.final) sheetTimer = setTimeout(refresh, 4000);
+    });
+  }
+  window.n3Track = function (ref) {
+    openRef = ref; vib(8);
+    document.getElementById('trkTitle').textContent = 'Your order';
+    document.getElementById('trkSub').textContent = '';
+    document.getElementById('trkBody').innerHTML = '<p class="trk-note dots">Checking your order</p>';
+    if (typeof openSheet === 'function') openSheet('trackSheet');
+    refresh();
+  };
+  window.n3TrackClose = function () { openRef = null; clearTimeout(sheetTimer); if (typeof closeSheet === 'function') closeSheet('trackSheet'); poll(); };
+
+  /* orders still on their way open the tracker instead of a static receipt */
+  if (typeof openReceipt === 'function' && !window.__n3OrigReceipt) {
+    window.__n3OrigReceipt = openReceipt;
+    window.openReceipt = function (ref) {
+      var tx = null;
+      try { tx = (allTransactions || []).find(function (x) { return String(x.reference || x.id) === String(ref); }); } catch (e) { }
+      var st = String(tx && tx.status || '').toLowerCase();
+      if (tx && tx.reference && /^(processing|fulfillment_failed)$/.test(st)) return window.n3Track(tx.reference);
+      if (tx && tx.reference && st === 'pending' && !/wallet_funding|reward|referral|transfer/.test(tx.tx_type || '')) return window.n3Track(tx.reference);
+      return window.__n3OrigReceipt(ref);
+    };
+  }
+
+  /* ---------------- living orbs ---------------- */
+  var ORB = { airtime: 'o-air', data: 'o-data', electricity: 'o-power', tv: 'o-tv' };
+  var TYPICAL = { airtime: 7, data: 30, electricity: 14, tv: 30 };   // days, used until we know the customer's own rhythm
+  function svcOf(tx) {
+    var p = tx.payload; if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) { p = {}; } } p = p || {};
+    var s = String(p.service || p.service_type || p.category || tx.tx_type || '').toLowerCase(), d = String(tx.description || '').toLowerCase();
+    if (/^data$/.test(s) || /\bdata\b|bundle|\d+\s?(gb|mb)/.test(d)) return 'data';
+    if (/electric/.test(s) || /electric|prepaid meter|disco|power|ikedc|ekedc|aedc|phed|ibedc/.test(d)) return 'electricity';
+    if (/^tv$|cable/.test(s) || /dstv|gotv|startimes|showmax|cable/.test(d)) return 'tv';
+    if (/topup|airtime/.test(s) || /airtime|top.?up/.test(d)) return 'airtime';
+    return null;
+  }
+  function okTx(tx) { return /^(completed|fulfilled|success|successful)$/i.test(String(tx.status || '')); }
+  function when(tx) { var c = String(tx.created_at || tx.timestamp || ''); var d = new Date(c.replace(' ', 'T') + (/Z|[+-]\d\d:?\d\d$/.test(c) ? '' : 'Z')); return isNaN(d) ? null : d; }
+  function ring(el, frac, cls) {
+    var ball = el.querySelector('.orb-ball'); if (!ball) return;
+    var r = 33, C = 2 * Math.PI * r, col = cls === 'low' ? '#ef4444' : cls === 'mid' ? '#f59e0b' : '#22c55e';
+    var g = ball.querySelector('.orb-live');
+    if (!g) { ball.insertAdjacentHTML('afterbegin', '<svg class="orb-live" viewBox="0 0 72 72" aria-hidden="true"><circle class="bg" cx="36" cy="36" r="' + r + '"/><circle class="fg" cx="36" cy="36" r="' + r + '"/></svg>'); g = ball.querySelector('.orb-live'); }
+    var fg = g.querySelector('.fg'); fg.style.stroke = col; fg.style.strokeDasharray = C; fg.style.strokeDashoffset = C * (1 - Math.max(.04, frac));
+  }
+  function hint(el, text, cls) {
+    var h = el.querySelector('.orb-hint');
+    if (!text) { if (h) h.remove(); return; }
+    if (!h) { h = document.createElement('span'); h.className = 'orb-hint'; el.appendChild(h); }
+    h.className = 'orb-hint ' + cls; h.textContent = text;
+  }
+  var lastSig = '';
+  window.n3Living = function () {
+    var box = document.getElementById('n3Orbit'); if (!box) return;
+    var list = []; try { list = (allTransactions || []); } catch (e) { }
+    var sig = (signedIn() ? 1 : 0) + ':' + list.length + ':' + (list[0] && (list[0].reference + list[0].status));
+    if (sig === lastSig) return; lastSig = sig;
+    var now = Date.now(), DAY = 864e5, byS = { airtime: [], data: [], electricity: [], tv: [] };
+    if (signedIn()) list.forEach(function (tx) { if (!okTx(tx)) return; var s = svcOf(tx), d = when(tx); if (s && d) byS[s].push(d.getTime()); });
+    var score = {};
+    Object.keys(ORB).forEach(function (s) {
+      var el = box.querySelector('.' + ORB[s]); if (!el) return;
+      var ts = byS[s].sort(function (a, b) { return b - a; });
+      score[ORB[s]] = ts.filter(function (x) { return now - x < 90 * DAY; }).length;
+      el.classList.remove('is-low');
+      if (!ts.length) { hint(el, '', ''); var g = el.querySelector('.orb-live'); if (g) g.remove(); el.setAttribute('aria-label', el.querySelector('.orb-name').textContent); return; }
+      var gaps = []; for (var i = 0; i < Math.min(ts.length - 1, 6); i++) gaps.push(ts[i] - ts[i + 1]);
+      gaps.sort(function (a, b) { return a - b; });
+      var cycle = gaps.length >= 2 ? gaps[Math.floor(gaps.length / 2)] : TYPICAL[s] * DAY;
+      if (s === 'tv') cycle = 30 * DAY;                         // subscriptions run monthly
+      cycle = Math.min(Math.max(cycle, 2 * DAY), 45 * DAY);
+      var left = cycle - (now - ts[0]), frac = Math.max(0, Math.min(1, left / cycle)), days = Math.round(left / DAY);
+      var cls = frac > .5 ? 'ok' : frac > .2 ? 'mid' : 'low';
+      var text = s === 'tv' ? (days <= 0 ? 'Renew now' : 'Renews ~' + days + 'd') : (days <= 0 ? 'Top up due' : '~' + days + 'd left');
+      ring(el, frac, cls); hint(el, text, cls);
+      if (cls === 'low') el.classList.add('is-low');
+      el.setAttribute('aria-label', el.querySelector('.orb-name').textContent + '. ' + (days <= 0 ? 'Your usual top-up is due.' : 'About ' + days + (days === 1 ? ' day' : ' days') + ' until your usual top-up (estimate).'));
+    });
+    /* the services this customer uses most move to the top of the orbit */
+    var orbs = Array.prototype.slice.call(box.querySelectorAll('.orb')), base = orbs.map(function (o) { return o.className; });
+    orbs.sort(function (a, b) {
+      var sa = score[Object.keys(score).find(function (k) { return a.classList.contains(k); })] || 0;
+      var sb = score[Object.keys(score).find(function (k) { return b.classList.contains(k); })] || 0;
+      return sb - sa || base.indexOf(a.className) - base.indexOf(b.className);
+    });
+    orbs.forEach(function (o) { box.appendChild(o); });
+    try { window.dispatchEvent(new Event('resize')); } catch (e) { }
+  };
+
+  if (typeof renderHomeTx === 'function') {
+    var orig = renderHomeTx;
+    window.renderHomeTx = function () { var r = orig.apply(this, arguments); try { window.n3Living(); } catch (e) { } try { poll(); } catch (e) { } return r; };
+  }
+  function boot() { window.n3Living(); poll(); setInterval(function () { try { window.n3Living(); } catch (e) { } }, 20000); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else setTimeout(boot, 0);
 })();
 </script>
 </body>
