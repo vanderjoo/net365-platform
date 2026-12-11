@@ -8686,6 +8686,15 @@ class ReloadlyWebApp:
                 except Exception as _tk_e:
                     logger.error(f"Order tracker NOT loaded: {_tk_e}", exc_info=True)
                 try:
+                    # Catches payments blocked or declined on the gateway's own checkout page (fraud blocks etc.)
+                    from net365_payhealth import init_payhealth
+                    init_payhealth(self.app, db, admin_required,
+                                   verify=lambda _r, _p=None: self.verify_payment(_r, _p),
+                                   finalize=self._finalize_transaction,
+                                   send_email=send_email_notification)
+                except Exception as _ph_e:
+                    logger.error(f"Payment health NOT loaded: {_ph_e}", exc_info=True)
+                try:
                     from net365_vtpass_intl import init_vtpass_intl
 
                     def _vi_chat_err(_uid, _amt):
