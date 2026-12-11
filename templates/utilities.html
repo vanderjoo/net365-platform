@@ -699,13 +699,13 @@ body #n365h .e{color:var(--bad)}
   function gwPicker() {
     var box = el('div'); box.style.cssText = 'display:none;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0';
     var lab = el('span', null, 'Pay with'); lab.style.cssText = 'font-size:13px;opacity:.75'; box.appendChild(lab);
-    var GWS = [['paystack', '\ud83d\udcb3 Card / Paystack'], ['opay', '\ud83d\udfe2 OPay'], ['monnify', '\ud83c\udfe6 Monnify']], btns = {};
+    var GWS = [['paystack', '\ud83d\udcb3 Card / Paystack'], ['opay', '\ud83d\udfe2 OPay'], ['monnify', '\ud83c\udfe6 Monnify'], ['flutterwave', '\ud83c\udf0a Flutterwave']], btns = {};
     S.gw = S.gw || 'paystack';
     function paint() { Object.keys(btns).forEach(function (k) { var on = S.gw === k; btns[k].style.cssText = 'padding:8px 12px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;border:1.5px solid ' + (on ? 'var(--ember)' : 'var(--line)') + ';background:' + (on ? 'rgba(255,106,26,.14)' : 'var(--panel-2)') + ';color:inherit;display:' + (btns[k].dataset.hide === '1' ? 'none' : 'inline-block'); }); }
     GWS.forEach(function (g) { var b = el('button', null, g[1]); b.type = 'button'; b.dataset.hide = g[0] === 'paystack' ? '0' : '1'; b.addEventListener('click', function () { S.gw = g[0]; paint(); }); btns[g[0]] = b; box.appendChild(b); });
     paint();
     fetch('/api/payment/methods', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) {
-      if (d && d.opay) btns.opay.dataset.hide = '0'; if (d && d.monnify) btns.monnify.dataset.hide = '0';
+      if (d && d.opay) btns.opay.dataset.hide = '0'; if (d && d.monnify) btns.monnify.dataset.hide = '0'; if (d && (d.flutterwave || (d.order || []).indexOf('flutterwave') >= 0)) btns.flutterwave.dataset.hide = '0';
       ((d && d.off) || []).forEach(function (n) { if (btns[n]) btns[n].dataset.hide = '1'; });
       ((d && d.order) || []).slice().reverse().forEach(function (n) { if (btns[n]) box.insertBefore(btns[n], box.children[1] || null); });
       var vis = Object.keys(btns).filter(function (k) { return btns[k].dataset.hide !== '1'; }); if (!vis.length) vis = ['paystack'];
@@ -1501,14 +1501,14 @@ var Elec = (function(){
     box.appendChild(l1); box.appendChild(l2); box.appendChild(chg); box.appendChild(edit);
     /* Payment options: Paystack, plus Monnify and OPay when the admin has switched them on. The method used last is shown first. */
     var gwBox = el('div', 'ln'); gwBox.style.cssText = 'flex-wrap:wrap;gap:8px;display:none;align-items:center'; gwBox.appendChild(el('span', null, 'Pay with'));
-    var GWS = [['paystack', '💳 Card / Paystack'], ['opay', '🟢 OPay'], ['monnify', '🏦 Monnify']], gwBtns = {};
+    var GWS = [['paystack', '💳 Card / Paystack'], ['opay', '🟢 OPay'], ['monnify', '🏦 Monnify'], ['flutterwave', '🌊 Flutterwave']], gwBtns = {};
     S.gw = S.gw || 'paystack';
     function gwPaint(){ Object.keys(gwBtns).forEach(function(k){ var on = S.gw === k; gwBtns[k].style.cssText = 'padding:8px 12px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;border:1.5px solid ' + (on ? 'var(--ember)' : 'var(--line)') + ';background:' + (on ? 'rgba(255,106,26,.14)' : 'var(--panel-2)') + ';color:inherit;display:' + (gwBtns[k].dataset.hide === '1' ? 'none' : 'inline-block'); }); }
     GWS.forEach(function(g){ var b = el('button', null, g[1]); b.type = 'button'; b.dataset.hide = g[0] === 'paystack' ? '0' : '1'; b.addEventListener('click', function(){ S.gw = g[0]; gwPaint(); }); gwBtns[g[0]] = b; gwBox.appendChild(b); });
     gwPaint(); box.appendChild(gwBox);
     fetch('/api/payment/methods', { credentials: 'same-origin' }).then(function(r){ return r.json(); }).then(function(d){
       var off = (d && d.off) || [];
-      if (d && d.opay) gwBtns.opay.dataset.hide = '0'; if (d && d.monnify) gwBtns.monnify.dataset.hide = '0';
+      if (d && d.opay) gwBtns.opay.dataset.hide = '0'; if (d && d.monnify) gwBtns.monnify.dataset.hide = '0'; if (d && (d.flutterwave || (d.order || []).indexOf('flutterwave') >= 0)) gwBtns.flutterwave.dataset.hide = '0';
       off.forEach(function(n){ if (gwBtns[n]) gwBtns[n].dataset.hide = '1'; });
       ((d && d.order) || []).slice().reverse().forEach(function(n){ if (gwBtns[n]) gwBox.insertBefore(gwBtns[n], gwBox.children[1] || null); });
       var vis = Object.keys(gwBtns).filter(function(k){ return gwBtns[k].dataset.hide !== '1'; }); if (!vis.length) vis = ['paystack'];
