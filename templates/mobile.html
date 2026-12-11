@@ -2164,7 +2164,9 @@ async function loadManualOperators(){
   try{
     const res = await fetch(`${API_BASE}/operators/country/${encodeURIComponent(currentCountry)}`);
     const data = await res.json();
-    const ops = Array.isArray(data) ? data : (data.operators || []);
+    const ops = (Array.isArray(data) ? data : (data.operators || []))
+      // Airtime screen shows airtime networks only; data plans and bundles live in the Data orb
+      .filter(op => !/\b(data|bundles?|internet|mifi|router)\b/i.test(String(op.name || '')));
     sel.innerHTML = '<option value="">Select operator</option>';
     ops.forEach(op => {
       const id = op.operatorId || op.id;
