@@ -593,6 +593,9 @@
                 <button class="admin-tab ads-sub" data-tab="success-ads" onclick="switchTab('success-ads')">
                     <i class="fas fa-image"></i> Success Page Ads
                 </button>
+                <button class="admin-tab ads-sub" data-tab="system-ads" onclick="switchTab('system-ads')">
+                    <i class="fas fa-wand-magic-sparkles"></i> System Ads
+                </button>
                 <button class="admin-tab ads-sub" data-tab="homeads" onclick="switchTab('homeads')">
                     <i class="fas fa-rectangle-ad"></i> Home Adverts
                 </button>
@@ -620,6 +623,9 @@
                 </button>
                 <button class="admin-tab" data-tab="users" onclick="switchTab('users')">
                     <i class="fas fa-users"></i> Users
+                </button>
+                <button class="admin-tab" data-tab="purge" onclick="switchTab('purge')">
+                    <i class="fas fa-broom"></i> Data Purge
                 </button>
                 <button class="admin-tab" data-tab="health" onclick="switchTab('health')">
                     <i class="fas fa-heartbeat"></i> System Health
@@ -1083,6 +1089,10 @@
             <div class="tab-panel" id="tab-profit"></div>
             <!-- TAB: LOGS (admin_audit.js) -->
             <div class="tab-panel" id="tab-audit"></div>
+            <!-- TAB: SYSTEM ADS (admin_systemads.js, served by net365_systemads.py) -->
+            <div class="tab-panel" id="tab-system-ads"></div>
+            <!-- TAB: DATA PURGE (admin_purge.js, served by net365_purge.py) -->
+            <div class="tab-panel" id="tab-purge"></div>
 
             <!-- TAB: LIVE SUPPORT -->
             <div class="tab-panel" id="tab-chat">
@@ -3072,7 +3082,7 @@
 
 
         /* Ads & Promotions: one menu button that opens the ad pages (the pages and their badges are unchanged) */
-        const ADS_TABS = ['ads', 'success-ads', 'homeads', 'promotions', 'messages', 'adengine', 'adserve', 'adcredits', 'brands'];
+        const ADS_TABS = ['ads', 'success-ads', 'system-ads', 'homeads', 'promotions', 'messages', 'adengine', 'adserve', 'adcredits', 'brands'];
         function adsToggle(force) {
             const g = document.getElementById('adsGroup'); if (!g) return;
             const open = typeof force === 'boolean' ? force : g.style.display === 'none';
@@ -3131,6 +3141,8 @@
             if (tab === 'audit') { if (typeof loadAudit === 'function') loadAudit(); else _missing('tab-audit', 'loadAudit', 'admin_audit.js'); }
             if (tab === 'intl') { if (typeof loadIntl === 'function') loadIntl(); else _missing('tab-intl', 'loadIntl', 'admin_intl.js'); }
             if (tab === 'profit') { pgShow('engine'); }
+            if (tab === 'system-ads') { if (typeof loadSystemAds === 'function') loadSystemAds(); else _missing('tab-system-ads', 'loadSystemAds', 'net365_systemads.py'); }
+            if (tab === 'purge') { if (typeof loadPurge === 'function') loadPurge(); else _missing('tab-purge', 'loadPurge', 'net365_purge.py'); }
         }
 
 
@@ -3390,7 +3402,7 @@
                 if (C.score) h += `<td title="Rating ${u.score}/100: how recently, how often and how much they buy, how verified they are, minus failed payments"><div class="ud-stars">${udStars(u.score)}</div><div class="ud-sub">${u.score}/100</div></td>`;
                 if (C.joined) h += `<td class="ud-sub">${udAgo(u.created_at)}</td>`;
                 h += `<td onclick="event.stopPropagation()"><div class="ud-menu"><button class="btn btn-sm btn-outline" onclick="udPop('udM${u.id}')">⋯</button><div class="ud-pop" id="udM${u.id}">
-                    <button onclick="udOpen(${u.id})">👁 View profile</button><button onclick="openEditUser(${u.id})">✏️ Edit details</button><button onclick="udAct('suspendUser',${u.id})">⏸ Suspend</button><button onclick="udAct('blockUser',${u.id})">⛔ Block</button><button onclick="udAct('reactivateUser',${u.id})">✅ Reactivate</button><button onclick="showSetPasswordModal(${u.id}, '${escapeHtml(u.full_name || u.email || '').replace(/'/g, '')}')">🔑 Set password</button><button onclick="navigator.clipboard.writeText('${escapeHtml(u.email || '')}');showToast('Email copied','success')">📋 Copy email</button><button onclick="udAct('deleteUser',${u.id})">🗑 Delete</button></div></div></td></tr>`;
+                    <button onclick="udOpen(${u.id})">👁 View profile</button><button onclick="openEditUser(${u.id})">✏️ Edit details</button><button onclick="udAct('suspendUser',${u.id})">⏸ Suspend</button><button onclick="udAct('blockUser',${u.id})">⛔ Block</button><button onclick="udAct('reactivateUser',${u.id})">✅ Reactivate</button><button onclick="showSetPasswordModal(${u.id}, '${escapeHtml(u.full_name || u.email || '').replace(/'/g, '')}')">🔑 Set password</button><button onclick="navigator.clipboard.writeText('${escapeHtml(u.email || '')}');showToast('Email copied','success')">📋 Copy email</button><button onclick="udAct('deleteUser',${u.id})">🗑 Delete</button><button style="color:#ef4444" onclick="udAct('purgeUserForever',${u.id})">☠ Purge permanently</button></div></div></td></tr>`;
             });
             udEl('udTable').innerHTML = h + '</tbody></table>';
             udPager(); udSelLabel();
@@ -6741,6 +6753,7 @@ Completed: ${r.completed_at ? formatDate(r.completed_at) : 'N/A'}
                                                 <button class="btn btn-sm btn-primary" onclick="showSetPasswordModal(${u.id}, '${escapeHtml(u.full_name || u.email || '')}')">Set PW</button>
                                                 <button class="btn btn-sm btn-outline" onclick="openEditUser(${u.id})"><i class="fas fa-pen"></i> Edit</button>
                                                 <button class="btn btn-sm btn-danger" onclick="deleteUser(${u.id})"><i class="fas fa-trash"></i> Delete</button>
+                                                <button class="btn btn-sm btn-danger" onclick="purgeUserForever(${u.id})" title="Remove the account and all its data for good"><i class="fas fa-skull"></i> Purge</button>
                                             </div>
                                         </td>
                                     </tr>
@@ -7866,6 +7879,8 @@ function showCreateSuccessAdModal() {
     <script src="/admin_intl.js"></script>
     <script src="/admin_audit.js"></script>
     <script src="/admin_profit.js"></script>
+    <script src="/admin_systemads.js"></script>
+    <script src="/admin_purge.js"></script>
 <div class="ud-drawer-bg" id="udDrawerBg" onclick="udCloseDrawer()"></div><div class="ud-drawer" id="udDrawer"></div>
 <div class="ud-drawer-bg" id="txDrawerBg" onclick="txClose()"></div><div class="ud-drawer" id="txDrawer"></div>
 </body>
