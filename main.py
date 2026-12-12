@@ -8695,6 +8695,14 @@ class ReloadlyWebApp:
                 except Exception as _ph_e:
                     logger.error(f"Payment health NOT loaded: {_ph_e}", exc_info=True)
                 try:
+                    # Dealers: sign-up, approval, commission rates, ledger, spend-only commission (net365_dealers.py)
+                    from net365_dealers import init_dealers
+                    init_dealers(self.app, db, admin_required, login_required,
+                                 decrypt_payload=decrypt_payload, encrypt=encrypt_pii, decrypt=decrypt_pii,
+                                 notify=lambda _u, _t, _m: db.create_notification(_u, _t, _m, "info"))
+                except Exception as _dl_e:
+                    logger.error(f"Dealers NOT loaded: {_dl_e}", exc_info=True)
+                try:
                     from net365_vtpass_intl import init_vtpass_intl
 
                     def _vi_chat_err(_uid, _amt):
