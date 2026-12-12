@@ -624,6 +624,9 @@
                 <button class="admin-tab" data-tab="users" onclick="switchTab('users')">
                     <i class="fas fa-users"></i> Users
                 </button>
+                <button class="admin-tab" data-tab="dealers" onclick="switchTab('dealers')">
+                    <i class="fas fa-handshake"></i> Dealers
+                </button>
                 <button class="admin-tab" data-tab="purge" onclick="switchTab('purge')">
                     <i class="fas fa-broom"></i> Data Purge
                 </button>
@@ -1093,6 +1096,7 @@
             <!-- TAB: SYSTEM ADS (admin_systemads.js, served by net365_systemads.py) -->
             <div class="tab-panel" id="tab-system-ads"></div>
             <!-- TAB: DATA PURGE (admin_purge.js, served by net365_purge.py) -->
+            <div class="tab-panel" id="tab-dealers"><div class="panel" id="dealersPanel">Loading…</div></div>
             <div class="tab-panel" id="tab-purge"></div>
 
             <!-- TAB: LIVE SUPPORT -->
@@ -3143,6 +3147,7 @@
             if (tab === 'intl') { if (typeof loadIntl === 'function') loadIntl(); else _missing('tab-intl', 'loadIntl', 'admin_intl.js'); }
             if (tab === 'profit') { pgShow('engine'); }
             if (tab === 'system-ads') { if (typeof loadSystemAds === 'function') loadSystemAds(); else _missing('tab-system-ads', 'loadSystemAds', 'net365_systemads.py'); }
+            if (tab === 'dealers') { if (typeof loadDealers === 'function') loadDealers(); else _missing('tab-dealers', 'loadDealers', 'net365_dealers.py'); }
             if (tab === 'purge') { if (typeof loadPurge === 'function') loadPurge(); else _missing('tab-purge', 'loadPurge', 'net365_purge.py'); }
         }
 
@@ -7883,6 +7888,7 @@ function showCreateSuccessAdModal() {
     <script src="/admin_systemads.js"></script>
     <script src="/admin_purge.js"></script>
     <script src="/admin_payhealth.js"></script>
+    <script src="/admin_dealers.js"></script>
 <div class="ud-drawer-bg" id="udDrawerBg" onclick="udCloseDrawer()"></div><div class="ud-drawer" id="udDrawer"></div>
 <div class="ud-drawer-bg" id="txDrawerBg" onclick="txClose()"></div><div class="ud-drawer" id="txDrawer"></div>
 </body>

@@ -451,7 +451,7 @@ def init_payhealth(app, db, admin_required, verify=None, finalize=None, send_ema
 
     @app.route("/admin_payhealth.js", methods=["GET"], endpoint="payhealth_js")
     def _ph_js():
-        return Response(ADMIN_JS, mimetype="application/javascript", headers={"Cache-Control": "no-cache"})
+        return Response(ADMIN_JS, content_type="application/javascript; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
     return {"scan": scan, "summary": summary}
 
