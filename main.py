@@ -4655,13 +4655,33 @@ def _env_float(name, default):
         return float(default)
 
 
-def server_fee_for(service_amount, currency="NGN"):
+def channel_surcharge(service_amount, currency="NGN", channel=None):
+    """Flat extra fee for WhatsApp purchases only (Meta bills each message Net365 sends there; Telegram and the web cost
+    nothing per message). WA_FEE_FLAT_NGN=0 (default) means no surcharge. WA_FEE_WAIVE_ABOVE_NGN waives it on large tickets
+    whose margin already covers the messages (0 = never waive). Must equal the same two values in the bot (server.js)."""
+    if str(channel or "").strip().lower() != "whatsapp" or str(currency or "").upper() != "NGN":
+        return 0.0
+    flat = _env_float("WA_FEE_FLAT_NGN", 0)
+    if flat <= 0:
+        return 0.0
+    waive = _env_float("WA_FEE_WAIVE_ABOVE_NGN", 0)
+    try:
+        if waive > 0 and float(service_amount) >= waive:
+            return 0.0
+    except (TypeError, ValueError):
+        return 0.0
+    return round(flat, 2)
+
+
+def server_fee_for(service_amount, currency="NGN", channel=None):
     """THE fee rule (server-authoritative). Customer pays airtime + this fee.
-    FEE_PERCENT (default 2.5) of the airtime; FEE_MIN_NGN (default 0) is a floor for NGN only."""
+    FEE_PERCENT (default 2.5) of the airtime; FEE_MIN_NGN (default 0) is a floor for NGN only.
+    channel="whatsapp" adds the optional WhatsApp surcharge (see channel_surcharge)."""
     pct = _env_float("FEE_PERCENT", 2.5)
     fee = float(service_amount) * pct / 100.0
     if str(currency or "").upper() == "NGN":
         fee = max(fee, _env_float("FEE_MIN_NGN", 0))
+    fee += channel_surcharge(service_amount, currency, channel)
     return round(fee, 2)
 
 
@@ -4703,17 +4723,18 @@ def split_topup_amounts(data, total_amount, user_id=None):
     if raw in (None, "", 0, "0"):
         # Invert total = service + fee(service). Exact for pure percent; refined for the NGN floor.
         pct = _env_float("FEE_PERCENT", 2.5)
-        service_amount = round(total_amount / (1 + pct / 100.0), 2)
+        _flat = channel_surcharge(total_amount, currency, (data or {}).get("source"))
+        service_amount = round((total_amount - _flat) / (1 + pct / 100.0), 2)
         if currency == "NGN":
             floor = _env_float("FEE_MIN_NGN", 0)
-            if total_amount - service_amount < floor:
-                service_amount = round(total_amount - floor, 2)
+            if total_amount - service_amount < floor + _flat:
+                service_amount = round(total_amount - floor - _flat, 2)
     else:
         service_amount = round(float(raw), 2)
     if service_amount <= 0 or service_amount > total_amount + 1e-9:
         raise ValueError("Invalid recharge amount or checkout total")
     fee_paid = round(total_amount - service_amount, 2)
-    required = server_fee_for(service_amount, currency)
+    required = server_fee_for(service_amount, currency, channel=(data or {}).get("source"))
     allowed_discount = 0.0
     _code = str((data or {}).get("referral_code") or "").strip()
     if _code:
@@ -8697,11 +8718,29 @@ class ReloadlyWebApp:
                 try:
                     # Dealers: sign-up, approval, commission rates, ledger, spend-only commission (net365_dealers.py)
                     from net365_dealers import init_dealers
-                    init_dealers(self.app, db, admin_required, login_required,
+                    try:
+                        from net365_whatsapp import bot_required as _dl_bot_required
+                    except Exception:
+                        _dl_bot_required = None
+                    init_dealers(self.app, db, admin_required, login_required, bot_required=_dl_bot_required,
                                  decrypt_payload=decrypt_payload, encrypt=encrypt_pii, decrypt=decrypt_pii,
                                  notify=lambda _u, _t, _m: db.create_notification(_u, _t, _m, "info"))
                 except Exception as _dl_e:
                     logger.error(f"Dealers NOT loaded: {_dl_e}", exc_info=True)
+                try:
+                    # Invite-a-friend upgrade: share by any channel, email invites, tracker (net365_invite.py).
+                    # The reward is still the admin's Bonus/Commission setting.
+                    from net365_invite import init_invite
+                    init_invite(self.app, db, login_required, admin_required=admin_required,
+                                send_email=lambda _to, _subj, _msg: send_email_notification(_to, _subj, _msg))
+                except Exception as _iv_e:
+                    logger.error(f"Invite upgrade NOT loaded: {_iv_e}", exc_info=True)
+                try:
+                    # WhatsApp profitability: message cost, profit by channel, fee simulator (net365_wacost.py)
+                    from net365_wacost import init_wacost
+                    init_wacost(self.app, admin_required, get_conn=db.get_db_connection)
+                except Exception as _wc_e:
+                    logger.error(f"WhatsApp cost tools NOT loaded: {_wc_e}", exc_info=True)
                 try:
                     from net365_vtpass_intl import init_vtpass_intl
 
@@ -18056,7 +18095,7 @@ class ReloadlyWebApp:
                         quantity = 1
                     amount = round(amount * quantity, 2)
                     account = _np.local_number(phone)
-            fee = 0.0 if product == "jamb" else (server_fee_for(amount, "NGN") if src in ("telegram", "whatsapp") else 0.0)
+            fee = 0.0 if product == "jamb" else (server_fee_for(amount, "NGN", channel=src) if src in ("telegram", "whatsapp") else 0.0)
             fee, _fr = _checkout_fee(service, amount, src, d, fee, product)
             if _fr:
                 return _fr
@@ -18403,7 +18442,7 @@ class ReloadlyWebApp:
             if v.get("min_amount") and amount < float(v["min_amount"]):
                 return jsonify({"success": False, "error": f"The minimum for this meter is ₦{float(v['min_amount']):,.0f}"}), 400
             src = str(d.get("source") or "")
-            fee = server_fee_for(amount, "NGN") if src in ("telegram", "whatsapp") else 0.0
+            fee = server_fee_for(amount, "NGN", channel=src) if src in ("telegram", "whatsapp") else 0.0
             fee, _fr = _checkout_fee("electricity", amount, src, d, fee)
             if _fr:
                 return _fr
@@ -18512,7 +18551,7 @@ class ReloadlyWebApp:
                 return jsonify({"success": False, "error": "Enter a valid Nigerian phone number"}), 400
             amount = float(plan["price"])
             src = str(d.get("source") or "")
-            fee = server_fee_for(amount, "NGN") if src in ("telegram", "whatsapp") else 0.0
+            fee = server_fee_for(amount, "NGN", channel=src) if src in ("telegram", "whatsapp") else 0.0
             fee, _fr = _checkout_fee("insurance", amount, src, d, fee)
             if _fr:
                 return _fr
@@ -18877,7 +18916,7 @@ class ReloadlyWebApp:
             _chat_src = str(data.get("source") or "")
             _svc_fee = 0.0
             if _chat_src in ("telegram", "whatsapp") and str(currency).upper() == "NGN":
-                _svc_fee = server_fee_for(amount, "NGN")
+                _svc_fee = server_fee_for(amount, "NGN", channel=_chat_src)
             _charge = round(amount + _svc_fee, 2)
 
             result = self.platform.create_payment(
