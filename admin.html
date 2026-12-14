@@ -627,6 +627,9 @@
                 <button class="admin-tab" data-tab="dealers" onclick="switchTab('dealers')">
                     <i class="fas fa-handshake"></i> Dealers
                 </button>
+                <button class="admin-tab" data-tab="invites" onclick="switchTab('invites')">
+                    <i class="fas fa-paper-plane"></i> Invites
+                </button>
                 <button class="admin-tab" data-tab="purge" onclick="switchTab('purge')">
                     <i class="fas fa-broom"></i> Data Purge
                 </button>
@@ -1070,6 +1073,30 @@
                         <div class="ov-box"><h4><span>Where to put effort</span><span class="ud-dim" style="text-transform:none;letter-spacing:0">earning today vs deserves</span></h4><div id="pgAlloc"></div></div>
                     </div>
                     <div class="ov-box"><h4><span>Next 30 days</span><span id="pgFcConf" class="ud-dim" style="text-transform:none;letter-spacing:0"></span></h4><div id="pgFc"></div></div>
+                    <div class="ov-box" id="wacBox"><h4><span>WhatsApp profitability</span><span class="ud-dim" style="text-transform:none;letter-spacing:0">Meta bills every message the bot sends; set the cost, watch the profit, test fees</span></h4>
+                        <div id="wacTop" class="ud-dim" style="font-size:12.5px;margin-bottom:8px">Loading…</div>
+                        <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-bottom:10px">
+                            <label style="font-size:12px">Cost per WhatsApp message (₦)<br><input id="wacCost" class="pg-in" style="width:110px" type="number" step="any" min="0"></label>
+                            <label style="font-size:12px">Messages per purchase<br><input id="wacMsgs" class="pg-in" style="width:110px" type="number" step="any" min="0"></label>
+                            <label style="font-size:12px">Lowest acceptable profit per purchase (₦)<br><input id="wacTarget" class="pg-in" style="width:130px" type="number" step="any"></label>
+                            <button class="btn btn-sm btn-primary" onclick="wacSave()">Save</button>
+                            <button class="btn btn-sm btn-outline" id="wacUseMeasured" style="display:none" onclick="wacUseMeasured()">Use the bot's measured messages</button>
+                        </div>
+                        <div style="font-weight:700;font-size:12px;margin:12px 0 6px">Real purchases, last <select id="wacDays" class="pg-in" onchange="wacSummary()"><option value="7">7</option><option value="30" selected>30</option><option value="90">90</option></select> days</div>
+                        <div id="wacChan" style="overflow-x:auto"></div>
+                        <div style="font-weight:700;font-size:12px;margin:14px 0 6px">WhatsApp by purchase size <span class="ud-dim" style="font-weight:400">profit per purchase after message cost</span></div>
+                        <div id="wacBands" style="overflow-x:auto"></div>
+                        <div style="font-weight:700;font-size:12px;margin:14px 0 6px">Simulator: what fee makes WhatsApp pay?</div>
+                        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:8px">
+                            <label style="font-size:12px">Purchase (₦)<br><input id="wsT" class="pg-in" style="width:90px" type="number" value="2000"></label>
+                            <label style="font-size:12px">Supplier commission %<br><input id="wsC" class="pg-in" style="width:90px" type="number" step="any" value="3"></label>
+                            <label style="font-size:12px">Normal fee %<br><input id="wsF" class="pg-in" style="width:80px" type="number" step="any" value="2.5"></label>
+                            <label style="font-size:12px">WhatsApp flat fee (₦)<br><input id="wsFlat" class="pg-in" style="width:90px" type="number" step="any" value="0"></label>
+                            <label style="font-size:12px">Waive at or above (₦)<br><input id="wsW" class="pg-in" style="width:100px" type="number" step="any" value="0"></label>
+                            <button class="btn btn-sm btn-primary" onclick="wacSim()">Calculate</button>
+                        </div>
+                        <div id="wacSimOut"></div>
+                    </div>
                     <div class="ov-box"><h4><span>What-if simulator</span><span class="ud-dim" style="text-transform:none;letter-spacing:0">put in a volume, see the cost and profit</span></h4><div id="pgSim"><div class="ud-skel"></div></div></div>
                     <div class="ov-box"><h4>By service</h4><div style="overflow-x:auto" id="pgTblService"></div></div>
                     <div class="ov-box"><h4>By sales channel</h4><div style="overflow-x:auto" id="pgTblChannel"></div></div>
@@ -1097,6 +1124,7 @@
             <div class="tab-panel" id="tab-system-ads"></div>
             <!-- TAB: DATA PURGE (admin_purge.js, served by net365_purge.py) -->
             <div class="tab-panel" id="tab-dealers"><div class="panel" id="dealersPanel">Loading…</div></div>
+            <div class="tab-panel" id="tab-invites"><div class="panel" id="invitePanel">Loading…</div></div>
             <div class="tab-panel" id="tab-purge"></div>
 
             <!-- TAB: LIVE SUPPORT -->
@@ -3147,6 +3175,7 @@
             if (tab === 'intl') { if (typeof loadIntl === 'function') loadIntl(); else _missing('tab-intl', 'loadIntl', 'admin_intl.js'); }
             if (tab === 'profit') { pgShow('engine'); }
             if (tab === 'system-ads') { if (typeof loadSystemAds === 'function') loadSystemAds(); else _missing('tab-system-ads', 'loadSystemAds', 'net365_systemads.py'); }
+            if (tab === 'invites') { if (typeof loadInviteAdmin === 'function') loadInviteAdmin(); else _missing('tab-invites', 'loadInviteAdmin', 'net365_invite.py'); }
             if (tab === 'dealers') { if (typeof loadDealers === 'function') loadDealers(); else _missing('tab-dealers', 'loadDealers', 'net365_dealers.py'); }
             if (tab === 'purge') { if (typeof loadPurge === 'function') loadPurge(); else _missing('tab-purge', 'loadPurge', 'net365_purge.py'); }
         }
@@ -3786,7 +3815,7 @@
         }
         function pgRangeBar() { pgEl('pgRange').innerHTML = [[7, '7 days'], [30, '30 days'], [90, '90 days']].map(([k, l]) => `<button class="${PG.days === k ? 'on' : ''}" onclick="pgSetDays(${k})">${l}</button>`).join(''); }
         function pgSetDays(n) { PG.days = n; pgRangeBar(); pgLoad(); }
-        function pgInit() { if (!PG.ready) { PG.ready = true; pgRangeBar(); pgPreview(); pgThr(); } pgLoad(); pgFeesLoad(); }
+        function pgInit() { if (!PG.ready) { PG.ready = true; pgRangeBar(); pgPreview(); pgThr(); } pgLoad(); pgFeesLoad(); if (typeof wacLoad === 'function') wacLoad(); }
         async function pgLoad() {
             pgEl('pgKpis').innerHTML = '<div class="ud-skel"></div><div class="ud-skel"></div>';
             try { const d = await adminFetch(`/api/admin/profit/engine?days=${PG.days}&tz=${txTz()}`); if (!d.success) throw new Error(d.error || 'Could not load'); PG.d = d; pgDraw(d); }
@@ -3925,6 +3954,54 @@
             for (const s of ['electricity', 'tv', 'data', 'education', 'insurance']) await adminFetch('/api/admin/fees/rule', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ service: s, mode: 'live', pct: 2.5, min_fee: 0 }) });
             showToast('2.5% fee is now live on bill services', 'success'); pgFeesLoad(); pgLoad();
         }
+
+        // ---- WhatsApp profitability (net365_wacost.py)
+        const WAC = { s: null, m: null };
+        const wacN = (v) => (v === null || v === undefined) ? '-' : (v < 0 ? '-' : '') + '₦' + Math.abs(Math.round(v * 100) / 100).toLocaleString();
+        const wacT = (head, rows) => '<table class="pg-t"><thead><tr>' + head.map((h, i) => `<th class="${i ? 'r' : ''}">${h}</th>`).join('') + '</tr></thead><tbody>' + rows.map(r => '<tr>' + r.map((c, i) => `<td class="${i ? 'r' : ''}">${c}</td>`).join('') + '</tr>').join('') + '</tbody></table>';
+        async function wacLoad() {
+            try {
+                const d = await adminFetch('/api/admin/wacost'); if (!d.success) throw new Error(d.error || 'Could not load');
+                WAC.s = d.settings; WAC.m = d.measured;
+                pgEl('wacCost').value = d.settings.msg_cost_ngn; pgEl('wacMsgs').value = d.settings.msgs_per_purchase; pgEl('wacTarget').value = d.settings.target_margin_ngn;
+                const e = d.enforced; pgEl('wsF').value = e.percent; pgEl('wsFlat').value = e.flat_ngn; pgEl('wsW').value = e.waive_above_ngn;
+                let top = `The server charges WhatsApp customers a flat fee of <b>${e.flat_ngn > 0 ? wacN(e.flat_ngn) : 'none'}</b>${e.flat_ngn > 0 && e.waive_above_ngn > 0 ? `, waived from ${wacN(e.waive_above_ngn)}` : ''} on top of the normal ${e.percent}%. These two values are set as WA_FEE_FLAT_NGN and WA_FEE_WAIVE_ABOVE_NGN on the Flask service and on the bot, and must match.`;
+                const m = d.measured;
+                if (m) { top += `<br>The bot counted <b>${m.messages}</b> messages and <b>${m.purchases}</b> purchases today${m.msgs_per_purchase ? `: <b>${m.msgs_per_purchase}</b> messages per purchase, about <b>${wacN(m.est_cost_per_purchase_ngn)}</b> each` : ''}.`; pgEl('wacUseMeasured').style.display = m.msgs_per_purchase ? '' : 'none'; }
+                else top += '<br>The bot\'s live message counter is not reachable, so the numbers below use your settings.';
+                pgEl('wacTop').innerHTML = top; wacSummary(); wacSim();
+            } catch (e) { if (e.message === 'unauthorized') return; pgEl('wacTop').textContent = e.message || 'Could not load'; }
+        }
+        async function wacSave() {
+            const v = (id) => parseFloat(pgEl(id).value);
+            const r = await adminFetch('/api/admin/wacost/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ msg_cost_ngn: v('wacCost'), msgs_per_purchase: v('wacMsgs'), target_margin_ngn: v('wacTarget') }) });
+            if (r.success) { showToast('WhatsApp cost saved', 'success'); wacLoad(); } else showToast(r.error || 'Could not save', 'error');
+        }
+        function wacUseMeasured() { if (WAC.m && WAC.m.msgs_per_purchase) { pgEl('wacMsgs').value = WAC.m.msgs_per_purchase; wacSave(); } }
+        async function wacSummary() {
+            try {
+                const d = await adminFetch('/api/admin/wacost/summary?days=' + pgEl('wacDays').value); if (!d.success) throw new Error(d.error || 'Could not load');
+                const names = { whatsapp: 'WhatsApp', telegram: 'Telegram', web: 'Website and app' };
+                pgEl('wacChan').innerHTML = wacT(['Channel', 'Purchases', 'Customers pay', 'Fees', 'Profit before messages', 'Message cost', 'Profit after', 'Per purchase'],
+                    Object.keys(names).map(k => { const c = d.channels[k]; return [names[k], c.purchases.toLocaleString(), wacN(c.volume), wacN(c.fee), wacN(c.margin_before), c.message_cost ? wacN(-c.message_cost) : '-', `<b class="${c.margin_after < 0 ? 'pg-neg' : ''}">${wacN(c.margin_after)}</b>`, `<span class="${c.per_purchase < 0 ? 'pg-neg' : ''}">${wacN(c.per_purchase)}</span>`]; }))
+                    + `<div class="ud-dim" style="font-size:11.5px;margin-top:4px">Profit = supplier commission + customer fee − payment gateway cost, using the Credits rate card and gateway settings. WhatsApp message cost is ${d.settings.msgs_per_purchase} × ${wacN(d.settings.msg_cost_ngn)} = ${wacN(d.cost_per_purchase)} per purchase. Rates marked estimated use your default commission.</div>`;
+                pgEl('wacBands').innerHTML = wacT(['Purchase size (₦)', 'Purchases', 'Profit before', 'Profit after', 'Per purchase', 'Below your minimum'],
+                    d.whatsapp_by_ticket.map(b => [b.band, b.purchases, wacN(b.before), `<b class="${b.after < 0 ? 'pg-neg' : ''}">${wacN(b.after)}</b>`, wacN(b.avg_after), b.purchases ? `${b.losing} of ${b.purchases}` : '-']));
+            } catch (e) { if (e.message === 'unauthorized') return; pgEl('wacChan').textContent = e.message || 'Could not load'; }
+        }
+        async function wacSim() {
+            const g = (id) => encodeURIComponent(pgEl(id).value || 0);
+            const q = `ticket=${g('wsT')}&comm_pct=${g('wsC')}&fee_pct=${g('wsF')}&flat=${g('wsFlat')}&waive=${g('wsW')}&msgs=${g('wacMsgs')}&msg_cost=${g('wacCost')}&target=${g('wacTarget')}`;
+            try {
+                const d = await adminFetch('/api/admin/wacost/simulate?' + q); if (!d.success) throw new Error(d.error || 'Could not calculate');
+                const w = d.web, a = d.whatsapp, r = d.recommended;
+                const line = (n, x) => `<div class="tx-kpi"><span>${n}</span><b class="${x.net < 0 ? 'pg-neg' : ''}">${wacN(x.net)}</b><div class="ud-dim" style="font-size:11.5px">commission ${wacN(x.commission)} + fee ${wacN(x.fee)} − gateway ${wacN(x.gateway)}${x.messages ? ' − messages ' + wacN(x.messages) : ''}</div></div>`;
+                const rec = r.flat === null ? `<div class="tx-ins">⚠️ ${escapeHtml(r.note)}</div>` : `<div class="tx-ins">💡 To keep every purchase from ₦500 up at or above your minimum, charge WhatsApp customers <b>${wacN(r.flat)}</b>${r.waive_above ? `, waived from <b>${wacN(r.waive_above)}</b>` : ''}. Set <code>WA_FEE_FLAT_NGN=${r.flat}</code>${r.waive_above ? ` and <code>WA_FEE_WAIVE_ABOVE_NGN=${r.waive_above}</code>` : ''} on both the Flask service and the bot. This purchase alone needs ${d.breakeven_flat === null ? 'more than ₦2,000' : wacN(d.breakeven_flat)}.</div>`;
+                pgEl('wacSimOut').innerHTML = `<div class="ov-grid">${line('Website / Telegram', w)}${line('WhatsApp', a)}</div>${rec}`
+                    + wacT(['Purchase (₦)', 'Website', 'WhatsApp with this fee', 'WhatsApp fee charged', 'Fee that breaks even'], d.table.map(t => [t.ticket.toLocaleString(), wacN(t.web), `<span class="${t.whatsapp < 0 ? 'pg-neg' : ''}">${wacN(t.whatsapp)}</span>`, wacN(t.fee), t.breakeven_flat === null ? 'never' : wacN(t.breakeven_flat)]));
+            } catch (e) { if (e.message === 'unauthorized') return; pgEl('wacSimOut').textContent = e.message || 'Could not calculate'; }
+        }
+
         // ---- What-if simulator: type a volume, see cost and profit (runs in the browser on your Assumptions)
         const SIM = { A: null, svc: ['airtime', 'data', 'electricity', 'tv', 'education'], routes: ['paystack', 'monnify', 'opay', 'flutterwave', 'wallet'], init: false };
         function simGw(A, gw, amt) { const g = A.gateway[gw] || A.gateway.other || { pct: 1.5, flat: 0, cap: 0, flat_from: 0 }; let c = amt * g.pct / 100 + (amt >= (g.flat_from || 0) ? (g.flat || 0) : 0); if (g.cap > 0) c = Math.min(c, g.cap); return c; }
@@ -7889,6 +7966,7 @@ function showCreateSuccessAdModal() {
     <script src="/admin_purge.js"></script>
     <script src="/admin_payhealth.js"></script>
     <script src="/admin_dealers.js"></script>
+    <script src="/admin_invite.js"></script>
 <div class="ud-drawer-bg" id="udDrawerBg" onclick="udCloseDrawer()"></div><div class="ud-drawer" id="udDrawer"></div>
 <div class="ud-drawer-bg" id="txDrawerBg" onclick="txClose()"></div><div class="ud-drawer" id="txDrawer"></div>
 </body>
