@@ -8742,6 +8742,13 @@ class ReloadlyWebApp:
                 except Exception as _wc_e:
                     logger.error(f"WhatsApp cost tools NOT loaded: {_wc_e}", exc_info=True)
                 try:
+                    # "Around me": local business listings, radius search, sponsored boosts (net365_places.py)
+                    from net365_places import init_places
+                    init_places(self.app, db, admin_required, login_required,
+                                notify=lambda _u, _t, _m: db.create_notification(_u, _t, _m, "info"))
+                except Exception as _pl_e:
+                    logger.error(f"Around me (places) NOT loaded: {_pl_e}", exc_info=True)
+                try:
                     from net365_vtpass_intl import init_vtpass_intl
 
                     def _vi_chat_err(_uid, _amt):
