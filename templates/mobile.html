@@ -1828,6 +1828,7 @@ const FEATURES = { utilities: false };   // electricity / cable bill payments
 // ============================================================
 // VIEW MANAGER
 // ============================================================
+window.n3AirtimeFor = function (num, amt) { showView('recharge'); setTimeout(function () { var e = document.getElementById('phoneInput'); if (e) { e.value = num; e.dispatchEvent(new Event('input', { bubbles: true })); } if (amt) { var a = document.getElementById('amountInput'); if (a) { a.value = amt; a.dispatchEvent(new Event('input', { bubbles: true })); } } }, 150); };
 function showView(name){
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   const target = document.getElementById('view-' + name);
@@ -2233,6 +2234,7 @@ function updateBreakdown(){
   document.getElementById('bdAirtime').textContent = `${currentSymbol}${amt.toFixed(2)}`;
   document.getElementById('bdFee').textContent = `${currentSymbol}${fee.toFixed(2)}`;
   document.getElementById('bdTotal').textContent = `${currentSymbol}${total.toFixed(2)}`;
+  try { var _cr = document.getElementById('payBtn'); if (window.N3Comm && _cr) window.N3Comm('airtime', amt, _cr); } catch (e) {}
   updatePayButton();
 }
 function updatePayButton(){
@@ -4339,6 +4341,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!box.firstChild) box.appendChild(el('p', 'm', 'No match. Try another name.'));
       }
       q.addEventListener('input', draw); draw();
+      var pe = window.N3PreTake && window.N3PreTake('electricity');
+      if (pe && pe.target) { dm.value = pe.target; if (pe.meter_type) dt.value = pe.meter_type; post('/api/electricity/detect', { meter: pe.target, meter_type: pe.meter_type || 'prepaid' }).then(function (x) { var m = x.ok && x.data.success && x.data.matches && x.data.matches[0]; if (m) { window.N3Pre = { kind: 'electricity-form', target: pe.target, amount: pe.amount, meter_type: pe.meter_type || 'prepaid', name: pe.name }; elecForm({ key: m.key, name: m.name }); } }).catch(function () {}); }
     }).catch(function () { screen('Electricity', home); add(S.body, el('p', null, 'No connection. Please try again.')); });
   }
   /* Net365 "My saved" picker: the customer's own saved numbers, meters and smartcards as one-tap chips (nothing to retype). */
@@ -4379,7 +4383,7 @@ document.addEventListener('DOMContentLoaded', () => {
     add(S.body, savedPicker('electricity', function (i) { return !i.product || i.product === d.key; }, function (i) { if (i.meter_type) meterType.value = i.meter_type; meter.value = i.target; if (i.last_amount) { amount.value = i.last_amount; amount.dispatchEvent(new Event('input')); } reset(); checkBtn.click(); }), field('Meter type', meterType), field('Meter number', meter), field('Amount', amount), checkBtn, info, contact.node, payBtn, err);
     [meterType, meter].forEach(function (x) { x.addEventListener('input', reset); x.addEventListener('change', reset); });
     var min = 500;
-    function upd() { var v = Number(amount.value); payBtn.textContent = v > 0 ? 'Pay ' + money(v) : 'Pay'; payBtn.disabled = !(verified && v >= min); }
+    function upd() { var v = Number(amount.value); if (window.N3Comm) window.N3Comm('electricity', v, payBtn); payBtn.textContent = v > 0 ? 'Pay ' + money(v) : 'Pay'; payBtn.disabled = !(verified && v >= min); }
     amount.addEventListener('input', upd);
     checkBtn.addEventListener('click', function () {
       err.style.display = 'none'; reset(); checkBtn.disabled = true; checkBtn.textContent = 'Checking...';
@@ -4397,6 +4401,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } else showErr(err, r.data && (r.data.error || r.data.message));
       }).catch(function () { checkBtn.disabled = false; checkBtn.textContent = 'Check meter'; showErr(err, 'No connection. Please try again.'); });
     });
+    setTimeout(function () { var pf = window.N3PreTake && window.N3PreTake('electricity-form'); if (pf) { meter.value = pf.target; if (pf.meter_type) meterType.value = pf.meter_type; if (pf.amount) { amount.value = pf.amount; amount.dispatchEvent(new Event('input')); } checkBtn.click(); } }, 0);
     payBtn.addEventListener('click', function () {
       var bad = contact.check(); if (bad) { showErr(err, bad); return; }
       payNow(payBtn, err, '/api/electricity/checkout', { key: d.key, meter: meter.value, meter_type: meterType.value, phone: contact.phone(), email: contact.email(), amount: Number(amount.value) });
@@ -4421,7 +4426,7 @@ document.addEventListener('DOMContentLoaded', () => {
     plans.forEach(function (p) { var b = el('button', 'row'); add(b, el('b', null, p.name), el('div', 'm', money(p.price))); b.addEventListener('click', function () { pick(p); }); S.body.appendChild(b); });
   }
 
-  function tvProducts() { productList('Cable TV', TV, function (it) { loadPlans('/api/services/catalog?product=' + it[0], it[1], tvProducts, function (plans) { add(S.body, el('p', 'm', 'Choose a package')); planRows(plans, function (p) { tvForm(it, p); }); }); }); }
+  function tvProducts() { var pt = window.N3Pre && window.N3Pre.kind === 'tv' && window.N3Pre.network ? String(window.N3Pre.network).toLowerCase() : ''; var autoTv = pt && TV.filter(function (n) { return pt.indexOf(n[0]) >= 0; })[0]; productList('Cable TV', TV, function (it) { loadPlans('/api/services/catalog?product=' + it[0], it[1], tvProducts, function (plans) { add(S.body, el('p', 'm', 'Choose a package')); planRows(plans, function (p) { tvForm(it, p); }); }); }); if (autoTv) { var tb = S.body.querySelectorAll('button.row'); TV.forEach(function (n, k) { if (n === autoTv && tb[k]) tb[k].click(); }); } }
   function tvForm(prod, plan) {
     screen(prod[1], function () { tvProducts(); });
     var card = prod[0] !== 'showmax', verified = !card, err = errBox(), info = el('div');
@@ -4430,6 +4435,8 @@ document.addEventListener('DOMContentLoaded', () => {
     add(S.body, el('p', null, plan.name + ' - ' + money(plan.price)));
     if (card) { add(S.body, savedPicker('tv', function (i) { return !i.product || i.product === prod[0]; }, function (i) { acct.value = i.target; acct.dispatchEvent(new Event('input')); chk.click(); }), field('Smartcard number', acct), chk, info); acct.addEventListener('input', function () { verified = false; payBtn.disabled = true; while (info.firstChild) info.removeChild(info.firstChild); }); }
     add(S.body, contact.node, payBtn, err);
+    setTimeout(function () { if (window.N3Comm) window.N3Comm('cable', plan.price, payBtn); }, 0);
+    setTimeout(function () { var pf = window.N3PreTake && window.N3PreTake('tv'); if (pf && card) { acct.value = pf.target; chk.click(); } }, 0);
     chk.addEventListener('click', function () {
       err.style.display = 'none'; chk.disabled = true; chk.textContent = 'Checking...';
       post('/api/services/verify', { product: prod[0], billers_code: acct.value }).then(function (r) {
@@ -4441,12 +4448,14 @@ document.addEventListener('DOMContentLoaded', () => {
     payBtn.addEventListener('click', function () { if (!verified) return; var bad = contact.check(); if (bad) { showErr(err, bad); return; } payNow(payBtn, err, '/api/services/checkout', { service: 'tv', product: prod[0], variation_code: plan.code, billers_code: acct.value, phone: contact.phone(), email: contact.email(), subscription_type: 'change' }); });
   }
 
-  function dataNetworks() { productList('Data', NET, function (it) { loadPlans('/api/data/plans?network=' + it[0], it[1] + ' data', dataNetworks, function (plans) { add(S.body, el('p', 'm', 'Choose a bundle')); planRows(plans, function (p) { dataForm(it, p); }); }); }); }
+  function dataNetworks() { var pn = window.N3Pre && window.N3Pre.kind === 'data' && window.N3Pre.network ? String(window.N3Pre.network).toLowerCase() : ''; var autoNet = pn && NET.filter(function (n) { return pn.indexOf(n[0]) >= 0; })[0]; productList('Data', NET, function (it) { loadPlans('/api/data/plans?network=' + it[0], it[1] + ' data', dataNetworks, function (plans) { add(S.body, el('p', 'm', 'Choose a bundle')); planRows(plans, function (p) { dataForm(it, p); }); }); }); if (autoNet) { var bs = S.body.querySelectorAll('button.row'); NET.forEach(function (n, k) { if (n === autoNet && bs[k]) bs[k].click(); }); } }
   function dataForm(net, plan) {
     screen(net[1] + ' data', function () { dataNetworks(); });
     var phone = textInput('tel', '08012345678', 15), contact = contactBlock(), err = errBox(), payBtn = el('button', 'go', 'Pay ' + money(plan.price)); phone.value = userPhone();
     add(S.body, el('p', null, plan.name + ' - ' + money(plan.price)), savedPicker('data', function (i) { return !i.product || i.product === net[0]; }, function (i) { phone.value = '0' + String(i.target || '').replace(/^\+?234/, '').replace(/^0/, ''); phone.dispatchEvent(new Event('input')); }), field('Number to credit with data', phone), contact.node, payBtn, err);
     loadContact().then(function () { if (!phone.value) phone.value = userPhone(); });
+    setTimeout(function () { if (window.N3Comm) window.N3Comm('data', plan.price, payBtn); }, 0);
+    var pd = window.N3Pre && window.N3Pre.kind === 'data' ? window.N3Pre : null; if (pd && pd.target) { phone.value = '0' + String(pd.target).replace(/\D/g, '').replace(/^234/, '').replace(/^0/, ''); }
     payBtn.addEventListener('click', function () { var bad = contact.check(); if (bad) { showErr(err, bad); return; } payNow(payBtn, err, '/api/services/checkout', { service: 'data', product: net[0], variation_code: plan.code, phone: phone.value || contact.phone(), email: contact.email() }); });
   }
 
@@ -4460,6 +4469,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (jamb) { add(S.body, field('JAMB profile code', profile), chk, info); profile.addEventListener('input', function () { verified = false; payBtn.disabled = true; while (info.firstChild) info.removeChild(info.firstChild); }); }
     else { add(S.body, field('How many PINs?', qty)); qty.addEventListener('change', function () { payBtn.textContent = 'Pay ' + money(plan.price * Number(qty.value)); }); }
     add(S.body, contact.node, payBtn, err);
+    setTimeout(function () { var pf = window.N3PreTake && window.N3PreTake('jamb'); if (pf && jamb) { profile.value = pf.target; chk.click(); } }, 0);
     chk.addEventListener('click', function () {
       err.style.display = 'none'; chk.disabled = true; chk.textContent = 'Checking...';
       post('/api/services/verify', { product: 'jamb', billers_code: profile.value, variation_code: plan.code }).then(function (r) {
@@ -4530,7 +4540,8 @@ document.addEventListener('DOMContentLoaded', () => {
     var cc = ''; try { cc = localStorage.getItem('n365_country') || ''; } catch (e) { }
     return api('/api/hub/config' + (cc ? '?country=' + encodeURIComponent(cc) : '')).then(function (r) { if (r.ok && r.data.success) S.cfg = r.data; return S.cfg; }).catch(function () { return null; });
   }
-  function open(svc) {
+  function open(svc, pre) {
+    window.N3Pre = pre || null;
     build(); S.root.classList.add('on'); screen('Bills & Services', null); add(S.body, el('p', 'm', 'Loading...')); loadContact();
     loadCfg().then(function (cfg) {
       if (!cfg) { screen('Bills & Services', null); add(S.body, el('p', null, 'Could not load services. Please check your connection and try again.')); return; }
@@ -4563,6 +4574,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
   window.Net365Hub = { open: open, reveal: revealTiles };
+  window.N3PreTake = function (kind) { var p = window.N3Pre; if (p && p.kind === kind) { window.N3Pre = null; return p; } return null; };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', revealTiles); else revealTiles();
 })();
 
@@ -5469,13 +5481,42 @@ async function showProfile() {
   showView('profile');
   var body = document.getElementById('pfBody'); body.innerHTML = '<p class="pf-note">Loading your profile…</p>';
   try {
-    await pfMeta();
-    var r = await apiFetch(API_BASE + '/profile'); var d = await r.json();
-    if (!d.success) throw new Error(d.error || 'failed');
-    pfData = d.profile; pfRender(); mxAcctChip(d.profile);
+    try { await pfMeta(); } catch (e0) {}
+    var r = await apiFetch(API_BASE + '/profile'), d = null;
+    try { d = await r.json(); } catch (e1) {}
+    if (r.status === 401) { toast('Please sign in again', 'info'); openSheet('authModal'); body.innerHTML = ''; return; }
+    if (d && d.success && d.profile) { pfData = d.profile; }
+    else {
+      /* server profile unavailable: show a basic profile from the signed-in account instead of an error */
+      var u = currentUser || {};
+      pfData = { customer_name: u.full_name || u.name || 'Net365 customer', customer_id: u.id ? 'N365-' + String(u.id).padStart(8, '0') : '',
+        account_type: 'individual', account_type_label: 'Individual', account_status: 'Active', verification_status: u.email_verified ? 'Verified' : 'Pending',
+        account_tier: 'Starter', registration_date: u.created_at || '', country: 'Nigeria', primary_currency: 'NGN', referral_id: '', capabilities: [], workspaces: [], nav: [] };
+    }
+    pfData.capabilities = pfData.capabilities || []; pfData.workspaces = pfData.workspaces || []; pfData.nav = pfData.nav || [];
+    pfRender(); mxAcctChip(pfData); pfDealerCard();
   } catch (e) {
+    console.error('profile', e);
     body.innerHTML = '<p class="pf-note">We could not load your profile. Check your connection and <a href="#" onclick="showProfile();return false">try again</a>.</p>';
   }
+}
+async function pfDealerCard() {
+  var body = document.getElementById('pfBody'); if (!body) return;
+  var old = document.getElementById('pfDealer'); if (old) old.remove();
+  var box = document.createElement('div'); box.id = 'pfDealer'; box.className = 'pf-f'; box.style.cssText = 'display:block;margin:14px 0;padding:14px;border-radius:16px;background:rgba(124,92,255,.10)';
+  try {
+    var r = await apiFetch(API_BASE + '/dealer/me'); var d = await r.json(); if (!d || !d.success) return;
+    var m = d.dealer || {}, st = d.is_dealer ? (m.status || '') : '', nf = function (v) { return '\u20a6' + Number(v || 0).toLocaleString('en-NG'); };
+    if (st === 'approved') {
+      box.innerHTML = '<b>Net365 Dealer · ' + (m.dealer_id || '') + '</b><div style="margin:6px 0;font-size:14px">Commission: ' + nf(m.balances && m.balances.available) + ' available · ' + nf(m.balances && m.balances.pending) + ' pending' + '</div><button class="btn" type="button" id="pfDealerGo">Open dealer area</button>';
+    } else if (st === 'pending') {
+      box.innerHTML = '<b>Net365 Dealer</b><div style="margin:6px 0;font-size:14px">Your application is under review.</div>';
+    } else {
+      box.innerHTML = '<b>Become a Net365 Dealer</b><div style="margin:6px 0;font-size:14px">Sell airtime, data, bills and pins to your customers and earn commission toward your next order.</div><button class="btn" type="button" id="pfDealerGo">Apply now</button>';
+    }
+    body.appendChild(box);
+    var g = document.getElementById('pfDealerGo'); if (g) g.onclick = function () { if (window.Net365Dealer) window.Net365Dealer.open(); };
+  } catch (e) {}
 }
 function mxAcctChip(p) {
   var c = document.getElementById('mxAcct'); if (!c) return;
@@ -6562,5 +6603,7 @@ async function net365PickPhoneContact(fallback) {
 })();
 </script>
 <script src="/net365-dealer.js" defer></script>
+<script src="/net365-invite.js" defer></script>
+<script src="/net365-places.js" defer></script>
 </body>
 </html>
