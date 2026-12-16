@@ -1,6 +1,9 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<style id="nx-boot-css">html.nx-boot body{opacity:0}html.nx-ready body{opacity:1;transition:opacity .4s ease}</style>
+<script id="nx-boot-js">(function(){var d=document.documentElement;d.classList.add('nx-boot');var done=0;function go(){if(done)return;done=1;requestAnimationFrame(function(){requestAnimationFrame(function(){d.classList.remove('nx-boot');d.classList.add('nx-ready')})})}document.addEventListener('DOMContentLoaded',function(){setTimeout(go,350)});window.addEventListener('load',function(){setTimeout(go,150)});setTimeout(go,2200);try{history.scrollRestoration='manual'}catch(e){}})();</script>
+
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Net365 · The Global Digital Commerce & Payment Rail</title>
@@ -12529,5 +12532,200 @@ document.addEventListener('click', function(e){
 }, true);
 </script>
 <script id="net365-sidebar" src="/static/net365-sidebar.js?v=3" defer></script>
+<style id="nx-orbit-v6">
+/* ===== Net365 orbit launcher + compact Ask (v6) ===== */
+body #quickActions{position:relative!important;display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:22px 6px!important;padding:22px 12px 18px!important;margin:14px 0!important;border-radius:26px!important;overflow:hidden!important;isolation:isolate!important;background:radial-gradient(120% 90% at 50% 0%,#17265a 0%,#0b1331 55%,#070c20 100%)!important;border:1px solid rgba(150,175,255,.18)!important;box-shadow:0 24px 60px -28px rgba(8,16,48,.9),inset 0 1px 0 rgba(255,255,255,.07)!important}
+body #quickActions:before{content:""!important;position:absolute!important;inset:0!important;z-index:-1!important;background-image:linear-gradient(rgba(130,160,240,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(130,160,240,.07) 1px,transparent 1px)!important;background-size:34px 34px!important;-webkit-mask-image:radial-gradient(ellipse 80% 80% at 50% 40%,#000 25%,transparent 85%)!important;mask-image:radial-gradient(ellipse 80% 80% at 50% 40%,#000 25%,transparent 85%)!important}
+body #quickActions:after{content:""!important;position:absolute!important;width:260px!important;height:260px!important;right:-90px!important;top:-110px!important;z-index:-1!important;border-radius:50%!important;background:radial-gradient(circle,rgba(255,106,26,.32),transparent 65%)!important;animation:nxAur 9s ease-in-out infinite alternate}
+@media(min-width:640px){body #quickActions{grid-template-columns:repeat(6,minmax(0,1fr))!important}}
+@media(min-width:1100px){body #quickActions{grid-template-columns:repeat(6,minmax(0,1fr))!important}}
+body #quickActions .action-item{box-sizing:border-box!important;display:flex!important;flex-direction:column!important;align-items:center!important;gap:9px!important;cursor:pointer!important;color:#e8eeff!important;text-align:center!important;-webkit-tap-highlight-color:transparent!important;position:relative!important;animation:nxPop .7s cubic-bezier(.2,1.25,.35,1) both;animation-delay:calc(var(--i,0)*55ms + 120ms);background:none!important;border:0!important;padding:0!important;border-radius:0!important;box-shadow:none!important;min-width:0!important;margin:0!important}
+body #quickActions .action-item[style*="display: none"],body #quickActions .action-item[style*="display:none"]{display:none!important}
+body #quickActions .action-item.nx-hide{display:none!important}
+body #quickActions .action-item:focus-visible .action-icon{outline:2px solid #3be3ff!important;outline-offset:3px!important}
+body #quickActions .action-icon{width:clamp(54px,15.5vw,68px)!important;height:clamp(54px,15.5vw,68px)!important;border-radius:50%!important;display:grid!important;place-items:center!important;font-size:clamp(20px,5.6vw,25px)!important;color:#fff!important;border:0!important;margin:0!important;position:relative!important;background:radial-gradient(circle at 32% 26%,rgba(255,255,255,.6) 0,rgba(255,255,255,0) 36%),radial-gradient(circle at 50% 62%,var(--c1,#ff7a2f),var(--c2,#e8420c) 80%)!important;box-shadow:0 0 0 4px rgba(255,255,255,.05),0 0 0 5px rgba(255,255,255,.12),0 12px 22px -6px var(--c1,#ff7a2f),0 0 34px -8px var(--c1,#ff7a2f),inset 0 -7px 14px rgba(0,0,0,.28)!important;transition:transform .18s cubic-bezier(.3,1.5,.5,1),box-shadow .2s!important;animation:nxFloat 5.5s ease-in-out infinite;animation-delay:calc(var(--i,0)*-.55s)}
+body #quickActions .action-icon i{filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))!important}
+body #quickActions .action-item span{font-size:12.5px!important;font-weight:700!important;letter-spacing:.01em!important;line-height:1.15!important;max-width:86px!important;color:#dfe7ff!important;text-shadow:0 2px 8px rgba(0,0,0,.55)!important}
+@media(hover:hover){body #quickActions .action-item:hover .action-icon{transform:translateY(-4px) scale(1.09)!important;box-shadow:0 0 0 4px rgba(255,255,255,.08),0 0 0 5px rgba(255,255,255,.2),0 18px 28px -6px var(--c1),0 0 48px -4px var(--c1),inset 0 -7px 14px rgba(0,0,0,.28)!important}}
+body #quickActions .action-item:active .action-icon{transform:scale(.9)!important}
+body #quickActions .action-item .nx-rip{position:absolute!important;border-radius:50%!important;pointer-events:none!important;background:radial-gradient(circle,rgba(255,255,255,.55),rgba(255,255,255,0) 70%)!important;transform:scale(0)!important;animation:nxRip .6s ease-out forwards}
+@keyframes nxPop{0%{opacity:0;transform:translateY(18px) scale(.5)}100%{opacity:1;transform:none}}
+@keyframes nxFloat{0%,100%{translate:0 0}50%{translate:0 -4px}}
+@keyframes nxAur{from{transform:translate(0,0)}to{transform:translate(-40px,34px)}}
+@keyframes nxRip{to{transform:scale(2.6);opacity:0}}
+/* compact Ask Net365: one slim bar, opens on tap */
+body #pgAsk{transition:padding .25s ease!important}
+body #pgAsk:not(.nx-open){padding:12px 14px 14px!important}
+body #pgAsk:not(.nx-open)>:not(.pg-head):not(.pg-row){display:none!important}
+body #pgAsk:not(.nx-open) .pg-head{margin-bottom:8px!important}
+body #pgAsk:not(.nx-open) .pg-head p{display:none!important}
+body #pgAsk:not(.nx-open) .pg-head h3{font-size:16px!important}
+body #pgAsk .nx-ask-t{margin-left:auto!important;flex:none!important;width:34px!important;height:34px!important;border-radius:50%!important;border:1px solid rgba(160,180,230,.3)!important;background:rgba(255,255,255,.07)!important;color:#cfe0ff!important;display:grid!important;place-items:center!important;cursor:pointer!important;font-size:14px!important;transition:transform .3s!important}
+body #pgAsk.nx-open .nx-ask-t{transform:rotate(180deg)!important}
+body #pgAsk.nx-open>:not(.pg-head):not(.pg-row){animation:nxIn .35s ease both}
+@keyframes nxIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+body #pgAsk .pg-head{align-items:center!important}
+/* calm page reveal */
+html.nx-boot body{opacity:0}
+html.nx-ready body{opacity:1;transition:opacity .4s ease}
+@media(prefers-reduced-motion:reduce){body #quickActions .action-item{animation:none;opacity:1!important}body #quickActions .action-icon,body #quickActions:after{animation:none}html.nx-ready body{transition:none}}
+
+body #quickActions .action-item:hover{transform:none!important;background:none!important;border:0!important}
+
+</style>
+<script src="/net365-places.js" defer></script>
+<script src="/net365-ambassador.js" defer></script>
+<script id="nx-orbit-v6-js">
+(function(){
+  var qa = document.getElementById('quickActions'), ask = document.getElementById('pgAsk');
+  var COL = {airtime:['#ff7a2f','#e8420c'], data:['#4aa8ff','#1f5fe0'], electricity:['#ffd23f','#e79a0a'], 'cable tv':['#b57bff','#6a35d6'], utilities:['#2fd7e6','#0a8aa8'], 'bulk recharge':['#7c8cff','#3b43d6'], autopilot:['#ff6fb1','#d2357f'], 'chat bots':['#35c8ff','#0a78d6'], rewards:['#ffb13b','#e2610a'], education:['#8ee06a','#3a9d2a'], insurance:['#5fe0d0','#12907f'], 'around me':['#35e0a1','#0b9a6a'], 'earn':['#ff6fb1','#c2185b']};
+  function mk(key, label, icon){ var d = document.createElement('div'); d.className = 'action-item'; d.setAttribute('role', 'button'); d.tabIndex = 0; d.dataset.nx = key; d.innerHTML = '<div class="action-icon"><i class="fas ' + icon + '"></i></div><span>' + label + '</span>'; return d; }
+  if (qa) {
+    if (!qa.querySelector('[data-nx=around]')) {
+      var ar = mk('around', 'Around me', 'fa-location-dot'), anchor = qa.querySelectorAll('.action-item')[3];
+      ar.addEventListener('click', function(){ if (window.Net365Places) window.Net365Places.open(); else location.href = '/?around=1'; });
+      qa.insertBefore(ar, anchor ? anchor.nextSibling : null);
+    }
+    // orbs sit right under the compact Ask bar
+    var place = function(){ try { if (ask && ask.parentNode && qa.previousElementSibling !== ask) ask.parentNode.insertBefore(qa, ask.nextSibling); } catch (e) {} };
+    place(); if (ask && ask.parentNode && window.MutationObserver) { var po = new MutationObserver(place); po.observe(ask.parentNode, {childList: true}); setTimeout(function(){ po.disconnect(); }, 4000); }
+    var vis = function(){ return Array.prototype.filter.call(qa.querySelectorAll('.action-item'), function(e){ return e.style.display !== 'none' && !e.classList.contains('nx-more'); }); };
+    var paint = function(){
+      vis().forEach(function(e, i){ var l = (e.querySelector('span') || {}).textContent || ''; var c = COL[l.trim().toLowerCase()] || ['#ff7a2f', '#e8420c']; e.style.setProperty('--c1', c[0]); e.style.setProperty('--c2', c[1]); e.style.setProperty('--i', i); });
+    };
+    paint();
+    // keyboard + ripple
+    qa.addEventListener('keydown', function(e){ if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('action-item')) { e.preventDefault(); e.target.click(); } });
+    qa.addEventListener('pointerdown', function(e){ var it = e.target.closest('.action-item'); if (!it) return; var ic = it.querySelector('.action-icon'); if (!ic) return; var r = ic.getBoundingClientRect(), s = document.createElement('span'); s.className = 'nx-rip'; s.style.cssText = 'width:' + r.width + 'px;height:' + r.height + 'px;left:' + (r.left - it.getBoundingClientRect().left) + 'px;top:0'; it.appendChild(s); setTimeout(function(){ s.remove(); }, 650); try { navigator.vibrate && navigator.vibrate(8); } catch (x) {} }, {passive: true});
+    // Earn as an ambassador: appears only when the programme is switched on
+    var tries = 0, t = setInterval(function(){
+      if (window.Net365Ambassador && !qa.querySelector('[data-nx=earn]')) { var en = mk('earn', 'Earn', 'fa-star'); en.addEventListener('click', function(){ window.Net365Ambassador.open(); }); qa.appendChild(en); paint(); clearInterval(t); }
+      if (++tries > 12) clearInterval(t);
+    }, 500);
+  }
+  if (ask) {
+    var head = ask.querySelector('.pg-head'), input = document.getElementById('pgAskInput');
+    if (head && !head.querySelector('.nx-ask-t')) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'nx-ask-t'; b.setAttribute('aria-label', 'Show more Ask Net365 options'); b.setAttribute('aria-expanded', 'false'); b.innerHTML = '<i class="fas fa-chevron-down"></i>';
+      head.appendChild(b);
+      var set = function(on){ ask.classList.toggle('nx-open', on); b.setAttribute('aria-expanded', on ? 'true' : 'false'); };
+      b.addEventListener('click', function(e){ e.stopPropagation(); set(!ask.classList.contains('nx-open')); });
+      head.addEventListener('click', function(e){ if (!e.target.closest('.nx-ask-t')) set(!ask.classList.contains('nx-open')); });
+      if (input) { input.addEventListener('focus', function(){ set(true); }); try { input.placeholder = 'Ask Net365: e.g. ₦1,000 airtime'; } catch (e) {} }
+      var rep = document.getElementById('pgReply'); if (rep && window.MutationObserver) new MutationObserver(function(){ if (rep.children.length || rep.textContent.trim()) set(true); }).observe(rep, {childList: true, subtree: true, characterData: true});
+    }
+  }
+})();
+
+</script>
+<script id="net365-nav">
+/* Net365 Navigation layer: back button closes the top screen, floating Back/Home dock, double-back to exit. Works with any overlay. */
+(function(){
+  if (window.Net365Nav) return;
+  var stack = [], seen = new WeakMap(), silent = 0, noHist = 0, exitAt = 0, dock = null, raf = 0;
+  var IGN = '.bottom-nav,#toast,.toast,#n3Dock,[data-nav-ignore]';
+  function toast(m){ try { if (typeof window.toast === 'function') return window.toast(m); } catch (e) {} var t = document.createElement('div'); t.textContent = m; t.style.cssText = 'position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#0b1226;color:#fff;padding:10px 16px;border-radius:99px;font:600 13px system-ui;z-index:2147483000;box-shadow:0 8px 30px rgba(0,0,0,.35)'; document.body.appendChild(t); setTimeout(function(){ t.remove(); }, 1800); }
+  function isOverlay(el){
+    if (!el || el.nodeType !== 1 || el === document.body || el.matches(IGN) || el.closest(IGN)) return false;
+    var cs = getComputedStyle(el);
+    if (cs.position !== 'fixed' || cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity < 0.05) return false;
+    var r = el.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
+    return r.width >= vw * 0.9 && r.height >= vh * 0.35 && r.bottom > 0 && r.top < vh;
+  }
+  function closeEl(el){
+    var b = el.querySelector('.sheet-close,.x,.close,[data-close],[aria-label="Close"],[aria-label="close"]');
+    if (b) { try { b.click(); } catch (e) {} }
+    if (isOverlay(el)) { ['show','on','open','active','visible'].forEach(function(c){ el.classList.remove(c); }); }
+    if (isOverlay(el) && el.style) el.style.display = 'none';
+  }
+  function push(el){
+    if (stack.indexOf(el) >= 0) return;
+    stack.push(el); try { history.pushState({n365: stack.length}, ''); } catch (e) {}
+    ui();
+  }
+  function drop(el){
+    var i = stack.indexOf(el); if (i < 0) return;
+    stack.splice(i, 1);
+    if (i === stack.length) { silent++; try { history.back(); } catch (e) { silent--; } }   // closed by a button: remove its history entry
+    ui();
+  }
+  function scan(nodes){
+    nodes.forEach(function(el){
+      var now = isOverlay(el), was = seen.get(el) || false;
+      if (now && !was) { seen.set(el, true); push(el); }
+      else if (!now && was) { seen.set(el, false); drop(el); }
+    });
+    // anything in the stack that disappeared from the DOM
+    stack.slice().forEach(function(el){ if (!document.body.contains(el) || !isOverlay(el)) { seen.set(el, false); drop(el); } });
+  }
+  var dirty = new Set();
+  var mo = new MutationObserver(function(ms){
+    ms.forEach(function(m){ if (m.type === 'attributes') dirty.add(m.target); else { m.addedNodes && m.addedNodes.forEach(function(n){ if (n.nodeType === 1) dirty.add(n); }); m.removedNodes && m.removedNodes.length && dirty.add(document.body); } });
+    if (!raf) raf = requestAnimationFrame(function(){ raf = 0; var a = Array.from(dirty); dirty.clear(); scan(a.filter(function(n){ return n !== document.body; })); if (a.indexOf(document.body) >= 0) scan([]); });
+  });
+  function view(){ return (document.body && document.body.dataset && document.body.dataset.view) || 'home'; }
+  var guardPushed = false;
+  function guard(){ try { history.pushState({n365: 'guard'}, ''); guardPushed = true; } catch (e) {} }
+  window.addEventListener('popstate', function(e){
+    if (silent > 0) { silent--; return; }
+    if (stack.length) {
+      var top = stack[stack.length - 1], ib = top.querySelector('.bk,[aria-label="Back"],[data-back]');
+      if (ib && ib.offsetParent !== null && getComputedStyle(ib).display !== 'none') { try { ib.click(); } catch (e) {} try { history.pushState({n365: stack.length}, ''); } catch (e) {} return; }   // a screen inside the sheet (e.g. a business) steps back first
+      var el = stack.pop(); seen.set(el, false); closeEl(el); ui(); return;
+    }
+    if (typeof window.showView === 'function' && view() !== 'home') { noHist++; try { window.showView('home'); } finally { noHist--; } return; }
+    // at the root: ask once, then leave
+    var s = e.state && e.state.n365;
+    if (s === 'root' || s === undefined || s === null) {
+      if (Date.now() - exitAt < 2200) { silent++; history.back(); return; }
+      exitAt = Date.now(); toast('Press back again to leave Net365'); guard();
+    }
+  });
+  function home(){
+    stack.slice().reverse().forEach(function(el){ seen.set(el, false); closeEl(el); });
+    var n = stack.length + ((typeof window.showView === 'function' && view() !== 'home') ? 1 : 0); stack = [];
+    if (typeof window.showView === 'function') { noHist++; try { window.showView('home'); } finally { noHist--; } }
+    if (n) { silent++; try { history.go(-n); } catch (e) { silent--; } }
+    try { window.scrollTo({top: 0, behavior: 'smooth'}); } catch (e) {}
+    ui();
+  }
+  function back(){ try { history.back(); } catch (e) {} }
+  function ui(){
+    if (!dock) {
+      var st = document.createElement('style');
+      st.textContent = '#n3Dock{position:fixed;left:12px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:2147482000;display:flex;gap:8px;transform:translateY(90px) scale(.9);opacity:0;pointer-events:none;transition:transform .35s cubic-bezier(.2,1.3,.4,1),opacity .2s}#n3Dock.on{transform:none;opacity:1;pointer-events:auto}#n3Dock button{width:46px;height:46px;border-radius:50%;border:1px solid rgba(160,190,255,.35);color:#fff;font:700 20px system-ui;display:grid;place-items:center;cursor:pointer;background:radial-gradient(circle at 30% 25%,rgba(255,255,255,.28),rgba(255,255,255,0) 45%),rgba(12,20,48,.82);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 10px 26px -8px rgba(0,0,0,.6),0 0 22px -6px rgba(80,140,255,.7)}#n3Dock button:active{transform:scale(.9)}#n3Dock .h{background:radial-gradient(circle at 30% 25%,rgba(255,255,255,.35),rgba(255,255,255,0) 45%),linear-gradient(135deg,#ff7a2f,#e8420c);border-color:rgba(255,190,150,.6)}body.n3-dock .sheet,body.n3-dock #n3pl .bd,body.n3-dock #n3am .box,body.n3-dock #n3dl .box{padding-bottom:calc(76px + env(safe-area-inset-bottom))}';
+      document.head.appendChild(st);
+      dock = document.createElement('div'); dock.id = 'n3Dock'; dock.setAttribute('role', 'navigation'); dock.setAttribute('aria-label', 'Quick navigation');
+      dock.innerHTML = '<button type="button" class="b" aria-label="Back">←</button><button type="button" class="h" aria-label="Home">⌂</button>';
+      dock.querySelector('.b').onclick = back; dock.querySelector('.h').onclick = home;
+      document.body.appendChild(dock);
+    }
+    var on = stack.length > 0 || (typeof window.showView === 'function' && view() !== 'home');
+    dock.classList.toggle('on', on); document.body.classList.toggle('n3-dock', on);
+  }
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && stack.length) { e.preventDefault(); back(); } });
+  function init(){
+    try { history.scrollRestoration = 'manual'; } catch (e) {}
+    try { history.replaceState({n365: 'root'}, ''); } catch (e) {}
+    guard();
+    mo.observe(document.body, {attributes: true, attributeFilter: ['class', 'style'], subtree: true, childList: true});
+    if (typeof window.showView === 'function' && !window.showView.__n3) {
+      var orig = window.showView;
+      window.showView = function(name){
+        var prev = view(), r = orig.apply(this, arguments);
+        if (noHist) { ui(); return r; }
+        if (name !== 'home' && prev === 'home') { try { history.pushState({n365: 'view'}, ''); } catch (e) {} }
+        else if (name === 'home' && prev !== 'home') { silent++; try { history.back(); } catch (e) { silent--; } }
+        ui(); return r;
+      };
+      window.showView.__n3 = 1;
+    }
+    ui();
+  }
+  window.Net365Nav = {home: home, back: back, depth: function(){ return stack.length; }};
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();
+
+</script>
 </body>
 </html>
