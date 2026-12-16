@@ -8780,6 +8780,12 @@ class ReloadlyWebApp:
                                      notify=lambda _u, _t, _m: db.create_notification(_u, _t, _m, "info"))
                 except Exception as _am_e:
                     logger.error(f"Ambassadors NOT loaded: {_am_e}", exc_info=True)
+                    _am_err = f"{type(_am_e).__name__}: {_am_e}"
+                    @self.app.route("/admin_ambassadors.js", endpoint="amb_admin_js_fallback")
+                    def _amb_fallback(_m=_am_err):
+                        from flask import Response
+                        js = "window.loadAmbassadors=function(){document.getElementById('ambassadorsPanel').textContent=" + json.dumps("Ambassadors failed to load on the server: " + _m) + "};"
+                        return Response(js, mimetype="application/javascript")
                 try:
                     from net365_vtpass_intl import init_vtpass_intl
 
