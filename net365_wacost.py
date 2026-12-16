@@ -38,22 +38,19 @@ def _ar():
     return ar
 
 
-_GET_CONN = None   # set by init_wacost: the app's own database connection, so this page never depends on another module for storage
+_conn_factory = None   # set by init_wacost(get_conn=...) when the app passes its own connection function
 
 
 def _conn():
-    if _GET_CONN is not None:
-        return _GET_CONN()
+    if _conn_factory is not None:
+        import sqlite3
+        c = _conn_factory()
+        try:
+            c.row_factory = sqlite3.Row
+        except Exception:
+            pass
+        return c
     return _ac()._conn()
-
-
-def _gateway_cost(total):
-    """Gateway cost for one payment. Uses the credits rate card (net365_adrates) when it is installed; otherwise a placeholder
-    (1.5% + N100 from N2,500, capped at N2,000, the same one wa_breakeven.py uses) so the simulator still works."""
-    try:
-        return _ar().gateway_cost(total)
-    except Exception:
-        return min(float(total) * 0.015 + (100.0 if float(total) >= 2500 else 0.0), 2000.0)
 
 
 def _schema():
@@ -139,7 +136,7 @@ def purchase_margin(ticket, comm_pct, fee_pct, flat=0.0, waive=0.0, wa=False, ms
     ticket = float(ticket)
     comm = float(comm_ngn) if comm_ngn is not None else ticket * float(comm_pct) / 100.0
     fee = ticket * float(fee_pct) / 100.0 + (surcharge(ticket, flat, waive) if wa else 0.0)
-    gw = _gateway_cost(ticket + fee)
+    gw = _ar().gateway_cost(ticket + fee)
     msg = float(msgs) * float(msg_cost) if wa else 0.0
     return {"commission": round(comm, 2), "fee": round(fee, 2), "gateway": round(gw, 2), "messages": round(msg, 2),
             "net": round(comm + fee - gw - msg, 2)}
@@ -188,11 +185,8 @@ def summary(days=30):
     days = max(1, min(int(days or 30), 365))
     st = get_settings()
     since = (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
-    try:
-        ac, ar = _ac(), _ar()
-        types = tuple(ac.EARN_SERVICES.keys())
-    except Exception as e:
-        raise RuntimeError("Real-purchase margins need the credits rate card (net365_adcredits.py and net365_adrates.py) on the server: %s" % e)
+    ac, ar = _ac(), _ar()
+    types = tuple(ac.EARN_SERVICES.keys())
     c = _conn()
     try:
         rows = c.execute(
@@ -253,14 +247,14 @@ def summary(days=30):
 
 # ------------------------------------------------------------------ admin API
 def init_wacost(app, admin_required, get_conn=None):
-    global _GET_CONN
+    global _conn_factory
     if get_conn is not None:
-        _GET_CONN = get_conn
+        _conn_factory = get_conn
     try:
         _schema()
     except Exception:
-        # keep the routes alive: the page then shows a clear error instead of a 404
-        logger.exception("wacost: schema setup failed (settings cannot be saved until this is fixed)")
+        logger.exception("wacost: schema setup failed")
+        return
 
     def num(name, default):
         try:

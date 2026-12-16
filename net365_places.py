@@ -1291,12 +1291,23 @@ MOBILE_JS = r"""(function () {
     if (tr) { tr.style.display = 'none'; box.insertBefore(b, tr); } else box.appendChild(b);
     return true;
   }
+  /* ---------- a plain entry in the Discover zone (always findable, even if the orbit layout changes) ---------- */
+  function discoverCard() {
+    var zone = document.getElementById('n3Discover'); if (!zone) return false;
+    if (document.getElementById('n3plDisc')) return true;
+    var b = document.createElement('button'); b.type = 'button'; b.id = 'n3plDisc'; b.className = 'contact-btn'; b.setAttribute('aria-label', LBL());
+    b.innerHTML = '<span style="width:38px;height:38px;border-radius:50%;flex:none;display:grid;place-items:center;color:#fff;background:radial-gradient(circle at 35% 28%,#fde68a,#f59e0b 45%,#ea580c)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></span>'
+      + '<span style="flex:1;min-width:0"><b style="display:block;font-size:15px">' + esc(LBL()) + '</b><span style="display:block;font-size:12.5px;opacity:.75">Shops, food, agents and offers near you</span></span><span aria-hidden="true" style="opacity:.6;font-size:20px">\u203a</span>';
+    b.onclick = function () { open(); };
+    zone.insertBefore(b, zone.firstChild);
+    return true;
+  }
   function boot() {
     j('/api/places/config').then(function (c) {
       if (!c || !c.success || !c.enabled) return;
       CFG = c; S.radius = c.default_radius_km || 5;
       if (!document.getElementById('n3plOrbCss')) { var st = document.createElement('style'); st.id = 'n3plOrbCss'; st.textContent = '.orb.o-near{--c1:#fbbf24;--c2:#ea580c;--sh:rgba(234,88,12,.55)}'; document.head.appendChild(st); }
-      var tries = 0; (function t() { if (orb() || ++tries > 20) return; setTimeout(t, 400); })();
+      var tries = 0; (function t() { var a = orb(), d = discoverCard(); if ((a && d) || ++tries > 20) return; setTimeout(t, 400); })();
       window.Net365Places = { open: open };
       try { if (/[?&]around=1\b/.test(location.search)) setTimeout(open, 900); } catch (e) { }
     });

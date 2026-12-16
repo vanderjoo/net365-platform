@@ -630,6 +630,9 @@
                 <button class="admin-tab" data-tab="places" onclick="switchTab('places')">
                     <i class="fas fa-location-dot"></i> Businesses
                 </button>
+                <button class="admin-tab" data-tab="ambassadors" onclick="switchTab('ambassadors')">
+                    <i class="fas fa-star"></i> Ambassadors
+                </button>
                 <button class="admin-tab" data-tab="invites" onclick="switchTab('invites')">
                     <i class="fas fa-paper-plane"></i> Invites
                 </button>
@@ -1128,6 +1131,7 @@
             <!-- TAB: DATA PURGE (admin_purge.js, served by net365_purge.py) -->
             <div class="tab-panel" id="tab-dealers"><div class="panel" id="dealersPanel">Loading…</div></div>
             <div class="tab-panel" id="tab-places"><div class="panel" id="placesPanel">Loading…</div></div>
+            <div class="tab-panel" id="tab-ambassadors"><div class="panel" id="ambassadorsPanel">Loading…</div></div>
             <div class="tab-panel" id="tab-invites"><div class="panel" id="invitePanel">Loading…</div></div>
             <div class="tab-panel" id="tab-purge"></div>
 
@@ -3181,6 +3185,7 @@
             if (tab === 'system-ads') { if (typeof loadSystemAds === 'function') loadSystemAds(); else _missing('tab-system-ads', 'loadSystemAds', 'net365_systemads.py'); }
             if (tab === 'invites') { if (typeof loadInviteAdmin === 'function') loadInviteAdmin(); else _missing('tab-invites', 'loadInviteAdmin', 'net365_invite.py'); }
             if (tab === 'dealers') { if (typeof loadDealers === 'function') loadDealers(); else _missing('tab-dealers', 'loadDealers', 'net365_dealers.py'); }
+            if (tab === 'ambassadors') { if (typeof loadAmbassadors === 'function') loadAmbassadors(); else _missing('tab-ambassadors', 'loadAmbassadors', 'net365_ambassadors.py'); }
             if (tab === 'places') { if (typeof loadPlaces === 'function') loadPlaces(); else _missing('tab-places', 'loadPlaces', 'net365_places.py'); }
             if (tab === 'purge') { if (typeof loadPurge === 'function') loadPurge(); else _missing('tab-purge', 'loadPurge', 'net365_purge.py'); }
         }
@@ -7973,6 +7978,7 @@ function showCreateSuccessAdModal() {
     <script src="/admin_dealers.js"></script>
     <script src="/admin_invite.js"></script>
     <script src="/admin_places.js"></script>
+    <script src="/admin_ambassadors.js"></script>
 <div class="ud-drawer-bg" id="udDrawerBg" onclick="udCloseDrawer()"></div><div class="ud-drawer" id="udDrawer"></div>
 <div class="ud-drawer-bg" id="txDrawerBg" onclick="txClose()"></div><div class="ud-drawer" id="txDrawer"></div>
 </body>

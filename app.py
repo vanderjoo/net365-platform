@@ -2395,13 +2395,31 @@ class ReloadlyUtilitiesAPI:
 
 
 # ============ RELOADLY PLATFORM ============
+def _reloadly_allowed():
+    """False when the admin switched Reloadly OFF in Provider Routing (OFF means never called, test orders included)."""
+    try:
+        import net365_routing as _rt
+    except Exception:
+        return True   # routing module missing: keep the old behaviour
+    try:
+        return bool(_rt.switched_on("reloadly"))
+    except Exception:
+        logger.exception("Could not read the Reloadly ON/OFF switch; holding Reloadly back to be safe")
+        return False
+
+
 def _provider_guard(kind):
-    """Every Reloadly purchase passes through here: net365_orchestration applies manual lock / maintenance and records it."""
+    """Every Reloadly purchase passes through here: first the admin ON/OFF switch, then net365_orchestration's
+    manual lock / maintenance. A switched-off Reloadly is never called, from any path (card, wallet, scheduler, bulk)."""
     def wrap(fn):
         signature = inspect.signature(fn)
 
         @functools.wraps(fn)
         def inner(self, *args, **kwargs):
+            if not _reloadly_allowed():
+                logger.warning(f"Reloadly is switched OFF in admin: {kind} order NOT sent to Reloadly")
+                return {"status": "FAILED", "error": "Reloadly switched off",
+                        "message": "This service is temporarily unavailable. You have not been charged twice."}
             def send():
                 return fn(self, *args, **kwargs)
             try:
@@ -4444,7 +4462,7 @@ def get_client_ip() -> str:
 # Page routes to log as visits. Deliberately NOT logging /api/* — this app polls its own
 # APIs every few seconds per page load, so logging every API call would flood the table
 # with noise rather than meaningful visit data.
-VISITOR_TRACKED_PATHS = {"/", "/scheduler", "/analytics", "/business", "/utilities", "/giftcards"}
+VISITOR_TRACKED_PATHS = {"/", "/autopilot", "/scheduler", "/analytics", "/business", "/utilities", "/giftcards"}
 
 
 
@@ -4637,13 +4655,33 @@ def _env_float(name, default):
         return float(default)
 
 
-def server_fee_for(service_amount, currency="NGN"):
+def channel_surcharge(service_amount, currency="NGN", channel=None):
+    """Flat extra fee for WhatsApp purchases only (Meta bills each message Net365 sends there; Telegram and the web cost
+    nothing per message). WA_FEE_FLAT_NGN=0 (default) means no surcharge. WA_FEE_WAIVE_ABOVE_NGN waives it on large tickets
+    whose margin already covers the messages (0 = never waive). Must equal the same two values in the bot (server.js)."""
+    if str(channel or "").strip().lower() != "whatsapp" or str(currency or "").upper() != "NGN":
+        return 0.0
+    flat = _env_float("WA_FEE_FLAT_NGN", 0)
+    if flat <= 0:
+        return 0.0
+    waive = _env_float("WA_FEE_WAIVE_ABOVE_NGN", 0)
+    try:
+        if waive > 0 and float(service_amount) >= waive:
+            return 0.0
+    except (TypeError, ValueError):
+        return 0.0
+    return round(flat, 2)
+
+
+def server_fee_for(service_amount, currency="NGN", channel=None):
     """THE fee rule (server-authoritative). Customer pays airtime + this fee.
-    FEE_PERCENT (default 2.5) of the airtime; FEE_MIN_NGN (default 0) is a floor for NGN only."""
+    FEE_PERCENT (default 2.5) of the airtime; FEE_MIN_NGN (default 0) is a floor for NGN only.
+    channel="whatsapp" adds the optional WhatsApp surcharge (see channel_surcharge)."""
     pct = _env_float("FEE_PERCENT", 2.5)
     fee = float(service_amount) * pct / 100.0
     if str(currency or "").upper() == "NGN":
         fee = max(fee, _env_float("FEE_MIN_NGN", 0))
+    fee += channel_surcharge(service_amount, currency, channel)
     return round(fee, 2)
 
 
@@ -4685,17 +4723,18 @@ def split_topup_amounts(data, total_amount, user_id=None):
     if raw in (None, "", 0, "0"):
         # Invert total = service + fee(service). Exact for pure percent; refined for the NGN floor.
         pct = _env_float("FEE_PERCENT", 2.5)
-        service_amount = round(total_amount / (1 + pct / 100.0), 2)
+        _flat = channel_surcharge(total_amount, currency, (data or {}).get("source"))
+        service_amount = round((total_amount - _flat) / (1 + pct / 100.0), 2)
         if currency == "NGN":
             floor = _env_float("FEE_MIN_NGN", 0)
-            if total_amount - service_amount < floor:
-                service_amount = round(total_amount - floor, 2)
+            if total_amount - service_amount < floor + _flat:
+                service_amount = round(total_amount - floor - _flat, 2)
     else:
         service_amount = round(float(raw), 2)
     if service_amount <= 0 or service_amount > total_amount + 1e-9:
         raise ValueError("Invalid recharge amount or checkout total")
     fee_paid = round(total_amount - service_amount, 2)
-    required = server_fee_for(service_amount, currency)
+    required = server_fee_for(service_amount, currency, channel=(data or {}).get("source"))
     allowed_discount = 0.0
     _code = str((data or {}).get("referral_code") or "").strip()
     if _code:
@@ -4811,7 +4850,7 @@ def _wallet_policy_guard():
     if request.method not in ("POST", "PUT", "PATCH") or not request.path.startswith("/api/"):
         return None
     path = request.path
-    if path.rstrip("/") == "/api/wallet/transfer" and not WALLET_TRANSFERS_ENABLED:
+    if path.rstrip("/") == "/api/wallet/transfer" and not (WALLET_ENABLED and WALLET_TRANSFERS_ENABLED):
         return jsonify({"success": False, "code": "TRANSFERS_DISABLED",
                         "error": "Wallet transfers are not available."}), 403
     if WALLET_ENABLED:
@@ -5006,6 +5045,29 @@ NIGERIAN_PREFIX_TO_OPERATOR = {
     "809": 52, "817": 52, "818": 52, "908": 52, "909": 52,
 }
 
+_SANDBOX_TAG_RE = re.compile(r"\s*[\(\[]?\s*sandbox(?:\s+test)?(?:\s+operator)?\s*[\)\]]?", re.I)
+
+
+def clean_operator_label(value):
+    """Customers must never see Reloadly test-environment wording ("Airtel Nigeria (Sandbox Test Operator)").
+    Strips it from a name; leaves everything else untouched."""
+    if not isinstance(value, str) or "andbox" not in value:
+        return value
+    out = _SANDBOX_TAG_RE.sub("", value).strip(" -–—")
+    return out or value
+
+
+def clean_operator_payload(obj, _key=None):
+    """Recursively clean operator names (name / operatorName / operator_name) inside an API response."""
+    if isinstance(obj, dict):
+        return {k: clean_operator_payload(v, k) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [clean_operator_payload(v, _key) for v in obj]
+    if isinstance(obj, str) and _key in ("name", "operatorName", "operator_name"):
+        return clean_operator_label(obj)
+    return obj
+
+
 def detect_operator_from_prefix(phone: str, country_code: str = "NG"):
     """Local fallback: map a Nigerian phone number to its Reloadly operator ID
     using a static prefix table. Returns an operator dict or None."""
@@ -5106,6 +5168,11 @@ def _get_transaction_promo(
                                                "tx_type": str(tx_type or "").lower(), "amount": amount})
         except Exception:
             pass
+        try:
+            from net365_chatads import email_picture as _email_pic
+            promo = _email_pic(promo, user_id)
+        except Exception:
+            pass
         return promo
     except Exception as e:
         logger.error(f"Transaction email promo lookup failed (non-fatal): {e}")
@@ -5137,6 +5204,12 @@ def _build_email_promo_html(promo):
         cta_href = cta_url
     else:
         cta_href = FRONTEND_URL
+
+    img_html = ""
+    _img = str(promo.get("image_url") or "").strip()
+    if _img.startswith("https://"):
+        img_html = (f'<div style="margin-bottom:16px;"><img src="{_html.escape(_img, quote=True)}" alt="{title}" width="504" '
+                    f'style="display:block;width:100%;max-width:504px;height:auto;border:0;border-radius:8px;"></div>')
 
     cta_html = ""
 
@@ -5183,6 +5256,8 @@ def _build_email_promo_html(promo):
                             margin-bottom:14px;">
                     NET365 EXCLUSIVE
                 </div>
+
+                {img_html}
 
                 <div style="font-family:Georgia,serif;
                             font-size:25px;
@@ -7408,7 +7483,7 @@ def _execute_schedule_fulfillment(schedule: Dict, user_id: int, platform) -> Dic
             return {
                 "success": False,
                 "error": (
-                    f"Scheduled payments require a valid {country_code} phone number. "
+                    f"AutoPilot schedules require a valid {country_code} phone number. "
                     f"Received: '{phone}'. Please re-enter using international format "
                     f"(e.g. without a leading 0) and try again."
                 ),
@@ -8620,6 +8695,16 @@ class ReloadlyWebApp:
                 except Exception as _orch_e:
                     logger.error(f"Provider orchestration NOT loaded (no manual lock or maintenance): {_orch_e}", exc_info=True)
                 try:
+                    from net365_adidentity import init_adidentity
+                    init_adidentity(self.app, db, admin_required, login_required)
+                except Exception as _id_e:
+                    logger.error(f"Ad identity (customer ad choices) NOT loaded: {_id_e}", exc_info=True)
+                try:
+                    from net365_chatads import init_chatads
+                    init_chatads(self.app, db, admin_required, login_required, email_verified_required)
+                except Exception as _ca_e:
+                    logger.error(f"Chat picture ads NOT loaded: {_ca_e}", exc_info=True)
+                try:
                     from net365_monitor import init_monitor
                     init_monitor(self.app, db, admin_required, platform=self.platform)
                 except Exception as _mon_e:
@@ -8629,6 +8714,72 @@ class ReloadlyWebApp:
                     init_routing(self.app, db, admin_required)
                 except Exception as _rt_e:
                     logger.warning(f"Provider routing policy not loaded: {_rt_e}")
+                try:
+                    from net365_purge import init_purge
+                    init_purge(self.app, db, admin_required, decrypt=decrypt_pii)
+                except Exception as _pg_e:
+                    logger.error(f"Data purge tools NOT loaded: {_pg_e}", exc_info=True)
+                try:
+                    from net365_systemads import init_systemads
+                    init_systemads(self.app, db, admin_required, get_authenticated_user, _get_request_token)
+                except Exception as _sa_e:
+                    logger.error(f"System ads NOT loaded: {_sa_e}", exc_info=True)
+                try:
+                    from net365_tracker import init_tracker
+                    init_tracker(self.app, db, login_required)
+                except Exception as _tk_e:
+                    logger.error(f"Order tracker NOT loaded: {_tk_e}", exc_info=True)
+                try:
+                    # Catches payments blocked or declined on the gateway's own checkout page (fraud blocks etc.)
+                    from net365_payhealth import init_payhealth
+                    init_payhealth(self.app, db, admin_required,
+                                   verify=lambda _r, _p=None: self.verify_payment(_r, _p),
+                                   finalize=self._finalize_transaction,
+                                   send_email=send_email_notification)
+                except Exception as _ph_e:
+                    logger.error(f"Payment health NOT loaded: {_ph_e}", exc_info=True)
+                try:
+                    # Dealers: sign-up, approval, commission rates, ledger, spend-only commission (net365_dealers.py)
+                    from net365_dealers import init_dealers
+                    try:
+                        from net365_whatsapp import bot_required as _dl_bot_required
+                    except Exception:
+                        _dl_bot_required = None
+                    init_dealers(self.app, db, admin_required, login_required, bot_required=_dl_bot_required,
+                                 decrypt_payload=decrypt_payload, encrypt=encrypt_pii, decrypt=decrypt_pii,
+                                 notify=lambda _u, _t, _m: db.create_notification(_u, _t, _m, "info"))
+                except Exception as _dl_e:
+                    logger.error(f"Dealers NOT loaded: {_dl_e}", exc_info=True)
+                try:
+                    # Invite-a-friend upgrade: share by any channel, email invites, tracker (net365_invite.py).
+                    # The reward is still the admin's Bonus/Commission setting.
+                    from net365_invite import init_invite
+                    init_invite(self.app, db, login_required, admin_required=admin_required,
+                                send_email=lambda _to, _subj, _msg: send_email_notification(_to, _subj, _msg))
+                except Exception as _iv_e:
+                    logger.error(f"Invite upgrade NOT loaded: {_iv_e}", exc_info=True)
+                if os.getenv("RELOADLY_ENVIRONMENT", "sandbox").lower() != "live" and (os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_PROJECT_ID")):
+                    logger.warning("⚠️ RELOADLY_ENVIRONMENT is not 'live' on Railway: Reloadly is in SANDBOX (test operators, no real delivery). Set RELOADLY_ENVIRONMENT=live with live credentials.")
+                try:
+                    # WhatsApp profitability: message cost, profit by channel, fee simulator (net365_wacost.py)
+                    from net365_wacost import init_wacost
+                    init_wacost(self.app, admin_required, get_conn=db.get_db_connection)
+                except Exception as _wc_e:
+                    logger.error(f"WhatsApp cost tools NOT loaded: {_wc_e}", exc_info=True)
+                try:
+                    # "Around me": local business listings, radius search, sponsored boosts (net365_places.py)
+                    from net365_places import init_places
+                    init_places(self.app, db, admin_required, login_required,
+                                notify=lambda _u, _t, _m: db.create_notification(_u, _t, _m, "info"))
+                except Exception as _pl_e:
+                    logger.error(f"Around me (places) NOT loaded: {_pl_e}", exc_info=True)
+                try:
+                    # Ambassadors (TalentOS phase 1): influencers/affiliates/SME agents with targets, tiers and safe-pay cap (net365_ambassadors.py)
+                    from net365_ambassadors import init_ambassadors
+                    init_ambassadors(self.app, db, admin_required, login_required, decrypt_payload=decrypt_payload,
+                                     notify=lambda _u, _t, _m: db.create_notification(_u, _t, _m, "info"))
+                except Exception as _am_e:
+                    logger.error(f"Ambassadors NOT loaded: {_am_e}", exc_info=True)
                 try:
                     from net365_vtpass_intl import init_vtpass_intl
 
@@ -8808,12 +8959,15 @@ class ReloadlyWebApp:
 
         def _public_app_config():
             """Lets the web pages hide wallet features that the server will refuse anyway."""
-            return jsonify({
+            resp = jsonify({
                 "success": True,
                 "wallet_enabled": WALLET_ENABLED,
-                "transfers_enabled": WALLET_TRANSFERS_ENABLED,
+                "transfers_enabled": bool(WALLET_ENABLED and WALLET_TRANSFERS_ENABLED),
+                "autopilot_path": "/autopilot",
                 "limits": {"per_transaction_ngn": LIMIT_PER_TX_NGN, "daily_ngn": LIMIT_DAILY_NGN},
             })
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
         self.app.add_url_rule("/api/app/config", "public_app_config", _public_app_config, methods=["GET"])
         self.app.before_request(log_page_visit)
 
@@ -9585,12 +9739,18 @@ class ReloadlyWebApp:
                     if _ng_naira and not reloadly_first:
                         routed = _route_airtime_via_router()
                     use_routed = bool(routed and routed.get("status") in ("success", "pending"))
+                    # Reloadly switched OFF by the admin: never fall through to it (it was being called anyway, and in
+                    # sandbox that "delivered" fake airtime). The order fails cleanly and goes to Refunds & Recovery.
+                    reloadly_allowed = (not _ng_naira) or ("reloadly" in _rt.order("airtime"))
 
                     if use_routed:
                         usd_amount = service_amount
                         topup_result = {"status": "SUCCESSFUL" if routed["status"] == "success" else "PENDING",
                                         "transactionId": routed.get("provider_ref") or f"{routed.get('provider')}-{reference}",
                                         "provider": routed.get("provider"), "routed": True}
+                    elif not reloadly_allowed:
+                        raise Exception("No airtime processor could take this order: "
+                                        + str((routed or {}).get("message") or "VTpass unavailable and Reloadly is switched off"))
                     else:
                         if currency == "USD":
                             usd_amount = service_amount
@@ -11373,20 +11533,29 @@ class ReloadlyWebApp:
                 device_type=device_type,
             )
 
-        @self.app.route("/scheduler")
-        def scheduler_page():
-            scheduler_path = os.path.join(
-                os.path.dirname(os.path.abspath(__file__)), "scheduler.html"
+        # AutoPilot (formerly "Scheduled Payments"). The page file is still scheduler.html unless an
+        # autopilot.html exists next to app.py, which then wins.
+        @self.app.route("/autopilot")
+        @self.app.route("/autopilot/")
+        def autopilot_page():
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+            for name in ("autopilot.html", "scheduler.html"):
+                if os.path.exists(os.path.join(base_dir, name)):
+                    resp = send_from_directory(base_dir, name)
+                    resp.headers["Cache-Control"] = "no-cache"
+                    return resp
+            return (
+                "AutoPilot page not found. Please create autopilot.html (or scheduler.html) in the root directory.",
+                404,
             )
-            if os.path.exists(scheduler_path):
-                return send_from_directory(
-                    os.path.dirname(scheduler_path), "scheduler.html"
-                )
-            else:
-                return (
-                    "Scheduler page not found. Please create scheduler.html in the root directory.",
-                    404,
-                )
+
+        @self.app.route("/scheduler")
+        @self.app.route("/scheduler/")
+        @self.app.route("/scheduler.html")
+        def scheduler_page():
+            # Old address: keep bookmarks, emails and saved links working (query string is kept).
+            qs = request.query_string.decode("utf-8", "ignore")
+            return redirect("/autopilot" + ("?" + qs if qs else ""), code=301)
 
         # Scheduler assets are served ONLY from a dedicated folder (scheduler_static/) and only
         # for an allow-list of file types. The old route served the whole application directory,
@@ -11394,6 +11563,7 @@ class ReloadlyWebApp:
         _SCHEDULER_ASSET_EXT = {".js", ".css", ".png", ".jpg", ".jpeg", ".svg", ".ico", ".webp", ".woff", ".woff2"}
 
         @self.app.route("/scheduler/<path:filename>")
+        @self.app.route("/autopilot/<path:filename>")
         def scheduler_static(filename):
             ext = os.path.splitext(filename)[1].lower()
             parts = [p for p in filename.replace("\\", "/").split("/") if p]
@@ -11615,6 +11785,12 @@ class ReloadlyWebApp:
             return "admin_profit.js not found", 404                              
 
         @self.app.route("/marketplace")
+        @self.app.route("/marketplace.html")
+        def marketplace_moved():
+            # old address: keep bookmarks and saved links working
+            return redirect("/ads", code=301)
+
+        @self.app.route("/ads")
         def marketplace():
             marketplace_path = os.path.join(
                 os.path.dirname(os.path.abspath(__file__)), "marketplace.html"
@@ -12463,6 +12639,11 @@ class ReloadlyWebApp:
                         ads = fill_success_slots(ads, {
                             "reference": reference, "user_id": _uid, "tx_type": tx.get("tx_type"),
                             "amount": tx.get("amount"), "city": viewer_city(_uid, get_client_ip())})
+                        try:
+                            from net365_chatads import attach_pictures as _att_pics
+                            ads = _att_pics(ads, _uid, {"reference": reference, "tx_type": tx.get("tx_type"), "amount": tx.get("amount")})
+                        except Exception:
+                            pass
                 except Exception as e:
                     logger.warning(f"Boost/paid slot fill failed: {e}")
 
@@ -13227,11 +13408,11 @@ class ReloadlyWebApp:
                     total = round(service + fee, 2)
                     if total < min_amount:
                         return jsonify({"success": False, "error": f"Item {n_}: minimum is NGN {min_amount}"}), 400
-                    label = f"{str(raw.get('operator_name') or 'Airtime')[:30]} airtime - {phone[-4:].rjust(len(phone), '*')}"
+                    label = f"{clean_operator_label(str(raw.get('operator_name') or 'Airtime'))[:30]} airtime - {phone[-4:].rjust(len(phone), '*')}"
                     item_payload = {
                         "operator_id": str(operator_id), "phone": encrypt_pii(phone), "country_code": "NG",
                         "email": payer_email, "service_amount": service, "fee_amount": fee,
-                        "operator_name": str(raw.get("operator_name") or "")[:40],
+                        "operator_name": clean_operator_label(str(raw.get("operator_name") or ""))[:40],
                     }
                 elif kind == "utility":
                     has_utility = True
@@ -13914,7 +14095,7 @@ class ReloadlyWebApp:
                     }
                     if str(data.get("source") or "") in ("telegram", "whatsapp"):
                         payload["source"] = data["source"]
-                    payload["operator_name"] = str(data.get("operator_name") or "")[:40]
+                    payload["operator_name"] = clean_operator_label(str(data.get("operator_name") or ""))[:40]
                     if data.get("save_card") and not _is_guest:
                         payload["save_card"] = True
                     if tx_type == "topup":
@@ -14172,7 +14353,7 @@ class ReloadlyWebApp:
         @self.app.route("/api/wallet/transfer", methods=["POST"])
         @login_required
         def wallet_transfer():
-            if not WALLET_TRANSFERS_ENABLED:
+            if not (WALLET_ENABLED and WALLET_TRANSFERS_ENABLED):
                 return jsonify({"success": False, "code": "TRANSFERS_DISABLED",
                                 "error": "Wallet transfers are not available."}), 403
             data = request.json or {}
@@ -15404,18 +15585,37 @@ class ReloadlyWebApp:
         def get_receipt_ad_pricing():
             # Public — the business.html form reads this to show live pricing
             # instead of hardcoding numbers that could drift from the backend.
+            try:
+                from net365_chatads import price_override as _po
+            except Exception:
+                _po = lambda k, d: d
+            b_price = _po("price_basic", db.RECEIPT_AD_BASIC_PRICE)
+            b_impr = _po("impr_basic", db.RECEIPT_AD_BASIC_IMPRESSIONS)
+            d_price = _po("price_dominant", db.RECEIPT_AD_DOMINANT_PRICE)
+            d_impr = _po("impr_dominant", db.RECEIPT_AD_DOMINANT_IMPRESSIONS)
+            ppi = db.RECEIPT_AD_PREMIUM_PRICE_PER_IMPRESSION
+            occupied = db.dominant_slot_is_occupied()
             return jsonify(
                 {
                     "success": True,
-                    "price_per_impression": db.RECEIPT_AD_PREMIUM_PRICE_PER_IMPRESSION,
+                    "price_per_impression": ppi,
                     "dominant_price_per_impression": 5.0,  # Hardcoded fallback
-                    "dominant_price": db.RECEIPT_AD_DOMINANT_PRICE,
-                    "dominant_impressions": db.RECEIPT_AD_DOMINANT_IMPRESSIONS,
+                    "dominant_price": d_price,
+                    "dominant_impressions": d_impr,
                     "min_impressions": db.RECEIPT_AD_MIN_IMPRESSIONS,
                     "max_impressions": db.RECEIPT_AD_MAX_IMPRESSIONS,
                     "valid_tx_types": sorted(db.RECEIPT_AD_VALID_TX_TYPES),
-                    "dominant_slot_occupied": db.dominant_slot_is_occupied(),
+                    "dominant_slot_occupied": occupied,
                     "currency": "NGN",
+                    "tiers": {
+                        "basic": {"price": b_price, "impressions": b_impr},
+                        "premium": {"min_budget": round(db.RECEIPT_AD_MIN_IMPRESSIONS * ppi, 2),
+                                    "max_budget": round(db.RECEIPT_AD_MAX_IMPRESSIONS * ppi, 2), "price_per_impression": ppi},
+                        "dominant": {"price": d_price, "impressions": d_impr, "slot_occupied": occupied},
+                        "performance": {"cost_per_click": getattr(db, "RECEIPT_AD_PERFORMANCE_DEFAULT_COST_PER_CLICK", 200),
+                                        "min_clicks": getattr(db, "RECEIPT_AD_PERFORMANCE_MIN_CLICKS", 100),
+                                        "max_clicks": getattr(db, "RECEIPT_AD_PERFORMANCE_MAX_CLICKS", 100000)},
+                    },
                 }
             )
 
@@ -16725,7 +16925,7 @@ class ReloadlyWebApp:
                 )
             try:
                 operators = self.platform.get_operators_for_country(code)
-                return jsonify(operators)
+                return jsonify(clean_operator_payload(operators))
             except Exception as e:
                 return jsonify({"success": False, "error": str(e)}), 503
                 
@@ -16745,7 +16945,7 @@ class ReloadlyWebApp:
                 result = {"success": False, "error": str(e)}
 
             if result.get("success") and result.get("operator"):
-                return jsonify(result)
+                return jsonify(clean_operator_payload(result))
 
             # 2. Sandbox fallback.
             #    Reloadly's sandbox rejects real numbers, so a 400 here is expected —
@@ -16764,7 +16964,7 @@ class ReloadlyWebApp:
                     )
                     return jsonify({
                         "success": True,
-                        "operator": fallback,
+                        "operator": clean_operator_payload(fallback),
                         "source": "sandbox_fallback",
                         "warning": (
                             "Reloadly's sandbox only recognizes its own test phone "
@@ -16799,7 +16999,7 @@ class ReloadlyWebApp:
 
         @self.app.route("/api/operators/<operator_id>", methods=["GET"])
         def get_operator_details(operator_id):
-            return jsonify(self.platform.get_operator_by_id(operator_id))
+            return jsonify(clean_operator_payload(self.platform.get_operator_by_id(operator_id)))
 
         @self.app.route("/api/balance", methods=["GET"])
         @admin_required
@@ -16936,6 +17136,7 @@ class ReloadlyWebApp:
 
         # ============ SCHEDULER API ROUTES ============
         @self.app.route("/api/scheduler/schedules", methods=["GET"])
+        @self.app.route("/api/autopilot/schedules", methods=["GET"])
         @login_required
         def get_scheduler_schedules():
             user_id = g.current_user_id
@@ -17026,6 +17227,7 @@ class ReloadlyWebApp:
                 return jsonify({"success": False, "error": str(e)}), 500
 
         @self.app.route("/api/scheduler/schedules", methods=["POST"])
+        @self.app.route("/api/autopilot/schedules", methods=["POST"])
         @login_required
         @email_verified_required
         def create_scheduler_schedule():
@@ -17257,6 +17459,7 @@ class ReloadlyWebApp:
                 return jsonify({"success": False, "error": str(e)}), 500
 
         @self.app.route("/api/scheduler/schedules/<schedule_id>", methods=["PUT"])
+        @self.app.route("/api/autopilot/schedules/<schedule_id>", methods=["PUT"])
         @login_required
         def update_scheduler_schedule(schedule_id):
             user_id = g.current_user_id
@@ -17389,6 +17592,7 @@ class ReloadlyWebApp:
                 return jsonify({"success": False, "error": str(e)}), 500
 
         @self.app.route("/api/scheduler/schedules/<schedule_id>", methods=["DELETE"])
+        @self.app.route("/api/autopilot/schedules/<schedule_id>", methods=["DELETE"])
         @login_required
         def delete_scheduler_schedule(schedule_id):
             user_id = g.current_user_id
@@ -17432,6 +17636,7 @@ class ReloadlyWebApp:
                 return jsonify({"success": False, "error": str(e)}), 500
 
         @self.app.route("/api/scheduler/schedules/<schedule_id>/run", methods=["POST"])
+        @self.app.route("/api/autopilot/schedules/<schedule_id>/run", methods=["POST"])
         @login_required
         def run_scheduler_schedule(schedule_id):
             user_id = g.current_user_id
@@ -17929,7 +18134,7 @@ class ReloadlyWebApp:
                         quantity = 1
                     amount = round(amount * quantity, 2)
                     account = _np.local_number(phone)
-            fee = 0.0 if product == "jamb" else (server_fee_for(amount, "NGN") if src in ("telegram", "whatsapp") else 0.0)
+            fee = 0.0 if product == "jamb" else (server_fee_for(amount, "NGN", channel=src) if src in ("telegram", "whatsapp") else 0.0)
             fee, _fr = _checkout_fee(service, amount, src, d, fee, product)
             if _fr:
                 return _fr
@@ -18276,7 +18481,7 @@ class ReloadlyWebApp:
             if v.get("min_amount") and amount < float(v["min_amount"]):
                 return jsonify({"success": False, "error": f"The minimum for this meter is ₦{float(v['min_amount']):,.0f}"}), 400
             src = str(d.get("source") or "")
-            fee = server_fee_for(amount, "NGN") if src in ("telegram", "whatsapp") else 0.0
+            fee = server_fee_for(amount, "NGN", channel=src) if src in ("telegram", "whatsapp") else 0.0
             fee, _fr = _checkout_fee("electricity", amount, src, d, fee)
             if _fr:
                 return _fr
@@ -18385,7 +18590,7 @@ class ReloadlyWebApp:
                 return jsonify({"success": False, "error": "Enter a valid Nigerian phone number"}), 400
             amount = float(plan["price"])
             src = str(d.get("source") or "")
-            fee = server_fee_for(amount, "NGN") if src in ("telegram", "whatsapp") else 0.0
+            fee = server_fee_for(amount, "NGN", channel=src) if src in ("telegram", "whatsapp") else 0.0
             fee, _fr = _checkout_fee("insurance", amount, src, d, fee)
             if _fr:
                 return _fr
@@ -18750,7 +18955,7 @@ class ReloadlyWebApp:
             _chat_src = str(data.get("source") or "")
             _svc_fee = 0.0
             if _chat_src in ("telegram", "whatsapp") and str(currency).upper() == "NGN":
-                _svc_fee = server_fee_for(amount, "NGN")
+                _svc_fee = server_fee_for(amount, "NGN", channel=_chat_src)
             _charge = round(amount + _svc_fee, 2)
 
             result = self.platform.create_payment(
@@ -19002,8 +19207,12 @@ class ReloadlyWebApp:
                 )
 
             elif campaign_tier == "basic":
-                impressions = db.RECEIPT_AD_BASIC_IMPRESSIONS
-                price = db.RECEIPT_AD_BASIC_PRICE
+                try:
+                    from net365_chatads import price_override as _po
+                except Exception:
+                    _po = lambda k, d: d
+                impressions = _po("impr_basic", db.RECEIPT_AD_BASIC_IMPRESSIONS)
+                price = _po("price_basic", db.RECEIPT_AD_BASIC_PRICE)
 
             elif campaign_tier == "dominant":
                 if db.dominant_slot_is_occupied():
@@ -19016,8 +19225,12 @@ class ReloadlyWebApp:
                         ),
                         409,
                     )
-                impressions = db.RECEIPT_AD_DOMINANT_IMPRESSIONS
-                price = db.RECEIPT_AD_DOMINANT_PRICE
+                try:
+                    from net365_chatads import price_override as _po2
+                except Exception:
+                    _po2 = lambda k, d: d
+                impressions = _po2("impr_dominant", db.RECEIPT_AD_DOMINANT_IMPRESSIONS)
+                price = _po2("price_dominant", db.RECEIPT_AD_DOMINANT_PRICE)
 
             def _clean_hour(v):
                 if v is None or v == "":
