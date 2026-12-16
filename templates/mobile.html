@@ -2070,8 +2070,8 @@ async function applyNetworkMemory(phone, isGuess, op, seq){
   if (!mem || seq !== window._detectSeq) return;
   const detectedId = String(op.operatorId || op.id);
   if (String(mem.operator_id) === detectedId) return;                 // same as before: nothing to ask
-  const memName = mem.operator_name || 'your previous network';
-  const detName = op.name || 'the detected network';
+  const memName = cleanOp(mem.operator_name) || 'your previous network';
+  const detName = cleanOp(op.name) || 'the detected network';
   if (isGuess){                                                      // detection is only a stand-in: trust the last success
     selectedOperator = { operatorId: String(mem.operator_id), name: memName, countryCode: currentCountry, currency: currentCurrency };
     detectedOperator = selectedOperator;
@@ -2092,7 +2092,7 @@ async function choosePort(useNew){
   if (!_portCtx) return;
   const { phone, mem, op } = _portCtx;
   const id = useNew ? String(op.operatorId || op.id) : String(mem.operator_id);
-  const name = useNew ? (op.name || 'Network operator') : (mem.operator_name || 'Network operator');
+  const name = cleanOp(useNew ? (op.name || 'Network operator') : (mem.operator_name || 'Network operator'));
   selectedOperator = { operatorId: id, name, countryCode: currentCountry, currency: op.currencyCode || op.localCurrencyCode || currentCurrency };
   detectedOperator = selectedOperator;
   hidePort();
@@ -2325,7 +2325,7 @@ function openPaymentModal(){
     currency: currentCurrency,
     country_code: currentCountry,
     operator_id: selectedOperator.operatorId,
-    operator_name: selectedOperator.name,
+    operator_name: cleanOp(selectedOperator.name),
     provider: selectedPaymentMethod
   };
 
@@ -6604,6 +6604,8 @@ async function net365PickPhoneContact(fallback) {
 </script>
 <script src="/net365-dealer.js" defer></script>
 <script src="/net365-invite.js" defer></script>
+<script>function cleanOp(v){try{return typeof v==='string'?(v.replace(/\s*[\(\[]?\s*sandbox(\s+test)?(\s+operator)?\s*[\)\]]?/ig,'').replace(/^[\s\-–—]+|[\s\-–—]+$/g,'')||v):v}catch(e){return v}}</script>
 <script src="/net365-places.js" defer></script>
+<script src="/net365-ambassador.js" defer></script>
 </body>
 </html>
