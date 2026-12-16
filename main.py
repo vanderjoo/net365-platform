@@ -5045,6 +5045,29 @@ NIGERIAN_PREFIX_TO_OPERATOR = {
     "809": 52, "817": 52, "818": 52, "908": 52, "909": 52,
 }
 
+_SANDBOX_TAG_RE = re.compile(r"\s*[\(\[]?\s*sandbox(?:\s+test)?(?:\s+operator)?\s*[\)\]]?", re.I)
+
+
+def clean_operator_label(value):
+    """Customers must never see Reloadly test-environment wording ("Airtel Nigeria (Sandbox Test Operator)").
+    Strips it from a name; leaves everything else untouched."""
+    if not isinstance(value, str) or "andbox" not in value:
+        return value
+    out = _SANDBOX_TAG_RE.sub("", value).strip(" -–—")
+    return out or value
+
+
+def clean_operator_payload(obj, _key=None):
+    """Recursively clean operator names (name / operatorName / operator_name) inside an API response."""
+    if isinstance(obj, dict):
+        return {k: clean_operator_payload(v, k) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [clean_operator_payload(v, _key) for v in obj]
+    if isinstance(obj, str) and _key in ("name", "operatorName", "operator_name"):
+        return clean_operator_label(obj)
+    return obj
+
+
 def detect_operator_from_prefix(phone: str, country_code: str = "NG"):
     """Local fallback: map a Nigerian phone number to its Reloadly operator ID
     using a static prefix table. Returns an operator dict or None."""
@@ -8735,6 +8758,8 @@ class ReloadlyWebApp:
                                 send_email=lambda _to, _subj, _msg: send_email_notification(_to, _subj, _msg))
                 except Exception as _iv_e:
                     logger.error(f"Invite upgrade NOT loaded: {_iv_e}", exc_info=True)
+                if os.getenv("RELOADLY_ENVIRONMENT", "sandbox").lower() != "live" and (os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_PROJECT_ID")):
+                    logger.warning("⚠️ RELOADLY_ENVIRONMENT is not 'live' on Railway: Reloadly is in SANDBOX (test operators, no real delivery). Set RELOADLY_ENVIRONMENT=live with live credentials.")
                 try:
                     # WhatsApp profitability: message cost, profit by channel, fee simulator (net365_wacost.py)
                     from net365_wacost import init_wacost
@@ -8748,6 +8773,13 @@ class ReloadlyWebApp:
                                 notify=lambda _u, _t, _m: db.create_notification(_u, _t, _m, "info"))
                 except Exception as _pl_e:
                     logger.error(f"Around me (places) NOT loaded: {_pl_e}", exc_info=True)
+                try:
+                    # Ambassadors (TalentOS phase 1): influencers/affiliates/SME agents with targets, tiers and safe-pay cap (net365_ambassadors.py)
+                    from net365_ambassadors import init_ambassadors
+                    init_ambassadors(self.app, db, admin_required, login_required, decrypt_payload=decrypt_payload,
+                                     notify=lambda _u, _t, _m: db.create_notification(_u, _t, _m, "info"))
+                except Exception as _am_e:
+                    logger.error(f"Ambassadors NOT loaded: {_am_e}", exc_info=True)
                 try:
                     from net365_vtpass_intl import init_vtpass_intl
 
@@ -13376,11 +13408,11 @@ class ReloadlyWebApp:
                     total = round(service + fee, 2)
                     if total < min_amount:
                         return jsonify({"success": False, "error": f"Item {n_}: minimum is NGN {min_amount}"}), 400
-                    label = f"{str(raw.get('operator_name') or 'Airtime')[:30]} airtime - {phone[-4:].rjust(len(phone), '*')}"
+                    label = f"{clean_operator_label(str(raw.get('operator_name') or 'Airtime'))[:30]} airtime - {phone[-4:].rjust(len(phone), '*')}"
                     item_payload = {
                         "operator_id": str(operator_id), "phone": encrypt_pii(phone), "country_code": "NG",
                         "email": payer_email, "service_amount": service, "fee_amount": fee,
-                        "operator_name": str(raw.get("operator_name") or "")[:40],
+                        "operator_name": clean_operator_label(str(raw.get("operator_name") or ""))[:40],
                     }
                 elif kind == "utility":
                     has_utility = True
@@ -14063,7 +14095,7 @@ class ReloadlyWebApp:
                     }
                     if str(data.get("source") or "") in ("telegram", "whatsapp"):
                         payload["source"] = data["source"]
-                    payload["operator_name"] = str(data.get("operator_name") or "")[:40]
+                    payload["operator_name"] = clean_operator_label(str(data.get("operator_name") or ""))[:40]
                     if data.get("save_card") and not _is_guest:
                         payload["save_card"] = True
                     if tx_type == "topup":
@@ -16893,7 +16925,7 @@ class ReloadlyWebApp:
                 )
             try:
                 operators = self.platform.get_operators_for_country(code)
-                return jsonify(operators)
+                return jsonify(clean_operator_payload(operators))
             except Exception as e:
                 return jsonify({"success": False, "error": str(e)}), 503
                 
@@ -16913,7 +16945,7 @@ class ReloadlyWebApp:
                 result = {"success": False, "error": str(e)}
 
             if result.get("success") and result.get("operator"):
-                return jsonify(result)
+                return jsonify(clean_operator_payload(result))
 
             # 2. Sandbox fallback.
             #    Reloadly's sandbox rejects real numbers, so a 400 here is expected —
@@ -16932,7 +16964,7 @@ class ReloadlyWebApp:
                     )
                     return jsonify({
                         "success": True,
-                        "operator": fallback,
+                        "operator": clean_operator_payload(fallback),
                         "source": "sandbox_fallback",
                         "warning": (
                             "Reloadly's sandbox only recognizes its own test phone "
@@ -16967,7 +16999,7 @@ class ReloadlyWebApp:
 
         @self.app.route("/api/operators/<operator_id>", methods=["GET"])
         def get_operator_details(operator_id):
-            return jsonify(self.platform.get_operator_by_id(operator_id))
+            return jsonify(clean_operator_payload(self.platform.get_operator_by_id(operator_id)))
 
         @self.app.route("/api/balance", methods=["GET"])
         @admin_required
