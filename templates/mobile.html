@@ -2339,6 +2339,10 @@ function closePaymentModal(){
 
 async function processPayment(){
   if (!pendingPayment || isProcessing) return;
+  // Pay methods (bank transfer, USSD, Pay with bank, Google Pay): asks only when the admin switched them on and this is a Paystack payment.
+  let __pc = pendingPayment.pay_channel || '';
+  try { if (window.N3Pay && !pendingPayment.__pcAsked && pendingPayment.provider === 'paystack') { __pc = await window.N3Pay.choose(); if (__pc === null) return; if (pendingPayment) { pendingPayment.__pcAsked = true; pendingPayment.pay_channel = __pc; } } } catch(_){ __pc = ''; }
+  if (!pendingPayment || isProcessing) return;
   isProcessing = true;
   const btn = document.getElementById('confirmPayBtn');
   const status = document.getElementById('modalStatus');
@@ -2367,6 +2371,7 @@ async function processPayment(){
         provider: pendingPayment.provider,
         email: (currentUser && currentUser.email) || undefined,
         confirm_network: pendingPayment.confirm_network || undefined,
+        pay_channel: __pc || undefined,
         return_url: window.location.origin + '/payment/success'
       })
     });
@@ -2752,6 +2757,9 @@ async function submitAddMoney(){
   if (!currentUser){ toast('Please sign in first','warning'); openSheet('authModal'); return; }
   if (!amount || amount <= 0){ toast('Enter a valid amount','warning'); return; }
 
+  let __pc = '';
+  try { const __gw = window.N365_FUND_GW ? window.N365_FUND_GW() : undefined; if (window.N3Pay && (!__gw || __gw === 'paystack')) { __pc = await window.N3Pay.choose(); if (__pc === null) return; } } catch(_){ __pc = ''; }
+
   const btn = document.querySelector('#addMoneyModal .btn-hero');
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span>Redirecting…';
@@ -2761,7 +2769,7 @@ async function submitAddMoney(){
       method:'POST',
       credentials:'include',
       headers:{'Content-Type':'application/json','Accept':'application/json'},
-      body:JSON.stringify({ amount, currency, gateway: (window.N365_FUND_GW ? window.N365_FUND_GW() : undefined), return_url: window.location.origin + '/payment/success' })
+      body:JSON.stringify({ amount, currency, gateway: (window.N365_FUND_GW ? window.N365_FUND_GW() : undefined), pay_channel: __pc || undefined, return_url: window.location.origin + '/payment/success' })
     });
     const data = await res.json();
     if (!data.success) throw new Error(data.error || 'Could not initialize funding');
@@ -2979,6 +2987,8 @@ async function payBiller(){
     if (data.error && data.error.toLowerCase().includes('insufficient')){
       const useGateway = confirm('Insufficient wallet balance. Pay via Paystack instead?');
       if (useGateway){
+        let __pc = '';
+        try { if (window.N3Pay) { __pc = await window.N3Pay.choose(); if (__pc === null) { return; } } } catch(_){ __pc = ''; }
         const gw = await fetch(`${API_BASE}/utilities/pay`, {
           method: 'POST',
           credentials: 'include',
@@ -2988,7 +2998,8 @@ async function payBiller(){
             subscriber_account: account,
             amount: amount,
             currency: 'NGN',
-            provider: 'paystack'
+            provider: 'paystack',
+            pay_channel: __pc || undefined
           })
         });
         const gwd = await gw.json();
@@ -4215,8 +4226,16 @@ document.addEventListener('DOMContentLoaded', () => {
       try { if (typeof showLoginScreen === 'function') showLoginScreen(); else if (typeof fromUserMenuAuth === 'function') fromUserMenuAuth(); } catch (e) { /* page has its own sign-in */ }
     }); S.body.appendChild(b); return true;
   }
+  var PCASKED = typeof WeakSet === 'function' ? new WeakSet() : null;
   function payNow(btn, errEl, path, body) {
-    if (S.busy) return; S.busy = true; btn.disabled = true; var old = btn.textContent; btn.textContent = 'Preparing payment...'; errEl.style.display = 'none';
+    if (S.busy) return;
+    /* Pay methods: ask once per payment, only for Paystack, only when the admin switched them on. */
+    if (window.N3Pay && PCASKED && !PCASKED.has(body) && !body.gateway && (!S.gw || S.gw === 'paystack')) {
+      S.busy = true;
+      window.N3Pay.choose().then(function (c) { S.busy = false; if (c === null) return; PCASKED.add(body); if (c) body.pay_channel = c; payNow(btn, errEl, path, body); }, function () { S.busy = false; PCASKED.add(body); payNow(btn, errEl, path, body); });
+      return;
+    }
+    S.busy = true; btn.disabled = true; var old = btn.textContent; btn.textContent = 'Preparing payment...'; errEl.style.display = 'none';
     if (!body.gateway && S.gw && S.gw !== 'paystack') body.gateway = S.gw;
     if (window.__net365FeeAck != null) body.fee_ack = window.__net365FeeAck;
     post(path, body).then(function (r) {
@@ -6606,6 +6625,7 @@ async function net365PickPhoneContact(fallback) {
 <script src="/net365-invite.js" defer></script>
 <script>function cleanOp(v){try{return typeof v==='string'?(v.replace(/\s*[\(\[]?\s*sandbox(\s+test)?(\s+operator)?\s*[\)\]]?/ig,'').replace(/^[\s\-–—]+|[\s\-–—]+$/g,'')||v):v}catch(e){return v}}</script>
 <script src="/net365-places.js" defer></script>
+<script src="/net365-paychannel.js" defer></script>
 <script src="/net365-ambassador.js" defer></script>
 <script id="net365-nav">
 /* Net365 Navigation layer: back button closes the top screen, floating Back/Home dock, double-back to exit. Works with any overlay. */
