@@ -3436,6 +3436,15 @@ class PaymentProcessor:
         }
         if extra:
             payload.update(extra)  # e.g. subaccount / transaction_charge / bearer for business payments
+        # Pay methods (bank transfer / USSD / Pay with bank / Google Pay). Only acts when the customer picked one AND the admin
+        # switched it on; any problem here is swallowed and the normal Paystack checkout below is created exactly as before.
+        try:
+            import net365_paychannels as _pc
+            _pc_url = _pc.apply(payload, extra, self.api_key, email, amount_kobo, reference, callback_url, PAYMENT_SERVICE_URL)
+            if _pc_url:
+                return _pc_url, reference, None
+        except Exception:
+            logger.warning("Pay methods hook skipped", exc_info=True)
         try:
             response = requests.post(
                 f"{self.paystack_base_url}/transaction/initialize",
@@ -8780,12 +8789,12 @@ class ReloadlyWebApp:
                                      notify=lambda _u, _t, _m: db.create_notification(_u, _t, _m, "info"))
                 except Exception as _am_e:
                     logger.error(f"Ambassadors NOT loaded: {_am_e}", exc_info=True)
-                    _am_err = f"{type(_am_e).__name__}: {_am_e}"
-                    @self.app.route("/admin_ambassadors.js", endpoint="amb_admin_js_fallback")
-                    def _amb_fallback(_m=_am_err):
-                        from flask import Response
-                        js = "window.loadAmbassadors=function(){document.getElementById('ambassadorsPanel').textContent=" + json.dumps("Ambassadors failed to load on the server: " + _m) + "};"
-                        return Response(js, mimetype="application/javascript")
+                try:
+                    # Pay methods: bank transfer / USSD / Pay with bank / Google Pay choice at checkout, all OFF until enabled (net365_paychannels.py)
+                    from net365_paychannels import init_paychannels
+                    init_paychannels(self.app, db, login_required, admin_required)
+                except Exception as _pc_e:
+                    logger.error(f"Pay methods NOT loaded (payments are unaffected): {_pc_e}", exc_info=True)
                 try:
                     from net365_vtpass_intl import init_vtpass_intl
 
