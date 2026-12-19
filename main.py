@@ -21058,29 +21058,63 @@ def google_site_verification():
         mimetype='text/html'
     )
 
-@app.route('/robots.txt')
+# ------------------------------------------------------------
+# SEO: robots.txt and sitemap.xml
+# `Response` is imported here because it is NOT imported at the top of
+# this file (the module-level flask import does not include it).
+# ------------------------------------------------------------
+from flask import Response as _SeoResponse
+
+_SITE_URL = "https://app.net365co.com"
+
+# Only public pages that really return 200 belong here. Add a path the
+# day its page goes live; never list a URL that 404s or redirects.
+_SITEMAP_PATHS = [
+    "/",
+    "/services",
+    "/utilities",
+    "/business",
+    "/ads",
+    "/giftcards",
+    "/contact",
+]
+
+
+@app.route("/robots.txt")
 def robots():
-    content = """User-agent: *
-Allow: /
-Disallow: /api/
-Disallow: /admin
-Disallow: /analytics
-Disallow: /bots
-
-Sitemap: https://app.net365co.com/sitemap.xml
-"""
-    return Response(content, mimetype='text/plain')
-
-@app.route('/sitemap.xml')
-def sitemap():
-    pages = ["/", "/airtime", "/mobile-data", "/electricity",
-             "/cable-tv", "/waec", "/jamb", "/contact"]  # only live pages
-    urls = "".join(
-        f"<url><loc>https://app.net365co.com{p}</loc></url>" for p in pages
+    content = (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /api/\n"
+        "Disallow: /admin\n"
+        "Disallow: /analytics\n"
+        "Disallow: /bots\n"
+        "Disallow: /scheduler\n"
+        "Disallow: /offline.html\n"
+        "\n"
+        f"Sitemap: {_SITE_URL}/sitemap.xml\n"
     )
-    xml = ('<?xml version="1.0" encoding="UTF-8"?>'
-           f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>')
-    return Response(xml, mimetype='application/xml')    
+    resp = _SeoResponse(content, mimetype="text/plain")
+    resp.headers["Cache-Control"] = "public, max-age=3600"
+    return resp
+
+
+@app.route("/sitemap.xml")
+def sitemap():
+    urls = "".join(
+        f"  <url>\n    <loc>{_SITE_URL}{p}</loc>\n  </url>\n"
+        for p in _SITEMAP_PATHS
+    )
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{urls}"
+        "</urlset>\n"
+    )
+    resp = _SeoResponse(xml, mimetype="application/xml")
+    resp.headers["Cache-Control"] = "public, max-age=3600"
+    return resp
+
 
 @app.route("/api/admin/companies/<path:ip>/resolve", methods=["POST"])
 @admin_required
