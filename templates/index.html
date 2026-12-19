@@ -1,8 +1,9 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<style id="nx-boot-css">html.nx-boot body{opacity:0}html.nx-ready body{opacity:1;transition:opacity .4s ease}</style>
-<script id="nx-boot-js">(function(){var d=document.documentElement;d.classList.add('nx-boot');var done=0;function go(){if(done)return;done=1;requestAnimationFrame(function(){requestAnimationFrame(function(){d.classList.remove('nx-boot');d.classList.add('nx-ready')})})}document.addEventListener('DOMContentLoaded',function(){setTimeout(go,350)});window.addEventListener('load',function(){setTimeout(go,150)});setTimeout(go,2200);try{history.scrollRestoration='manual'}catch(e){}})();</script>
+<style id="nx-h2-compat">.rx-greet h2,.hero-amount{font-size:2em;font-weight:700;margin:.67em 0}</style>
+<style id="nx-boot-css">html.nx-boot body{opacity:0}html.nx-ready body{opacity:1;transition:opacity .2s ease}</style>
+<script id="nx-boot-js">(function(){var d=document.documentElement;d.classList.add('nx-boot');var done=0;function go(){if(done)return;done=1;requestAnimationFrame(function(){requestAnimationFrame(function(){d.classList.remove('nx-boot');d.classList.add('nx-ready')})})}document.addEventListener('DOMContentLoaded',function(){setTimeout(go,0)});window.addEventListener('load',function(){setTimeout(go,0)});setTimeout(go,800);try{history.scrollRestoration='manual'}catch(e){}})();</script>
 
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -613,7 +614,7 @@
     }
 
     .welcome-banner{background:linear-gradient(135deg,#1e40af 0%,#3b82f6 50%,#6366f1 100%);border-radius:20px;padding:28px 32px;color:white;position:relative;overflow:hidden;min-height:180px;}
-    .welcome-banner h1{font-size:28px;font-weight:700;margin-bottom:6px;line-height:1.2;}
+    .welcome-banner :is(h1,h2){font-size:28px;font-weight:700;margin-bottom:6px;line-height:1.2;}
     .welcome-banner p{font-size:14px;opacity:0.9;margin-bottom:20px;max-width:340px;}
     .banner-btns{display:flex;gap:12px;}
     .btn-white{background:white;color:#1e40af;border:none;padding:10px 20px;border-radius:999px;font-weight:600;font-size:14px;cursor:pointer;}
@@ -1058,7 +1059,7 @@
 
     @media(max-width:1100px){.global-network-stats{grid-template-columns:repeat(3,1fr);}}
     @media(max-width:1024px){.services-grid{grid-template-columns:repeat(2,1fr);}.right-col{width:280px;}}
-    @media(max-width:768px){.sidebar{width:60px;padding:12px 8px;}.sidebar .logo span,.sidebar .nav-item span,.sidebar .invite-card{display:none;}.sidebar .logo{justify-content:center;padding:8px 0 16px;}.sidebar .nav-item{justify-content:center;padding:12px;}.sidebar .nav-item i{font-size:18px;}.main{margin-left:60px;}.content{flex-direction:column;}.right-col{width:100%;}.quick-actions{grid-template-columns:repeat(5,1fr);}.stats-grid{grid-template-columns:1fr;}.welcome-banner h1{font-size:22px;}.bottom-banner{flex-direction:column;text-align:center;gap:12px;}.topbar{flex-wrap:wrap;gap:8px;}.search-box{max-width:100%;order:3;flex-basis:100%;}.global-network-stats{grid-template-columns:repeat(2,1fr);}.global-network-stat:last-child{grid-column:span 2;}.global-network-footer{flex-direction:column;align-items:flex-start;}}
+    @media(max-width:768px){.sidebar{width:60px;padding:12px 8px;}.sidebar .logo span,.sidebar .nav-item span,.sidebar .invite-card{display:none;}.sidebar .logo{justify-content:center;padding:8px 0 16px;}.sidebar .nav-item{justify-content:center;padding:12px;}.sidebar .nav-item i{font-size:18px;}.main{margin-left:60px;}.content{flex-direction:column;}.right-col{width:100%;}.quick-actions{grid-template-columns:repeat(5,1fr);}.stats-grid{grid-template-columns:1fr;}.welcome-banner :is(h1,h2){font-size:22px;}.bottom-banner{flex-direction:column;text-align:center;gap:12px;}.topbar{flex-wrap:wrap;gap:8px;}.search-box{max-width:100%;order:3;flex-basis:100%;}.global-network-stats{grid-template-columns:repeat(2,1fr);}.global-network-stat:last-child{grid-column:span 2;}.global-network-footer{flex-direction:column;align-items:flex-start;}}
     @media(max-width:480px){.quick-actions{grid-template-columns:repeat(3,1fr);}.services-grid{grid-template-columns:1fr;}.welcome-banner{padding:20px;min-height:auto;}.banner-btns{flex-direction:column;}.wallet-actions{grid-template-columns:repeat(2,1fr);}.footer{flex-direction:column;gap:8px;text-align:center;}.footer-links{flex-wrap:wrap;justify-content:center;}.global-network-header{flex-direction:column;}.network-live-status{align-self:flex-start;}.global-network-stats{grid-template-columns:repeat(2,1fr);}.network-stat-value{font-size:16px;}.global-network-stat:last-child{grid-column:span 2;}}
   
 /* Net365 public discovery and evaluation entry points */
@@ -1202,7 +1203,7 @@ body.pg:not(.dark-mode) .sidebar .nav-item.active i{color:#ea580c}
   border:1px solid rgba(255,255,255,.10);border-radius:50%;
   box-shadow:0 0 0 40px rgba(255,255,255,.025),0 0 0 80px rgba(255,255,255,.015);
 }
-.welcome-banner h1{
+.welcome-banner :is(h1,h2){
   font-size:clamp(32px,4vw,56px)!important;
   letter-spacing:-.04em!important;
   line-height:1.03!important;
@@ -1504,7 +1505,7 @@ body.pg:not(.dark-mode) .sidebar .nav-item.active i{color:#ea580c}
             <!-- GREETING -->
             <header class="rx-greet" id="rxGreetWrap">
               <div>
-                <h1 id="rxGreet">Pay anything, anywhere.</h1>
+                <h2 id="rxGreet">Pay anything, anywhere.</h2>
                 <p id="rxSub">Airtime, data and bills in 190+ countries. Ask in plain words, or tap a service.</p>
                 <div class="rx-links">
                   <button type="button" onclick="nxOpenVideo()"><i class="fas fa-play"></i> Watch how it works</button>
@@ -1713,7 +1714,7 @@ body.pg:not(.dark-mode) .sidebar .nav-item.active i{color:#ea580c}
 
     <!-- Balance Container with Privacy Mask Class support -->
     <div class="hero-amount-wrapper" id="balanceContainer">
-      <h1 class="hero-amount" id="walletBalance">₦0.00</h1>
+      <h2 class="hero-amount" id="walletBalance">₦0.00</h2>
       <div class="hero-sub-amount" id="walletBalanceUSD">≈ $0.00 USD</div>
     </div>
 
@@ -2584,7 +2585,7 @@ body.dark-mode .wallet-enhanced {
   #quickActions        { order: 1; }  /* core actions, unchanged */
   #rechargeSection      { order: 2; }  /* the actual pay form — was buried after the whole left column; now right after the action tiles that link to it */
   #welcomeBanner        { order: 3; padding: 18px 20px; min-height: auto; }
-  #welcomeBanner h1     { font-size: 20px; }
+  #welcomeBanner :is(h1,h2)     { font-size: 20px; }
   #welcomeBanner p      { font-size: 13px; margin-bottom: 14px; }
   #walletFuturistic     { order: 4; }  /* wallet balance — valuable, now surfaces early instead of near the bottom */
   .dashboard-section.stats-section { order: 5; }
@@ -8770,7 +8771,7 @@ body:before{opacity:.13!important;background-image:linear-gradient(rgba(17,24,39
 .user-dropdown .dropdown-item{color:#334155!important}.user-dropdown .dropdown-item:hover{background:#FFF3EB!important}
 .guest-banner{background:linear-gradient(100deg,#FFF2EA,#FFF8F3)!important;border:1px solid #F7D8C7!important;color:#713B26!important;backdrop-filter:blur(12px)}
 .welcome-banner{min-height:280px!important;padding:clamp(26px,3.5vw,42px)!important;border:1px solid rgba(255,255,255,.16)!important;background:radial-gradient(circle at 85% 8%,rgba(255,180,84,.22),transparent 28%),radial-gradient(circle at 96% 90%,rgba(229,57,53,.22),transparent 34%),linear-gradient(125deg,#171B27 0%,#25232A 48%,#4A201A 100%)!important;box-shadow:0 26px 70px rgba(21,25,35,.18),inset 0 1px 0 rgba(255,255,255,.14)!important;overflow:hidden}
-.welcome-banner h1{font-size:clamp(32px,3.6vw,52px)!important;letter-spacing:-.045em!important;line-height:1.04!important;color:#fff!important}
+.welcome-banner :is(h1,h2){font-size:clamp(32px,3.6vw,52px)!important;letter-spacing:-.045em!important;line-height:1.04!important;color:#fff!important}
 .welcome-banner p{color:#E0E3E9!important;max-width:550px!important}
 .global-network-card,.dashboard-section,.quick-actions,.card,.ai-card,.stat-card,.service-card{background:rgba(255,255,255,.92)!important;border:1px solid rgba(224,229,237,.95)!important;box-shadow:0 12px 34px rgba(19,28,44,.055)!important;backdrop-filter:blur(14px)!important;border-radius:18px!important}
 .global-network-card{overflow:hidden}.quick-actions{padding:14px!important}
@@ -8799,7 +8800,7 @@ body.dark-mode .action-item:hover,body.dark-mode .service-card:hover{background:
 body.dark-mode .user-dropdown{background:#111827!important;border-color:rgba(255,255,255,.10)!important}
 body.dark-mode .user-dropdown .dropdown-item{color:#D5D9E2!important}
 body.dark-mode .footer{background:#080B14!important}
-@media(max-width:768px){.welcome-banner{padding:25px!important;min-height:unset!important}.welcome-banner h1{font-size:clamp(29px,8vw,40px)!important}.sidebar{box-shadow:20px 0 55px rgba(0,0,0,.24)!important}}
+@media(max-width:768px){.welcome-banner{padding:25px!important;min-height:unset!important}.welcome-banner :is(h1,h2){font-size:clamp(29px,8vw,40px)!important}.sidebar{box-shadow:20px 0 55px rgba(0,0,0,.24)!important}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 </style>
 <script>
@@ -9731,7 +9732,7 @@ body.pg .welcome-banner{position:relative;border:1px solid var(--pg-line-2)!impo
 body.pg .welcome-banner:before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.045) 1px,transparent 1px);background-size:38px 38px;mask-image:linear-gradient(120deg,transparent 20%,#000 90%);-webkit-mask-image:linear-gradient(120deg,transparent 20%,#000 90%);pointer-events:none}
 body.pg .welcome-banner:after{content:"";position:absolute;right:-70px;top:-70px;width:300px;height:300px;border-radius:50%;border:1px solid rgba(255,181,71,.4);box-shadow:0 0 0 34px rgba(255,106,26,.05),0 0 0 70px rgba(255,106,26,.035),0 0 90px rgba(255,106,26,.3) inset;pointer-events:none}
 body.pg .welcome-banner>*{position:relative;z-index:1}
-body.pg .welcome-banner h1{font-weight:800!important}
+body.pg .welcome-banner :is(h1,h2){font-weight:800!important}
 body.pg .btn-white{background:var(--pg-fire)!important;color:#fff!important;border:0!important;box-shadow:0 12px 30px rgba(255,106,26,.35)!important}
 body.pg .btn-outline{border-color:rgba(255,255,255,.28)!important}
 
@@ -12042,7 +12043,7 @@ body .right-col{width:360px;flex:none;gap:18px}
 
 /* greeting */
 .rx-greet{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:6px 2px 2px}
-.rx-greet h1{font:700 clamp(26px,3.1vw,38px)/1.08 var(--rx-display);letter-spacing:-.035em;color:var(--rx-t0);margin:0}
+.rx-greet :is(h1,h2){font:700 clamp(26px,3.1vw,38px)/1.08 var(--rx-display);letter-spacing:-.035em;color:var(--rx-t0);margin:0}
 .rx-greet p{margin:10px 0 0;font-size:15px;line-height:1.55;color:var(--rx-t2);max-width:58ch}
 .rx-links{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
 .rx-links button,.rx-links a{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:99px;border:1px solid var(--rx-line);background:var(--rx-surface);color:var(--rx-t1);font:600 13px 'Inter',system-ui,sans-serif;cursor:pointer;text-decoration:none;transition:border-color .15s,transform .15s}
@@ -12122,7 +12123,7 @@ body .footer{border-top:1px solid var(--rx-line)}
   body .action-item{padding:10px 2px 8px}
   body .action-icon{width:44px;height:44px;border-radius:14px}
   body .action-item span{font-size:11.5px;text-align:center}
-  .rx-greet{order:0;padding:2px 2px 0}.rx-greet h1{font-size:26px}.rx-greet p{font-size:14px}
+  .rx-greet{order:0;padding:2px 2px 0}.rx-greet :is(h1,h2){font-size:26px}.rx-greet p{font-size:14px}
   body #walletFuturistic{order:1}
   body #pgAsk.pg-ask{order:2;padding:18px 16px 14px;border-radius:24px}
   body #pgAsk .pg-row input{font-size:16px}
@@ -12636,7 +12637,7 @@ body #pgAsk.nx-open>:not(.pg-head):not(.pg-row){animation:nxIn .35s ease both}
 body #pgAsk .pg-head{align-items:center!important}
 /* calm page reveal */
 html.nx-boot body{opacity:0}
-html.nx-ready body{opacity:1;transition:opacity .4s ease}
+html.nx-ready body{opacity:1;transition:opacity .2s ease}
 @media(prefers-reduced-motion:reduce){body #quickActions .action-item{animation:none;opacity:1!important}body #quickActions .action-icon,body #quickActions:after{animation:none}html.nx-ready body{transition:none}}
 
 body #quickActions .action-item:hover{transform:none!important;background:none!important;border:0!important}

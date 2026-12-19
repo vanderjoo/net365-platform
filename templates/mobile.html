@@ -180,7 +180,7 @@ a{color:inherit}
 .view.active{display:block;animation:viewIn .25s ease}
 @keyframes viewIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .page-head{display:flex;align-items:center;gap:12px;margin:4px 0 16px}
-.page-head h1{font-size:22px;font-weight:900;letter-spacing:-.03em}
+.page-head :is(h1,h2){font-size:22px;font-weight:900;letter-spacing:-.03em}
 .back-btn{
   width:44px;height:44px;border-radius:14px;border:1px solid var(--line);background:var(--card);
   color:var(--ink);font-size:15px;box-shadow:var(--shadow-1)
@@ -1255,7 +1255,7 @@ body.pg-dark .orb-hint.ok{color:#4ade80}body.pg-dark .orb-hint.mid{color:#fbbf24
   <section class="view" id="view-recharge">
     <div class="page-head">
       <button class="back-btn" onclick="showView('home')" aria-label="Back"><i class="fas fa-arrow-left"></i></button>
-      <h1>Recharge airtime</h1>
+      <h2>Recharge airtime</h2>
     </div>
 
     <div class="card n365-hero-card">
@@ -1354,7 +1354,7 @@ body.pg-dark .orb-hint.ok{color:#4ade80}body.pg-dark .orb-hint.mid{color:#fbbf24
   <section class="view" id="view-wallet">
     <div class="page-head">
       <button class="back-btn" onclick="showView('home')" aria-label="Back"><i class="fas fa-arrow-left"></i></button>
-      <h1>My wallet</h1>
+      <h2>My wallet</h2>
     </div>
     <div class="wallet-card">
       <div class="wallet-label"><i class="fas fa-shield-halved"></i> <span id="walletLabelText">Available balance</span></div>
@@ -1383,7 +1383,7 @@ body.pg-dark .orb-hint.ok{color:#4ade80}body.pg-dark .orb-hint.mid{color:#fbbf24
   <section class="view" id="view-transactions">
     <div class="page-head">
       <button class="back-btn" onclick="showView('home')" aria-label="Back"><i class="fas fa-arrow-left"></i></button>
-      <h1>History</h1>
+      <h2>History</h2>
     </div>
     <div class="pg-seg" id="pgSeg" role="group" aria-label="History view"><button type="button" class="on" data-t="insights" aria-pressed="true">Insights</button><button type="button" data-t="activity" aria-pressed="false">Activity</button></div>
     <div id="pgaWrap"></div>
@@ -1410,7 +1410,7 @@ body.pg-dark .orb-hint.ok{color:#4ade80}body.pg-dark .orb-hint.mid{color:#fbbf24
   <section class="view" id="view-utilities">
     <div class="page-head">
       <button class="back-btn" onclick="showView('home')" aria-label="Back"><i class="fas fa-arrow-left"></i></button>
-      <h1>Pay bills</h1>
+      <h2>Pay bills</h2>
     </div>
     <div id="utilitiesSoon" class="coming" style="display:none">
       <div class="ico c-purple"><i class="fas fa-lightbulb"></i></div>
@@ -5543,7 +5543,7 @@ async function showProfile() {
   var host = document.querySelector('main.app-view'), sec = document.getElementById('view-profile');
   if (!sec) {
     sec = document.createElement('section'); sec.className = 'view'; sec.id = 'view-profile';
-    sec.innerHTML = '<div class="page-head"><button class="back-btn" onclick="showView(\'home\')" aria-label="Back"><i class="fas fa-arrow-left"></i></button><h1>My profile</h1></div><div id="pfBody"></div>';
+    sec.innerHTML = '<div class="page-head"><button class="back-btn" onclick="showView(\'home\')" aria-label="Back"><i class="fas fa-arrow-left"></i></button><h2>My profile</h2></div><div id="pfBody"></div>';
     host.appendChild(sec);
   }
   showView('profile');
