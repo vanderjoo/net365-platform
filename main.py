@@ -11550,6 +11550,10 @@ class ReloadlyWebApp:
             else:
                 response.headers["X-Frame-Options"] = "DENY"
             response.headers["X-XSS-Protection"] = "1; mode=block"
+            # Transactional post-checkout pages must never be indexed. Keep /payment/
+            # OUT of robots.txt so Google can crawl the page and see this directive.
+            if request.path.startswith("/payment/"):
+                response.headers["X-Robots-Tag"] = "noindex, nofollow"
             # Ask Chrome/Edge for the real device model. Critical-CH makes the
             # browser retry the FIRST page load with the hint (HTTPS/localhost only);
             # without it the model only appears from the second request onwards.
