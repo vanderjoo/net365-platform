@@ -32,7 +32,7 @@ from flask import Response, g, jsonify, request
 
 logger = logging.getLogger("net365.dealers")
 
-NOT_ORDERS = ("wallet_funding", "reward", "referral", "transfer", "withdrawal", "payout")
+NOT_ORDERS = ("wallet_funding", "reward", "referral", "transfer", "withdrawal", "payout", "crowdfund")
 CATEGORIES = [
     ("airtime", "Airtime"), ("data", "Data"), ("cable", "Cable TV"), ("electricity", "Electricity"),
     ("pins", "WAEC / JAMB pins"), ("other", "Other services"),
@@ -89,10 +89,8 @@ def categorize(tx_type, payload):
 
 
 def init_dealers(app, db, admin_required, login_required, decrypt_payload=None, encrypt=None, decrypt=None,
-                 notify=None, bot_required=None):
-    """notify(user_id, title, message) -> optional in-app notification.
-    bot_required -> the bots' X-Bot-Secret decorator; when given, a fallback /api/whatsapp/profile is registered
-    (it is added after the original, so the original wins if it exists; this only answers when it does not)."""
+                 notify=None):
+    """notify(user_id, title, message) -> optional in-app notification."""
     enc = encrypt or (lambda s: s)
     dec = decrypt or (lambda s: s)
 
@@ -132,11 +130,6 @@ def init_dealers(app, db, admin_required, login_required, decrypt_payload=None, 
             network TEXT, disco TEXT, meter TEXT, notes TEXT, created_at TEXT
         );
         CREATE INDEX IF NOT EXISTS ix_dcust_dealer ON dealer_customers(dealer_id);
-        CREATE TABLE IF NOT EXISTS dealer_cust_accounts (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, dealer_id TEXT NOT NULL, customer_id INTEGER NOT NULL,
-            kind TEXT NOT NULL, product TEXT, target TEXT, meter_type TEXT, label TEXT, created_at TEXT
-        );
-        CREATE INDEX IF NOT EXISTS ix_dcacc_cust ON dealer_cust_accounts(dealer_id, customer_id);
         CREATE TABLE IF NOT EXISTS dealer_audit (
             id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, actor TEXT, dealer_id TEXT, action TEXT, detail TEXT
         );
@@ -357,7 +350,7 @@ def init_dealers(app, db, admin_required, login_required, decrypt_payload=None, 
                             "rates_preview": {cat: dict(zip(("type", "value"), rate_for(c, {"rate_override": None, "tier": "Standard"}, cat))) for cat in CAT_KEYS},
                             "categories": CATEGORIES})
         return jsonify({"success": True, "is_dealer": True, "programme_open": prog, "dealer": _public(r, c), "categories": CATEGORIES,
-                        "min_use": fsetting("min_use", c), "hold_hours": fsetting("hold_hours", c)})
+                        "min_use": fsetting("min_use", c)})
 
     @app.route("/api/dealer/apply", methods=["POST"], endpoint="dealer_apply")
     @login_required
@@ -476,13 +469,8 @@ def init_dealers(app, db, admin_required, login_required, decrypt_payload=None, 
             c.execute("BEGIN IMMEDIATE")
             bal = balances(c, uid)["available"]
             if amt > bal + 0.001:
-                pend = balances(c, uid)["pending"]
-                nxt = c.execute("SELECT MIN(available_at) FROM dealer_ledger WHERE dealer_id=? AND amount>0 AND status='ok' AND available_at>?", (uid, _now())).fetchone()[0]
                 c.execute("ROLLBACK")
-                msg = f"You have ₦{bal:,.2f} available to use right now."
-                if pend > 0:
-                    msg += f" Another ₦{pend:,.2f} is still pending" + (f" and clears from {str(nxt)[:16].replace('T', ' ')} (UTC)" if nxt else "") + ". New commission is held for a few hours in case an order is refunded."
-                return jsonify({"success": False, "error": msg, "available": bal, "pending": pend}), 400
+                return jsonify({"success": False, "error": f"You only have ₦{bal:,.2f} available"}), 400
             cap = fsetting("daily_use_cap", c)
             if cap > 0:
                 today = -c.execute("SELECT COALESCE(SUM(amount),0) FROM dealer_ledger WHERE dealer_id=? AND kind='use' AND status='ok' AND created_at >= date('now')", (uid,)).fetchone()[0]
@@ -526,25 +514,6 @@ def init_dealers(app, db, admin_required, login_required, decrypt_payload=None, 
         return {"id": r[0], "name": r[1], "phone": dec(r[2]) if r[2] else "", "network": r[3], "disco": r[4],
                 "meter": dec(r[5]) if r[5] else "", "notes": r[6], "created_at": r[7]}
 
-    def _customers_with_accounts(c, uid):
-        rows = c.execute("SELECT id, name, phone, network, disco, meter, notes, created_at FROM dealer_customers WHERE dealer_id=? ORDER BY id DESC LIMIT 500", (uid,)).fetchall()
-        out = [_cust_out(r) for r in rows]
-        accs = {}
-        for a in c.execute("SELECT id, customer_id, kind, product, target, meter_type, label FROM dealer_cust_accounts WHERE dealer_id=? ORDER BY id", (uid,)).fetchall():
-            try:
-                tgt = dec(a[4]) if a[4] else ""
-            except Exception:
-                tgt = ""
-            accs.setdefault(a[1], []).append({"id": a[0], "kind": a[2], "product": a[3] or "", "target": tgt, "meter_type": a[5] or "", "label": a[6] or ""})
-        for x in out:
-            lst = accs.get(x["id"], [])
-            if x["phone"]:
-                lst.insert(0, {"id": 0, "legacy": "phone", "kind": "phone", "product": x.get("network") or "", "target": x["phone"], "meter_type": "", "label": "Phone"})
-            if x["meter"]:
-                lst.append({"id": 0, "legacy": "meter", "kind": "electricity", "product": "", "target": x["meter"], "meter_type": "prepaid", "label": "Meter"})
-            x["accounts"] = lst
-        return out
-
     @app.route("/api/dealer/customers", methods=["GET"], endpoint="dealer_customers")
     @login_required
     def dealer_customers():
@@ -552,71 +521,11 @@ def init_dealers(app, db, admin_required, login_required, decrypt_payload=None, 
         if not _approved(c, _uid()):
             return jsonify({"success": False, "error": "Dealer account is not active"}), 403
         q = str(request.args.get("q") or "").strip().lower()
-        out = _customers_with_accounts(c, _uid())
+        rows = c.execute("SELECT id, name, phone, network, disco, meter, notes, created_at FROM dealer_customers WHERE dealer_id=? ORDER BY id DESC LIMIT 500", (_uid(),)).fetchall()
+        out = [_cust_out(r) for r in rows]
         if q:
             out = [x for x in out if q in (x["name"] or "").lower() or q in x["phone"]]
         return jsonify({"success": True, "customers": out[:200]})
-
-    @app.route("/api/dealer/customers/<int:cid>", methods=["PATCH"], endpoint="dealer_customer_edit")
-    @login_required
-    def dealer_customer_edit(cid):
-        """Fix a wrong name, phone number or meter. Only the fields sent are changed; an empty phone/meter removes it."""
-        c = conn()
-        uid = _uid()
-        if not _approved(c, uid):
-            return jsonify({"success": False, "error": "Dealer account is not active"}), 403
-        if not c.execute("SELECT 1 FROM dealer_customers WHERE id=? AND dealer_id=?", (cid, uid)).fetchone():
-            return jsonify({"success": False, "error": "Customer not found"}), 404
-        d = _json()
-        sets, args = [], []
-        if "name" in d:
-            name = re.sub(r"\s+", " ", str(d.get("name") or "")).strip()[:80]
-            if len(name) < 2:
-                return jsonify({"success": False, "error": "Enter the customer's name"}), 400
-            sets.append("name=?"); args.append(name)
-        if "phone" in d:
-            phone = re.sub(r"[^\d+]", "", str(d.get("phone") or ""))[:16]
-            if phone and len(phone) < 10:
-                return jsonify({"success": False, "error": "That phone number looks too short"}), 400
-            sets.append("phone=?"); args.append(enc(phone) if phone else "")
-        if "meter" in d:
-            meter = re.sub(r"\D", "", str(d.get("meter") or ""))[:20]
-            if meter and len(meter) < 6:
-                return jsonify({"success": False, "error": "That meter number looks too short"}), 400
-            sets.append("meter=?"); args.append(enc(meter) if meter else "")
-        if "network" in d:
-            sets.append("network=?"); args.append(str(d.get("network") or "")[:20])
-        if not sets:
-            return jsonify({"success": False, "error": "Nothing to change"}), 400
-        c.execute("UPDATE dealer_customers SET " + ", ".join(sets) + " WHERE id=? AND dealer_id=?", (*args, cid, uid))
-        c.commit()
-        return jsonify({"success": True})
-
-    @app.route("/api/dealer/customers/<int:cid>/accounts/<int:aid>", methods=["PATCH"], endpoint="dealer_cust_acc_edit")
-    @login_required
-    def dealer_cust_acc_edit(cid, aid):
-        c = conn()
-        uid = _uid()
-        if not _approved(c, uid):
-            return jsonify({"success": False, "error": "Dealer account is not active"}), 403
-        if not c.execute("SELECT 1 FROM dealer_cust_accounts WHERE id=? AND customer_id=? AND dealer_id=?", (aid, cid, uid)).fetchone():
-            return jsonify({"success": False, "error": "Account not found"}), 404
-        d = _json()
-        sets, args = [], []
-        if "target" in d:
-            target = re.sub(r"[^\w\-]", "", str(d.get("target") or ""))[:24]
-            if len(target) < 6:
-                return jsonify({"success": False, "error": "That number looks too short"}), 400
-            sets.append("target=?"); args.append(enc(target))
-        if "meter_type" in d:
-            sets.append("meter_type=?"); args.append("postpaid" if str(d.get("meter_type")).lower() == "postpaid" else "prepaid")
-        if "product" in d:
-            sets.append("product=?"); args.append(str(d.get("product") or "")[:30])
-        if not sets:
-            return jsonify({"success": False, "error": "Nothing to change"}), 400
-        c.execute("UPDATE dealer_cust_accounts SET " + ", ".join(sets) + " WHERE id=? AND dealer_id=?", (*args, aid, uid))
-        c.commit()
-        return jsonify({"success": True})
 
     @app.route("/api/dealer/customers", methods=["POST"], endpoint="dealer_customer_add")
     @login_required
@@ -628,7 +537,7 @@ def init_dealers(app, db, admin_required, login_required, decrypt_payload=None, 
         d = _json()
         name = re.sub(r"\s+", " ", str(d.get("name") or "")).strip()[:80]
         phone = re.sub(r"[^\d+]", "", str(d.get("phone") or ""))[:16]
-        if not name or not (len(phone) >= 10 or d.get("meter") or d.get("allow_empty")):
+        if not name or not (len(phone) >= 10 or d.get("meter")):
             return jsonify({"success": False, "error": "Enter a name and a phone number or meter number"}), 400
         if c.execute("SELECT COUNT(*) FROM dealer_customers WHERE dealer_id=?", (uid,)).fetchone()[0] >= 2000:
             return jsonify({"success": False, "error": "Customer book is full"}), 400
@@ -639,148 +548,10 @@ def init_dealers(app, db, admin_required, login_required, decrypt_payload=None, 
         c.commit()
         return jsonify({"success": True, "id": cur.lastrowid})
 
-    def _digits(v):
-        return re.sub(r"\D", "", str(v or ""))[-10:]
-
-    def _history(c, uid):
-        """Delivered orders of this dealer grouped by target number, newest first."""
-        ph = ",".join("?" * len(NOT_ORDERS))
-        rows = c.execute("SELECT reference, tx_type, amount, payload, created_at FROM transactions WHERE CAST(user_id AS TEXT)=? "
-                         "AND LOWER(status) IN ('fulfilled','completed') AND LOWER(COALESCE(tx_type,'')) NOT IN (" + ph + ") "
-                         "ORDER BY created_at DESC LIMIT 600", (uid, *NOT_ORDERS)).fetchall()
-        out = {}
-        for r in rows:
-            try:
-                p = r[3]
-                payload = (decrypt_payload(p) if (p and decrypt_payload) else (json.loads(p) if p else {})) or {}
-            except Exception:
-                payload = {}
-            tgt = raw = ""
-            for k in ("phone", "recipient", "billers_code", "meter", "meter_number", "smartcard", "customer_id", "profile_code"):
-                if payload.get(k):
-                    raw = re.sub(r"\D", "", str(payload.get(k)))[:20]
-                    tgt = _digits(payload.get(k))
-                    break
-            if len(tgt) < 6:
-                continue
-            out.setdefault(tgt, []).append({"raw": raw, "category": categorize(r[1], payload), "amount": _money(payload.get("service_amount")) or _money(r[2]),
-                                            "plan": str(payload.get("plan") or payload.get("variation_name") or payload.get("variation_code") or "")[:60],
-                                            "product": str(payload.get("product") or payload.get("network") or "")[:30], "when": str(r[4] or "")[:10]})
-        return out
-
-    @app.route("/api/dealer/last-orders", methods=["GET"], endpoint="dealer_last_orders")
-    @login_required
-    def dealer_last_orders():
-        """Most recent delivered order per target number (phone, meter, smartcard) for this dealer, so a customer can be topped up again in one tap."""
-        c = conn()
-        uid = _uid()
-        if not _approved(c, uid):
-            return jsonify({"success": False, "error": "Dealer account is not active"}), 403
-        return jsonify({"success": True, "last": {k: v[0] for k, v in _history(c, uid).items()}})
-
-    @app.route("/api/dealer/recent-targets", methods=["GET"], endpoint="dealer_recent_targets")
-    @login_required
-    def dealer_recent_targets():
-        """Numbers the dealer served recently that are NOT in the customer book (quick sales), so they can be repeated or saved."""
-        c = conn()
-        uid = _uid()
-        if not _approved(c, uid):
-            return jsonify({"success": False, "error": "Dealer account is not active"}), 403
-        saved = set()
-        for cu in _customers_with_accounts(c, uid):
-            for a in cu["accounts"]:
-                saved.add(_digits(a["target"]))
-        items = []
-        for tgt, h in sorted(_history(c, uid).items(), key=lambda kv: kv[1][0]["when"], reverse=True):
-            if tgt in saved or h[0]["category"] in ("pins", "other"):
-                continue
-            x = h[0]
-            items.append({"target": x["raw"] or tgt, "category": x["category"], "amount": x["amount"], "product": x["product"], "when": x["when"], "times": len(h)})
-            if len(items) >= 8:
-                break
-        return jsonify({"success": True, "items": items})
-
-    DEFAULT_GAP = {"cable": 28, "electricity": 25, "data": 28, "airtime": 14, "pins": 365, "other": 30}
-
-    @app.route("/api/dealer/reminders", methods=["GET"], endpoint="dealer_reminders")
-    @login_required
-    def dealer_reminders():
-        """Customers who are due for their usual top-up, worked out from how often they bought before."""
-        c = conn()
-        uid = _uid()
-        if not _approved(c, uid):
-            return jsonify({"success": False, "error": "Dealer account is not active"}), 403
-        hist = _history(c, uid)
-        today = datetime.utcnow().date()
-        items = []
-        for cu in _customers_with_accounts(c, uid):
-            for a in cu["accounts"]:
-                h = hist.get(_digits(a["target"]))
-                if not h:
-                    continue
-                last = h[0]
-                if last["category"] in ("pins", "other"):
-                    continue
-                try:
-                    days = (today - datetime.strptime(last["when"], "%Y-%m-%d").date()).days
-                except Exception:
-                    continue
-                gaps = []
-                for i in range(min(len(h) - 1, 4)):
-                    try:
-                        g = (datetime.strptime(h[i]["when"], "%Y-%m-%d") - datetime.strptime(h[i + 1]["when"], "%Y-%m-%d")).days
-                        if g > 0:
-                            gaps.append(g)
-                    except Exception:
-                        pass
-                interval = int(round(sum(gaps) / len(gaps))) if gaps else DEFAULT_GAP.get(last["category"], 30)
-                interval = max(5, min(60, interval))
-                if days < interval - 5:
-                    continue
-                state = "overdue" if days > interval + 2 else ("due" if days >= interval - 2 else "soon")
-                items.append({"customer_id": cu["id"], "name": cu["name"], "account": a, "category": last["category"], "amount": last["amount"],
-                              "plan": last["plan"], "days_since": days, "usual_every_days": interval, "state": state})
-        order = {"overdue": 0, "due": 1, "soon": 2}
-        items.sort(key=lambda x: (order[x["state"]], -x["days_since"]))
-        return jsonify({"success": True, "count": len(items), "items": items[:30]})
-
-    ACC_KINDS = ("phone", "electricity", "tv", "jamb", "other")
-
-    @app.route("/api/dealer/customers/<int:cid>/accounts", methods=["POST"], endpoint="dealer_cust_acc_add")
-    @login_required
-    def dealer_cust_acc_add(cid):
-        c = conn()
-        uid = _uid()
-        if not _approved(c, uid):
-            return jsonify({"success": False, "error": "Dealer account is not active"}), 403
-        if not c.execute("SELECT 1 FROM dealer_customers WHERE id=? AND dealer_id=?", (cid, uid)).fetchone():
-            return jsonify({"success": False, "error": "Customer not found"}), 404
-        d = _json()
-        kind = str(d.get("kind") or "").lower()
-        target = re.sub(r"[^\w\-]", "", str(d.get("target") or ""))[:24]
-        if kind not in ACC_KINDS or len(target) < 6:
-            return jsonify({"success": False, "error": "Choose a type and enter a valid number"}), 400
-        if c.execute("SELECT COUNT(*) FROM dealer_cust_accounts WHERE dealer_id=? AND customer_id=?", (uid, cid)).fetchone()[0] >= 20:
-            return jsonify({"success": False, "error": "Too many saved accounts for this customer"}), 400
-        mt = "postpaid" if str(d.get("meter_type") or "").lower() == "postpaid" else "prepaid"
-        cur = c.execute("INSERT INTO dealer_cust_accounts(dealer_id, customer_id, kind, product, target, meter_type, label, created_at) VALUES(?,?,?,?,?,?,?,?)",
-                        (uid, cid, kind, str(d.get("product") or "")[:30], enc(target), mt, str(d.get("label") or "")[:40], _now()))
-        c.commit()
-        return jsonify({"success": True, "id": cur.lastrowid})
-
-    @app.route("/api/dealer/customers/<int:cid>/accounts/<int:aid>", methods=["DELETE"], endpoint="dealer_cust_acc_del")
-    @login_required
-    def dealer_cust_acc_del(cid, aid):
-        c = conn()
-        c.execute("DELETE FROM dealer_cust_accounts WHERE id=? AND customer_id=? AND dealer_id=?", (aid, cid, _uid()))
-        c.commit()
-        return jsonify({"success": True})
-
     @app.route("/api/dealer/customers/<int:cid>", methods=["DELETE"], endpoint="dealer_customer_del")
     @login_required
     def dealer_customer_del(cid):
         c = conn()
-        c.execute("DELETE FROM dealer_cust_accounts WHERE customer_id=? AND dealer_id=?", (cid, _uid()))
         c.execute("DELETE FROM dealer_customers WHERE id=? AND dealer_id=?", (cid, _uid()))
         c.commit()
         return jsonify({"success": True})
@@ -987,50 +758,6 @@ def init_dealers(app, db, admin_required, login_required, decrypt_payload=None, 
             logger.exception("Manual dealer sweep failed")
             return jsonify({"success": False, "error": str(e)[:200]}), 500
 
-    if bot_required:
-        @app.route("/api/whatsapp/profile", methods=["POST"], endpoint="dealer_bot_profile_fallback")
-        @bot_required
-        def _bot_profile_fallback():
-            """'My profile' in the Telegram / WhatsApp bot. Same answer shape the bot already expects."""
-            wa = re.sub(r"\D", "", str((request.get_json(silent=True) or {}).get("wa") or ""))
-            if not wa:
-                return jsonify({"success": False, "error": "missing_chat"}), 400
-            c = conn()
-            try:
-                row = c.execute("SELECT user_id, is_guest, active FROM whatsapp_links WHERE wa_number=?", (wa,)).fetchone()
-            except Exception:
-                logger.exception("Profile lookup failed")
-                return jsonify({"success": False, "error": "lookup_failed"}), 500
-            if not row or (row[2] is not None and str(row[2]) in ("0", "False", "false")):
-                return jsonify({"success": False, "error": "not_linked"}), 404
-            uid, is_guest = row[0], bool(row[1])
-            u = {}
-            try:
-                u = db.get_user(uid) or {}
-            except Exception:
-                pass
-            def _plain(v):
-                v = str(v or "")
-                try:
-                    return dec(v) if v.startswith("gAAAAA") else v
-                except Exception:
-                    return ""
-            email = _plain(u.get("email"))
-            masked = ""
-            if "@" in email:
-                a, b = email.split("@", 1)
-                masked = (a[:2] + "***@" + b) if len(a) > 2 else (a[:1] + "***@" + b)
-            phone = _plain(u.get("phone") or u.get("phone_number"))
-            return jsonify({
-                "success": True, "guest": is_guest,
-                "name": ("" if is_guest else (u.get("full_name") or u.get("first_name") or "")),
-                "email_masked": masked, "phone": phone,
-                "phone_verified": bool(u.get("phone_verified")),
-                "channel": "telegram" if wa.startswith("999") else "whatsapp",
-                "joined": str(u.get("created_at") or "")[:10] or None,
-                "level": None, "points": None, "streak": 0, "last_payment": None, "frozen": False,
-            })
-
     @app.route("/admin_dealers.js", methods=["GET"], endpoint="dealers_admin_js")
     def _admin_js():
         return Response(ADMIN_JS, content_type="application/javascript; charset=utf-8", headers={"Cache-Control": "no-cache"})
@@ -1216,97 +943,9 @@ MOBILE_JS = r"""
         return '<div class="card" style="padding:9px 12px"><div class="row" style="padding:0"><span>' + esc(lbl) + tag + '</span><b style="color:' + (e.amount < 0 ? '#c93434' : '#16a34a') + '">' + (e.amount < 0 ? '-' : '+') + ngn(Math.abs(e.amount)) + '</b></div><div style="font-size:11px;opacity:.6">' + esc(e.created_at) + (e.base_amount ? ' · on ' + ngn(e.base_amount) + ' @ ' + esc(e.rate) : '') + '</div></div>'; }).join('') : '<div class="card">No earnings yet. Commission appears here after an order is delivered.</div>';
     } else if (tab === 'customers') {
       var cu = await j('/api/dealer/customers', undefined, 'GET');
-      var list = cu.customers || [];
-      var lo = (await j('/api/dealer/last-orders', undefined, 'GET')).last || {};
-      function dg(v){ return String(v || '').replace(/\D/g, '').slice(-10); }
-      function lastFor(c){ var best = null; (c.accounts || []).forEach(function(a){ var l = lo[dg(a.target)]; if (l && (!best || l.when > best.l.when)) best = {a: a, l: l}; }); return best; }
-      t.innerHTML = '<div id="cuRem"></div><input id="cuQ" placeholder="Search customers" style="margin-bottom:8px">'
-        + '<button class="p" id="cuNew">+ New customer</button><div id="cuList" style="margin-top:10px"></div>';
-      function icon(k){ return {phone:'📱', electricity:'💡', tv:'📺', jamb:'🎓', other:'🧾'}[k] || '🧾'; }
-      function draw(){
-        var q = (cuQ.value || '').toLowerCase();
-        var h = list.filter(function(c){ return !q || (c.name || '').toLowerCase().indexOf(q) >= 0 || (c.phone || '').indexOf(q) >= 0; }).map(function(c){
-          return '<div class="card cust" data-id="' + c.id + '" style="padding:11px 12px;cursor:pointer"><div class="row" style="padding:0"><b>' + esc(c.name) + '</b><span style="font-size:13px;opacity:.7">Top up ›</span></div>'
-            + '<div style="font-size:13px;opacity:.8">' + (c.accounts || []).map(function(a){ return icon(a.kind) + ' ' + esc(a.target); }).join(' · ') + '</div>' + (lastFor(c) ? '<div style="font-size:12px;opacity:.7;margin-top:3px">Last: ' + esc(lastFor(c).l.category) + ' ' + ngn(lastFor(c).l.amount) + ' · ' + esc(lastFor(c).l.when) + '</div>' : '') + '</div>';
-        }).join('');
-        document.getElementById('cuList').innerHTML = h || '<div class="sub">Your saved customers will show here. Tap one to top up in one step.</div>';
-        Array.prototype.forEach.call(document.querySelectorAll('#cuList .cust'), function(el){ el.onclick = function(){ cust(list.filter(function(c){ return String(c.id) === el.getAttribute('data-id'); })[0]); }; });
-      }
-      cuQ.oninput = draw; draw();
-      (async function(){
-        var rm = await j('/api/dealer/reminders', undefined, 'GET'); var items = rm.items || [];
-        if (!items.length || !document.getElementById('cuRem')) return;
-        var lab = {overdue: 'overdue', due: 'due now', soon: 'due soon'};
-        cuRem.innerHTML = '<div class="card" style="border-color:#e0a000"><b>🔔 Due for a top-up (' + items.length + ')</b>' + items.slice(0, 6).map(function(x, i){
-          return '<div class="row" style="padding:6px 0"><span><b>' + esc(x.name) + '</b><br><span style="font-size:12px;opacity:.75">' + esc(x.category) + ' ' + ngn(x.amount) + ' · ' + esc(x.account.target) + ' · ' + lab[x.state] + ' (' + x.days_since + 'd, usually every ' + x.usual_every_days + 'd)</span></span><button class="s" data-r="' + i + '">Top up</button></div>';
-        }).join('') + '</div>';
-        Array.prototype.forEach.call(cuRem.querySelectorAll('[data-r]'), function(b){ b.onclick = function(){
-          var x = items[Number(b.getAttribute('data-r'))]; var m = {airtime: 'airtime', data: 'data', cable: 'tv', electricity: 'electricity'}[x.category] || 'airtime';
-          launch({name: x.name, network: x.account.product}, m, x.account, x.amount); }; });
-      })();
-      cuNew.onclick = function(){ addCust(); };
-      function launch(c, svc, a, amt){
-        sheet.classList.remove('on');
-        if (svc === 'airtime') { if (window.n3AirtimeFor) window.n3AirtimeFor(a.target, amt); return; }
-        var pre = {kind: svc, amount: amt || 0, target: a.target, meter_type: a.meter_type, network: a.product || c.network || '', name: c.name};
-        if (window.Net365Hub) window.Net365Hub.open(svc === 'jamb' ? 'education' : svc, pre);
-      }
-      function cust(c){
-        var accs = c.accounts || [];
-        var ph = accs.filter(function(a){ return a.kind === 'phone'; });
-        var btns = '';
-        var lf = lastFor(c);
-        if (lf) btns += '<button class="p" style="background:#0a8f4d" data-rep="1">🔁 Repeat: ' + esc(lf.l.category) + ' ' + ngn(lf.l.amount) + ' · ' + esc(lf.a.target) + '</button><div style="font-size:12px;opacity:.7;margin:-2px 0 8px">' + esc(lf.l.plan || lf.l.product || '') + ' · ' + esc(lf.l.when) + '</div>';
-        ph.forEach(function(a){
-          btns += '<button class="p" data-s="airtime" data-a="' + accs.indexOf(a) + '">📱 Airtime · ' + esc(a.target) + '</button><button class="s" style="width:100%;margin:6px 0" data-s="data" data-a="' + accs.indexOf(a) + '">📶 Data · ' + esc(a.target) + '</button>';
-        });
-        accs.forEach(function(a, i){
-          if (a.kind === 'electricity') btns += '<button class="p" data-s="electricity" data-a="' + i + '">💡 Electricity · ' + esc(a.target) + '</button>';
-          if (a.kind === 'tv') btns += '<button class="p" data-s="tv" data-a="' + i + '">📺 Cable TV · ' + esc(a.target) + '</button>';
-          if (a.kind === 'jamb') btns += '<button class="p" data-s="jamb" data-a="' + i + '">🎓 JAMB · ' + esc(a.target) + '</button>';
-        });
-        body('<h3>' + esc(c.name) + '</h3><div class="sub">Tap what you want to buy. The number is already filled in.</div><div id="cuAct">' + (btns || '<div class="sub">Nothing saved yet. Add a phone number, meter, smartcard or exam profile below.</div>')
-          + '</div><div class="card" style="margin-top:12px"><b>Add another account</b><select id="acK"><option value="phone">📱 Phone number</option><option value="electricity">💡 Electricity meter</option><option value="tv">📺 Cable TV smartcard / IUC</option><option value="jamb">🎓 JAMB profile code</option></select>'
-          + '<select id="acP" style="display:none"><option value="dstv">DStv</option><option value="gotv">GOtv</option><option value="startimes">StarTimes</option></select>'
-          + '<input id="acT" placeholder="Number" inputmode="numeric"><select id="acM" style="display:none"><option value="prepaid">Prepaid</option><option value="postpaid">Postpaid</option></select><button class="s" id="acAdd">Save account</button>'
-          + '<div style="font-size:12px;opacity:.7;margin-top:6px">WAEC pins need no saved number. Open Education from the home screen.</div></div>'
-          + '<div class="card" id="cuMng"><b>Fix or remove</b>' + (accs.map(function(a, i){ return '<div class="row" data-mr="' + i + '" style="padding:6px 0"><span>' + icon(a.kind) + ' ' + esc(a.target) + '</span><span><button class="s" data-e="' + i + '">Edit</button> <button class="s" data-d="' + i + '">Delete</button></span></div>'; }).join('') || '<div class="sub">No accounts to edit.</div>')
-          + '<div class="row" style="padding:6px 0"><span>👤 ' + esc(c.name) + '</span><span><button class="s" id="cuRen">Rename</button> <button class="s" id="cuDelC">Delete customer</button></span></div></div>'
-          + '<button class="s" id="cuBack" style="margin-top:8px">‹ Back to customers</button>');
-        function reload(msg){ if (msg) toast(msg); tab = 'customers'; j('/api/dealer/me').then(function(m){ home(m); }); }
-        Array.prototype.forEach.call(document.querySelectorAll('#cuMng [data-e]'), function(b){ b.onclick = function(){
-          var a = accs[Number(b.getAttribute('data-e'))], row = b.closest('.row');
-          row.innerHTML = '<input value="' + esc(a.target) + '" inputmode="numeric" style="margin:0 6px 0 0;flex:1"><button class="p" style="width:auto;margin:0 4px">Save</button><button class="s">Cancel</button>';
-          var inp = row.querySelector('input'), bs = row.querySelectorAll('button');
-          bs[1].onclick = function(){ cust(c); };
-          bs[0].onclick = async function(){
-            var r = a.legacy === 'phone' ? await j('/api/dealer/customers/' + c.id, {phone: inp.value}, 'PATCH')
-              : a.legacy === 'meter' ? await j('/api/dealer/customers/' + c.id, {meter: inp.value}, 'PATCH')
-              : await j('/api/dealer/customers/' + c.id + '/accounts/' + a.id, {target: inp.value}, 'PATCH');
-            if (r.success) reload('Updated'); else toast(r.error || 'Could not update');
-          };
-        }; });
-        Array.prototype.forEach.call(document.querySelectorAll('#cuMng [data-d]'), function(b){ b.onclick = async function(){
-          var a = accs[Number(b.getAttribute('data-d'))];
-          if (!confirm('Remove ' + a.target + ' from ' + c.name + '?')) return;
-          var r = a.legacy ? await j('/api/dealer/customers/' + c.id, a.legacy === 'phone' ? {phone: ''} : {meter: ''}, 'PATCH') : await j('/api/dealer/customers/' + c.id + '/accounts/' + a.id, undefined, 'DELETE');
-          if (r.success) reload('Removed'); else toast(r.error || 'Could not remove');
-        }; });
-        cuRen.onclick = function(){ var row = cuRen.closest('.row'); row.innerHTML = '<input value="' + esc(c.name) + '" style="margin:0 6px 0 0;flex:1"><button class="p" style="width:auto;margin:0 4px">Save</button><button class="s">Cancel</button>';
-          var inp = row.querySelector('input'), bs = row.querySelectorAll('button'); bs[1].onclick = function(){ cust(c); };
-          bs[0].onclick = async function(){ var r = await j('/api/dealer/customers/' + c.id, {name: inp.value}, 'PATCH'); if (r.success) reload('Renamed'); else toast(r.error || 'Could not rename'); }; };
-        cuDelC.onclick = async function(){ if (!confirm('Delete ' + c.name + ' and all their saved numbers?')) return; var r = await j('/api/dealer/customers/' + c.id, undefined, 'DELETE'); if (r.success) reload('Customer deleted'); else toast(r.error || 'Could not delete'); };
-        acK.onchange = function(){ acM.style.display = acK.value === 'electricity' ? '' : 'none'; acP.style.display = acK.value === 'tv' ? '' : 'none'; };
-        acAdd.onclick = async function(){ var r = await j('/api/dealer/customers/' + c.id + '/accounts', {kind: acK.value, target: acT.value, meter_type: acM.value, product: acK.value === 'tv' ? acP.value : ''}); if (r.success) { toast('Saved'); tab = 'customers'; var me2 = await j('/api/dealer/me'); home(me2); } else toast(r.error || 'Could not save'); };
-        cuBack.onclick = async function(){ tab = 'customers'; var me2 = await j('/api/dealer/me'); home(me2); };
-        Array.prototype.forEach.call(document.querySelectorAll('#cuAct button[data-rep]'), function(b){ b.onclick = function(){ var m = {airtime: 'airtime', data: 'data', cable: 'tv', electricity: 'electricity', pins: 'jamb'}[lf.l.category] || (lf.a.kind === 'phone' ? 'airtime' : lf.a.kind); launch(c, m, lf.a, lf.l.amount); }; });
-        Array.prototype.forEach.call(document.querySelectorAll('#cuAct button[data-s]'), function(b){ b.onclick = function(){ launch(c, b.getAttribute('data-s'), accs[Number(b.getAttribute('data-a'))]); }; });
-      }
-      function addCust(){
-        body('<h3>New customer</h3><input id="cuName" placeholder="Customer name"><input id="cuPhone" type="tel" placeholder="Phone number (optional)"><input id="cuMeter" placeholder="Electricity meter (optional)"><button class="p" id="cuAdd">Save customer</button><button class="s" id="cuBack2" style="margin-top:8px">‹ Back</button>');
-        cuBack2.onclick = async function(){ tab = 'customers'; var me2 = await j('/api/dealer/me'); home(me2); };
-        cuAdd.onclick = async function(){ var r = await j('/api/dealer/customers', {name: cuName.value, phone: cuPhone.value, meter: cuMeter.value}); if (r.success) { toast('Saved'); tab = 'customers'; var me2 = await j('/api/dealer/me'); home(me2); } else toast(r.error || 'Could not save'); };
-      }
+      t.innerHTML = '<div class="card"><input id="cuName" placeholder="Customer name"><input id="cuPhone" type="tel" placeholder="Phone number"><input id="cuMeter" placeholder="Meter number (optional)"><button class="p" id="cuAdd">Save customer</button></div>'
+        + ((cu.customers || []).map(function(c){ return '<div class="card" style="padding:9px 12px"><div class="row" style="padding:0"><b>' + esc(c.name) + '</b><button class="s" data-del="' + c.id + '">Remove</button></div><div style="font-size:13px;opacity:.8">' + esc(c.phone) + (c.meter ? ' · meter ' + esc(c.meter) : '') + '</div></div>'; }).join('') || '<div class="sub">Your saved customers will show here.</div>');
+      document.getElementById('cuAdd').onclick = async function(){ var r = await j('/api/dealer/customers', {name: cuName.value, phone: cuPhone.value, meter: cuMeter.value}); if (r.success) { toast('Saved'); home(me); } else toast(r.error || 'Could not save'); };
       Array.prototype.forEach.call(t.querySelectorAll('[data-del]'), function(el){ el.onclick = async function(){ await j('/api/dealer/customers/' + el.getAttribute('data-del'), undefined, 'DELETE'); home(me); }; });
     } else {
       var p = await j('/api/dealer/performance', undefined, 'GET');
@@ -1315,85 +954,6 @@ MOBILE_JS = r"""
         + '<div class="card"><b>Best earners</b>' + ((p.by_category || []).map(function(c){ return '<div class="row"><span>' + esc(c.category) + ' (' + c.orders + ')</span><b>' + ngn(c.commission) + '</b></div>'; }).join('') || '<div class="sub">Nothing yet</div>') + '</div>';
     }
   }
-  function launchSvc(svc, target, o){
-    o = o || {};
-    if (sheet) sheet.classList.remove('on');
-    if (svc === 'airtime') { if (window.n3AirtimeFor) window.n3AirtimeFor(target || '', o.amount); return; }
-    if (!window.Net365Hub) return;
-    var pre = target ? {kind: svc, amount: o.amount || 0, target: target, meter_type: o.meter_type || '', network: o.product || '', name: o.name || ''} : null;
-    window.Net365Hub.open(svc === 'jamb' ? 'education' : svc, pre);
-  }
-  function phoneFor(t){ var d = String(t || '').replace(/\D/g, ''); return d.length >= 10 ? '0' + d.slice(-10) : d; }
-  async function newSale(){
-    ensure().classList.add('on'); body('Loading…');
-    var rt = await j('/api/dealer/recent-targets', undefined, 'GET'); var items = rt.items || [];
-    var tiles = [['airtime','📱','Airtime'],['data','📶','Data'],['electricity','💡','Electricity'],['tv','📺','Cable TV'],['education','🎓','WAEC / JAMB']];
-    body('<h3>⚡ New sale</h3><div class="sub">Sell to anyone. Nothing is saved unless you choose to save it.</div>'
-      + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' + tiles.map(function(t){ return '<button class="p" data-n="' + t[0] + '" style="margin:0">' + t[1] + ' ' + t[2] + '</button>'; }).join('') + '</div>'
-      + (items.length ? '<div class="card" style="margin-top:12px"><b>Recent numbers (not saved)</b>' + items.map(function(x, i){
-          var cat = {airtime:'Airtime', data:'Data', cable:'Cable TV', electricity:'Electricity'}[x.category] || x.category;
-          var shown = (x.category === 'airtime' || x.category === 'data') ? phoneFor(x.target) : x.target;
-          return '<div class="row" style="padding:6px 0"><span><b>' + esc(shown) + '</b><br><span style="font-size:12px;opacity:.75">' + esc(cat) + ' ' + ngn(x.amount) + ' · ' + esc(x.when) + '</span></span><span><button class="s" data-rp="' + i + '">Repeat</button> <button class="s" data-sv="' + i + '">Save</button></span></div>'; }).join('') + '</div>' : '')
-      + '<button class="s" id="nsBack" style="margin-top:8px">‹ Dealer area</button>');
-    Array.prototype.forEach.call(document.querySelectorAll('#n3dlBody [data-n]'), function(b){ b.onclick = function(){ launchSvc(b.getAttribute('data-n'), ''); }; });
-    nsBack.onclick = function(){ open('home'); };
-    function svcOf(x){ return {airtime:'airtime', data:'data', cable:'tv', electricity:'electricity'}[x.category] || 'airtime'; }
-    Array.prototype.forEach.call(document.querySelectorAll('#n3dlBody [data-rp]'), function(b){ b.onclick = function(){ var x = items[Number(b.getAttribute('data-rp'))]; launchSvc(svcOf(x), (x.category === 'airtime' || x.category === 'data') ? phoneFor(x.target) : x.target, {amount: x.amount, product: x.product}); }; });
-    Array.prototype.forEach.call(document.querySelectorAll('#n3dlBody [data-sv]'), async function(b){ b.onclick = async function(){
-      var x = items[Number(b.getAttribute('data-sv'))]; var name = (window.prompt('Name for this customer') || '').trim(); if (name.length < 2) return;
-      var r;
-      if (x.category === 'airtime' || x.category === 'data') r = await j('/api/dealer/customers', {name: name, phone: phoneFor(x.target)});
-      else if (x.category === 'electricity') r = await j('/api/dealer/customers', {name: name, meter: x.target});
-      else { r = await j('/api/dealer/customers', {name: name, allow_empty: true}); if (r.success) await j('/api/dealer/customers/' + r.id + '/accounts', {kind: 'tv', target: x.target, product: x.product}); }
-      if (r && r.success) { toast('Saved ' + name); newSale(); } else toast((r && r.error) || 'Could not save');
-    }; });
-  }
-
-  /* Approved dealers get a dealer strip at the top of the home screen and a Dealer tab in place of History (History stays one tap away). */
-  var dlUid = null, dlNavOrig = null, dlLast = 0;
-  function unmountHome(){
-    var st = document.getElementById('n3DlStrip'); if (st) st.remove();
-    var pb = document.getElementById('n3DealerBtn'); if (pb) pb.style.display = '';
-    var nav = document.querySelector('.bottom-nav .nav-item[data-dl="1"]');
-    if (nav && dlNavOrig) { nav.setAttribute('onclick', dlNavOrig.onclick); nav.setAttribute('data-view', 'transactions'); nav.removeAttribute('data-dl'); nav.querySelector('.nav-label').textContent = dlNavOrig.label; nav.querySelector('.nav-icon').innerHTML = dlNavOrig.icon; }
-    dlUid = null;
-  }
-  async function mountHome(){
-    var cu = null; try { cu = (typeof currentUser !== 'undefined') ? currentUser : null; } catch (e) {}
-    var uid = cu && (cu.id || cu.email || 'u');
-    if (!uid) { if (dlUid) unmountHome(); return; }
-    var fresh = Date.now() - dlLast > 60000;
-    if (uid === dlUid && !fresh) return;
-    if (uid !== dlUid && dlUid) unmountHome();
-    dlLast = Date.now();
-    var me = await j('/api/dealer/me'); 
-    if (!me || !me.success || !me.is_dealer || !me.dealer || me.dealer.status !== 'approved') { dlUid = uid; return; }
-    var rm = await j('/api/dealer/reminders', undefined, 'GET'); var due = (rm && rm.count) || 0;
-    var b = me.dealer.balances || {};
-    var home = document.getElementById('view-home'), greet = home && home.querySelector('.greet'); if (!greet) return;
-    if (!document.getElementById('n3DlCss')) { var st = document.createElement('style'); st.id = 'n3DlCss';
-      st.textContent = '#n3DlStrip{margin:12px 0;padding:14px;border-radius:20px;background:linear-gradient(135deg,#5b3df5,#7c5cff);color:#fff;box-shadow:0 8px 24px rgba(91,61,245,.35)}#n3DlStrip .t{display:flex;justify-content:space-between;align-items:flex-end;gap:8px}#n3DlStrip small{opacity:.85;font-size:12px}#n3DlStrip b.big{font-size:22px;display:block}#n3DlStrip .g{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}#n3DlStrip button{border:0;border-radius:14px;padding:10px 4px;background:rgba(255,255,255,.18);color:#fff;font:inherit;font-size:12px;font-weight:700;position:relative}#n3DlStrip button.main{background:#fff;color:#5b3df5}#n3DlStrip .bd{position:absolute;top:-6px;right:-4px;background:#ff4d4f;color:#fff;border-radius:10px;font-size:11px;padding:1px 6px}';
-      document.head.appendChild(st); }
-    var strip = document.getElementById('n3DlStrip');
-    if (!strip) { strip = document.createElement('div'); strip.id = 'n3DlStrip'; greet.insertAdjacentElement('afterend', strip); }
-    strip.innerHTML = '<div class="t"><div><small>Net365 Dealer · ' + esc(me.dealer.dealer_id) + '</small><b class="big">' + ngn(b.available) + '</b><small>commission available' + (b.pending ? ' · ' + ngn(b.pending) + ' pending' : '') + '</small></div><button type="button" id="n3DlArea" style="padding:8px 12px">Dealer area ›</button></div>'
-      + '<div class="g"><button type="button" class="main" id="n3DlSale">⚡<br>New sale</button><button type="button" id="n3DlCust">👥<br>Customers</button><button type="button" id="n3DlDue">🔔<br>Due' + (due ? '<span class="bd">' + due + '</span>' : '') + '</button><button type="button" id="n3DlHist">🧾<br>History</button></div>';
-    document.getElementById('n3DlArea').onclick = function(){ open('home'); };
-    document.getElementById('n3DlSale').onclick = newSale;
-    document.getElementById('n3DlCust').onclick = function(){ open('customers'); };
-    document.getElementById('n3DlDue').onclick = function(){ open('customers'); };
-    document.getElementById('n3DlHist').onclick = function(){ if (typeof showView === 'function') showView('transactions'); };
-    var pb = document.getElementById('n3DealerBtn'); if (pb) pb.style.display = 'none';
-    var nav = document.querySelector('.bottom-nav .nav-item[data-view="transactions"]');
-    if (nav) {
-      dlNavOrig = {onclick: nav.getAttribute('onclick'), label: nav.querySelector('.nav-label').textContent, icon: nav.querySelector('.nav-icon').innerHTML};
-      nav.setAttribute('data-dl', '1'); nav.removeAttribute('data-view'); nav.setAttribute('onclick', 'Net365Dealer.open()');
-      nav.querySelector('.nav-label').textContent = 'Dealer'; nav.querySelector('.nav-icon').innerHTML = '<i class="fas fa-handshake"></i>';
-    }
-    dlUid = uid;
-  }
-  setInterval(function(){ try { mountHome(); } catch (e) {} }, 3000);
-  setTimeout(function(){ try { mountHome(); } catch (e) {} }, 800);
-  window.Net365Dealer = {open: open, newSale: newSale};
+  window.Net365Dealer = {open: open};
 })();
 """

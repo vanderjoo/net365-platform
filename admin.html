@@ -636,6 +636,12 @@
                 <button class="admin-tab" data-tab="paychannels" onclick="switchTab('paychannels')">
                     <i class="fas fa-building-columns"></i> Pay methods
                 </button>
+                <button class="admin-tab" data-tab="crowdfund" onclick="switchTab('crowdfund')">
+                    <i class="fas fa-hand-holding-heart"></i> CrowdFund
+                </button>
+                <button class="admin-tab" data-tab="agents" onclick="switchTab('agents')">
+                    <i class="fas fa-user-tie"></i> Agents
+                </button>
                 <button class="admin-tab" data-tab="invites" onclick="switchTab('invites')">
                     <i class="fas fa-paper-plane"></i> Invites
                 </button>
@@ -1136,6 +1142,8 @@
             <div class="tab-panel" id="tab-places"><div class="panel" id="placesPanel">Loading…</div></div>
             <div class="tab-panel" id="tab-ambassadors"><div class="panel" id="ambassadorsPanel">Loading…</div></div>
             <div class="tab-panel" id="tab-paychannels"><div class="panel" id="payChannelsPanel">Loading…</div></div>
+            <div class="tab-panel" id="tab-crowdfund"><div class="panel" id="crowdfundPanel">Loading…</div></div>
+            <div class="tab-panel" id="tab-agents"><div class="panel" id="agentsPanel">Loading…</div></div>
             <div class="tab-panel" id="tab-invites"><div class="panel" id="invitePanel">Loading…</div></div>
             <div class="tab-panel" id="tab-purge"></div>
 
@@ -3191,6 +3199,8 @@
             if (tab === 'dealers') { if (typeof loadDealers === 'function') loadDealers(); else _missing('tab-dealers', 'loadDealers', 'net365_dealers.py'); }
             if (tab === 'ambassadors') { if (typeof loadAmbassadors === 'function') loadAmbassadors(); else _missing('tab-ambassadors', 'loadAmbassadors', 'net365_ambassadors.py'); }
             if (tab === 'paychannels') { if (typeof loadPayChannels === 'function') loadPayChannels(); else _missing('tab-paychannels', 'loadPayChannels', 'net365_paychannels.py'); }
+            if (tab === 'agents') { if (typeof loadAgents === 'function') loadAgents(); else _missing('tab-agents', 'loadAgents', 'net365_agents.py'); }
+            if (tab === 'crowdfund') { if (typeof loadCrowdFund === 'function') loadCrowdFund(); else _missing('tab-crowdfund', 'loadCrowdFund', 'net365_crowdfund.py'); }
             if (tab === 'places') { if (typeof loadPlaces === 'function') loadPlaces(); else _missing('tab-places', 'loadPlaces', 'net365_places.py'); }
             if (tab === 'purge') { if (typeof loadPurge === 'function') loadPurge(); else _missing('tab-purge', 'loadPurge', 'net365_purge.py'); }
         }
@@ -7985,6 +7995,8 @@ function showCreateSuccessAdModal() {
     <script src="/admin_places.js"></script>
     <script src="/admin_ambassadors.js"></script>
     <script src="/admin_paychannels.js"></script>
+    <script src="/admin_crowdfund.js"></script>
+    <script src="/admin_agents.js"></script>
 <div class="ud-drawer-bg" id="udDrawerBg" onclick="udCloseDrawer()"></div><div class="ud-drawer" id="udDrawer"></div>
 <div class="ud-drawer-bg" id="txDrawerBg" onclick="txClose()"></div><div class="ud-drawer" id="txDrawer"></div>
 </body>

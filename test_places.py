@@ -1,5 +1,7 @@
 import sys, sqlite3, types, functools, os, json
-sys.path.insert(0,'/home/claude/p1')
+from pathlib import Path
+PROJECT_ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(PROJECT_ROOT))
 from flask import Flask, g
 import net365_places as P
 app=Flask(__name__); path='/tmp/places_t.db'

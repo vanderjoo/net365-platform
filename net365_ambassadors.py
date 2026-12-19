@@ -28,7 +28,7 @@ from flask import g, jsonify, request, Response
 
 logger = logging.getLogger(__name__)
 
-NOT_ORDERS = ("wallet_funding", "reward", "referral", "transfer", "withdrawal", "payout")
+NOT_ORDERS = ("wallet_funding", "reward", "referral", "transfer", "withdrawal", "payout", "crowdfund")
 TYPES = [("influencer", "Influencer"), ("affiliate", "Affiliate / referrer"), ("sme_agent", "SME agent"), ("campus", "Campus ambassador")]
 CATS = [("airtime", "Airtime"), ("data", "Data"), ("cable", "Cable TV"), ("electricity", "Electricity"), ("pins", "Exam pins"), ("other", "Other")]
 
