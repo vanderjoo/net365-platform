@@ -8796,6 +8796,25 @@ class ReloadlyWebApp:
                 except Exception as _pc_e:
                     logger.error(f"Pay methods NOT loaded (payments are unaffected): {_pc_e}", exc_info=True)
                 try:
+                    # CrowdFund (donations only, OFF until enabled in the admin): net365_crowdfund.py. Payouts go straight to the beneficiary via a Paystack subaccount.
+                    from net365_crowdfund import init_crowdfund
+                    init_crowdfund(
+                        self.app, db, login_required, admin_required,
+                        init_paystack=lambda email, amt, ref, ret, extra: PaymentProcessor(
+                            "paystack", os.getenv("PAYSTACK_SECRET_KEY")).init_paystack_payment(email, amt, ref, ret, extra),
+                        return_url_for=_safe_payment_return_url,
+                    )
+                except Exception as _cf_e:
+                    logger.error(f"CrowdFund NOT loaded (payments are unaffected): {_cf_e}", exc_info=True)
+                try:
+                    # Agent network (OFF until enabled in the admin): attribution + margin-share commission, spend-only (net365_agents.py).
+                    from net365_agents import init_agents
+                    init_agents(self.app, db, admin_required, login_required, decrypt_payload=decrypt_payload,
+                                encrypt=encrypt_pii, decrypt=decrypt_pii,
+                                notify=lambda _u, _t, _m: db.create_notification(_u, _t, _m, "info"))
+                except Exception as _ag_e:
+                    logger.error(f"Agent network NOT loaded (payments are unaffected): {_ag_e}", exc_info=True)
+                try:
                     from net365_vtpass_intl import init_vtpass_intl
 
                     def _vi_chat_err(_uid, _amt):
@@ -10290,6 +10309,13 @@ class ReloadlyWebApp:
                     result = fulfil_merchant(reference, payload, tx)
 
                 # -----------------------------------------------------------------
+                # CROWDFUND donation: the money was split straight to the beneficiary by Paystack; we only record the gift.
+                # -----------------------------------------------------------------
+                elif tx_type == "crowdfund":
+                    from net365_crowdfund import fulfil_crowdfund
+                    result = fulfil_crowdfund(reference, payload, tx)
+
+                # -----------------------------------------------------------------
                 # 4. BULK RECHARGE (gateway-paid)
                 # -----------------------------------------------------------------
                 elif tx_type == "bulk_recharge":
@@ -10395,6 +10421,12 @@ class ReloadlyWebApp:
                 # Mark the transaction as fulfilled in the main transactions table
                 db.mark_fulfilled(reference, result)
                 logger.info(f"Fulfilled {tx_type} for reference {reference}")
+                if tx_type == "crowdfund":
+                    try:
+                        from net365_crowdfund import notify_crowdfund_paid
+                        threading.Thread(target=notify_crowdfund_paid, args=(reference,), daemon=True).start()
+                    except Exception:
+                        pass
                 if tx_type == "merchant":
                     try:
                         from net365_merchants import notify_merchant_paid
@@ -21017,6 +21049,14 @@ def _admin_get_companies():
         logger.error(f"Company intel query failed: {_e}")
         return _flask_jsonify({"success": False, "error": str(_e)}), 500
 
+@app.route('/googleb2ad10173ef0207c.html')
+def google_site_verification():
+    from flask import Response
+
+    return Response(
+        'google-site-verification: googleb2ad10173ef0207c.html',
+        mimetype='text/html'
+    )
 
 @app.route("/api/admin/companies/<path:ip>/resolve", methods=["POST"])
 @admin_required
