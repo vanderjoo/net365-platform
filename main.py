@@ -21058,6 +21058,30 @@ def google_site_verification():
         mimetype='text/html'
     )
 
+@app.route('/robots.txt')
+def robots():
+    content = """User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /analytics
+Disallow: /bots
+
+Sitemap: https://app.net365co.com/sitemap.xml
+"""
+    return Response(content, mimetype='text/plain')
+
+@app.route('/sitemap.xml')
+def sitemap():
+    pages = ["/", "/airtime", "/mobile-data", "/electricity",
+             "/cable-tv", "/waec", "/jamb", "/contact"]  # only live pages
+    urls = "".join(
+        f"<url><loc>https://app.net365co.com{p}</loc></url>" for p in pages
+    )
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+           f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>')
+    return Response(xml, mimetype='application/xml')    
+
 @app.route("/api/admin/companies/<path:ip>/resolve", methods=["POST"])
 @admin_required
 def _admin_resolve_ip(ip):
