@@ -21082,19 +21082,21 @@ _SITEMAP_PATHS = [
     "/business",
     "/ads",
     "/giftcards",
+    "/about",
+    "/privacy",
     "/contact",
 ]
 
 
 # ------------------------------------------------------------
-# SEO landing pages: /airtime /mobile-data /electricity /cable-tv /waec /jamb
+# SEO landing pages: /airtime /mobile-data /electricity /cable-tv /waec /jamb /about /privacy
 # Static HTML files live in the "seo_pages" folder next to this file.
 # ------------------------------------------------------------
 import os as _seo_os
 from flask import send_from_directory as _seo_send
 
 _SEO_DIR = _seo_os.path.join(_seo_os.path.dirname(_seo_os.path.abspath(__file__)), "seo_pages")
-_SEO_SLUGS = ["airtime", "mobile-data", "electricity", "cable-tv", "waec", "jamb"]
+_SEO_SLUGS = ["airtime", "mobile-data", "electricity", "cable-tv", "waec", "jamb", "about", "privacy"]
 
 
 def _make_seo_view(filename):
@@ -21106,6 +21108,10 @@ def _make_seo_view(filename):
 
 
 for _slug in _SEO_SLUGS:
+    # Never override a page that another module already serves (for example /privacy
+    # or /about registered by net365_legal.py): skip the path if it is already taken.
+    if any(_r.rule == f"/{_slug}" for _r in app.url_map.iter_rules()):
+        continue
     app.add_url_rule(f"/{_slug}", endpoint=f"seo_page_{_slug}", view_func=_make_seo_view(f"{_slug}.html"))
 
 
