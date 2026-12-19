@@ -21071,6 +21071,12 @@ _SITE_URL = "https://app.net365co.com"
 # day its page goes live; never list a URL that 404s or redirects.
 _SITEMAP_PATHS = [
     "/",
+    "/airtime",
+    "/mobile-data",
+    "/electricity",
+    "/cable-tv",
+    "/waec",
+    "/jamb",
     "/services",
     "/utilities",
     "/business",
@@ -21078,6 +21084,69 @@ _SITEMAP_PATHS = [
     "/giftcards",
     "/contact",
 ]
+
+
+# ------------------------------------------------------------
+# SEO landing pages: /airtime /mobile-data /electricity /cable-tv /waec /jamb
+# Static HTML files live in the "seo_pages" folder next to this file.
+# ------------------------------------------------------------
+import os as _seo_os
+from flask import send_from_directory as _seo_send
+
+_SEO_DIR = _seo_os.path.join(_seo_os.path.dirname(_seo_os.path.abspath(__file__)), "seo_pages")
+_SEO_SLUGS = ["airtime", "mobile-data", "electricity", "cable-tv", "waec", "jamb"]
+
+
+def _make_seo_view(filename):
+    def _view():
+        resp = _seo_send(_SEO_DIR, filename, mimetype="text/html")
+        resp.headers["Cache-Control"] = "public, max-age=3600"
+        return resp
+    return _view
+
+
+for _slug in _SEO_SLUGS:
+    app.add_url_rule(f"/{_slug}", endpoint=f"seo_page_{_slug}", view_func=_make_seo_view(f"{_slug}.html"))
+
+
+# ------------------------------------------------------------
+# Gzip for text responses (HTML, CSS, JS, JSON, XML). Skipped for anything
+# already encoded, partial (206), streamed event feeds, or too small to matter.
+# If a proxy in front (nginx, Cloudflare) already compresses, it is skipped
+# automatically because Content-Encoding will already be set by then.
+# ------------------------------------------------------------
+import gzip as _gzip
+
+_GZIP_TYPES = ("text/html", "text/css", "text/plain", "application/javascript",
+               "text/javascript", "application/json", "application/xml",
+               "text/xml", "image/svg+xml", "application/manifest+json")
+
+
+@app.after_request
+def _gzip_response(response):
+    try:
+        if (
+            response.status_code != 200
+            or "Content-Encoding" in response.headers
+            or "gzip" not in request.headers.get("Accept-Encoding", "").lower()
+            or (response.mimetype or "") not in _GZIP_TYPES
+            or "Content-Range" in response.headers
+        ):
+            return response
+        response.direct_passthrough = False
+        data = response.get_data()
+        if len(data) < 1024:
+            return response
+        response.set_data(_gzip.compress(data, compresslevel=6))
+        response.headers["Content-Encoding"] = "gzip"
+        response.headers["Content-Length"] = str(len(response.get_data()))
+        response.headers.add("Vary", "Accept-Encoding")
+        etag = response.headers.get("ETag")
+        if etag and not etag.startswith("W/"):
+            response.headers["ETag"] = "W/" + etag
+    except Exception:
+        pass
+    return response
 
 
 @app.route("/robots.txt")
