@@ -895,6 +895,13 @@
 
             <!-- TAB: PROVIDER ROUTING (admin only: customers never see processors) -->
             <div class="tab-panel" id="tab-messages">
+                <div style="border:1px solid var(--border-color,#e2e8f0);border-radius:10px;padding:14px;margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                    <b style="width:100%">Picture emails (festive and recharge reminders)</b>
+                    <select id="festCampaign"><option value="christmas">Christmas</option><option value="newyear">New Year</option><option value="recharge">Top-up reminder</option></select>
+                    <input id="festTest" type="email" placeholder="Your email, for a test" style="flex:1;min-width:200px">
+                    <button class="btn btn-secondary" onclick="festSend(true)">Send test</button>
+                    <button class="btn btn-primary" onclick="festSend(false)">Send next batch to customers</button>
+                </div>
                 <div class="panel-header"><h3><i class="fas fa-bullhorn"></i> Messages to Telegram &amp; WhatsApp chats</h3></div>
                 <p style="font-size:13px;opacity:.8;margin:0 0 12px;">Send an <b>offer</b> to the right customers, or a <b>notice</b> (for example "MTN data is delayed today"). Offers skip customers who opted out and guests, and reach each customer inside <b>their own</b> daytime hours (worked out from their phone's country), so a customer in London and one in Lagos each get it at a sensible local time. Notices go to everyone linked, straight away. Renewal reminders are sent automatically.</p>
                 <div style="border:1px solid var(--border-color,#e2e8f0);border-radius:10px;padding:14px;margin-bottom:14px;display:grid;gap:8px;">
@@ -4081,6 +4088,15 @@
         }
         let _cmpMeta = null, _cmpEditId = null;
         const _cmpJson = (body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+        async function festSend(test) {
+            const email = document.getElementById('festTest').value.trim();
+            if (test && !email) { showToast('Type your email first', 'error'); return; }
+            if (!test && !confirm('Email this picture to customers now? It cannot be undone.')) return;
+            try {
+                const d = await adminFetch('/api/admin/festive', _cmpJson({ campaign: document.getElementById('festCampaign').value, test_email: test ? email : '' }));
+                showToast(d.success ? d.message : (d.error || 'Could not send'), d.success ? 'success' : 'error');
+            } catch (e) { showToast(e.message || 'Could not send', 'error'); }
+        }
         async function loadCampaigns() {
             const box = document.getElementById('cmpList'); if (!box) return;
             let d = null;
@@ -7987,6 +8003,7 @@ function showCreateSuccessAdModal() {
     <script src="/admin_intl.js"></script>
     <script src="/admin_audit.js"></script>
     <script src="/admin_profit.js"></script>
+    <script src="/admin_simulator.js"></script>
     <script src="/admin_systemads.js"></script>
     <script src="/admin_purge.js"></script>
     <script src="/admin_payhealth.js"></script>
