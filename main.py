@@ -8442,6 +8442,13 @@ class ReloadlyWebApp:
             init_campaigns(self.app, db, admin_required, None)
         except Exception as e:
             logger.error(f"Campaigns NOT loaded (everything else is unaffected): {e}", exc_info=True)
+        # Festive and recharge picture emails (admin Messages tab).
+        try:
+            from net365_festive import init_festive
+            init_festive(self.app, db, admin_required, send_branded_email,
+                         os.getenv("PUBLIC_API_URL") or PAYMENT_SERVICE_URL)
+        except Exception as e:
+            logger.error(f"Festive emails NOT loaded (everything else is unaffected): {e}", exc_info=True)
         # Payment gateway health watching: alerts the admin on Telegram + email (net365_gwwatch.py).
         try:
             from net365_gwwatch import init_gwwatch
@@ -8466,6 +8473,13 @@ class ReloadlyWebApp:
             init_profit(self.app, db, admin_required)
         except Exception as e:
             logger.error(f"Profitability intelligence NOT loaded (everything else is unaffected): {e}", exc_info=True)
+
+        # --- Net365 Simulator (forecast, live pulse, plan vs actual) ---
+        try:
+            from net365_simulator import init_simulator
+            init_simulator(self.app, db, admin_required)
+        except Exception as _sim_err:
+            print(f"Simulator not loaded (everything else is unaffected): {_sim_err}")
         # Fee rules (off / show-only / live per service), real gateway cost recording and profit alerts (net365_fees.py).
         try:
             from net365_fees import init_fees
