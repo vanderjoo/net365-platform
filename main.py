@@ -8480,6 +8480,47 @@ class ReloadlyWebApp:
             init_simulator(self.app, db, admin_required)
         except Exception as _sim_err:
             print(f"Simulator not loaded (everything else is unaffected): {_sim_err}")
+
+        # --- Net365 Digital Business Cards (card page, QR, swap, mini-CRM) ---
+        try:
+            from net365_cards import init_cards
+
+            def _card_sms(phone, msg):
+                r = send_sms_via_provider([phone.lstrip('+')], msg, os.getenv('SMS_SENDER_ID', 'Net365'))
+                return bool(r and r.get('sent'))
+
+            init_cards(self.app, db, login_required, admin_required, sms_sender=_card_sms)
+        except Exception as _cards_err:
+            print(f"Business cards not loaded (everything else is unaffected): {_cards_err}")
+
+        # --- Net365 Pages (events, fundraisers, flash sales) ---
+        try:
+            from net365_pages import init_pages
+            init_pages(self.app, db, login_required, admin_required, sms_sender=_card_sms, viewer=lambda: (get_authenticated_user() or {}).get('id'))
+        except Exception as _pg_err:
+            print(f"Pages not loaded (everything else is unaffected): {_pg_err}")
+
+        # --- Net365 bot commands for Cards + Pages (WhatsApp / Telegram call POST /api/bot/cmd) ---
+        try:
+            from net365_botcmds import init_botcmds
+            from net365_whatsapp import bot_required as _bc_bot_required
+            from net365_pages import _base as _pg_base
+            init_botcmds(self.app, db, _bc_bot_required, _pg_base)
+        except Exception as _bc_err:
+            print(f"Bot commands not loaded (everything else is unaffected): {_bc_err}")
+
+        # --- Net365 Social Autopilot (AI posts, graphics, scheduling, Facebook / Instagram / Telegram) ---
+        try:
+            from net365_social import init_social
+            init_social(self.app, db, login_required, admin_required)
+        except Exception as _soc_err:
+            print(f"Social Autopilot not loaded (everything else is unaffected): {_soc_err}")
+        # Campaign scoreboard: tracked links, spend and results (net365_growth.py). Off unless NET365_GROWTH_ENABLED=true.
+        try:
+            from net365_growth import init_growth
+            init_growth(self.app, db, admin_required, get_user=get_authenticated_user, get_client_ip=get_client_ip)
+        except Exception as _gr_err:
+            print(f"Campaign scoreboard not loaded (everything else is unaffected): {_gr_err}")
         # Fee rules (off / show-only / live per service), real gateway cost recording and profit alerts (net365_fees.py).
         try:
             from net365_fees import init_fees
@@ -12244,27 +12285,45 @@ class ReloadlyWebApp:
                 500,
             )
 
+        def _referral_purchase(user_id, reference):
+            """The caller's own successful purchase, made after they were referred, or None.
+            Referral money is only ever calculated from this record, never from the request."""
+            if not reference:
+                return None
+            conn = db.get_db_connection()
+            try:
+                return conn.execute(
+                    "SELECT t.reference, t.amount, t.currency FROM transactions t "
+                    "JOIN referrals r ON r.referred_id = t.user_id "
+                    "WHERE t.reference = ? AND t.user_id = ? "
+                    f"AND t.status IN {db._SUCCESS_STATUS_SQL} "
+                    "AND t.tx_type NOT IN ('wallet_funding', 'wallet_deposit', 'transfer', 'referral') "
+                    "AND t.created_at >= r.created_at",
+                    (str(reference), user_id),
+                ).fetchone()
+            finally:
+                conn.close()
+
         @self.app.route("/api/referral/process-reward", methods=["POST"])
         @login_required
         def process_referral_reward():
             """Process referral reward for a transaction (called after payment)."""
             data = request.json or {}
             transaction_reference = data.get("transaction_reference")
-            transaction_amount = data.get("amount")
-            transaction_currency = data.get("currency", "NGN")
             user_id = g.current_user_id
 
-            if not transaction_reference or not transaction_amount:
+            purchase = _referral_purchase(user_id, transaction_reference)
+            if not purchase:
                 return (
-                    jsonify({"success": False, "error": "Missing transaction details"}),
+                    jsonify({"success": False, "error": "No qualifying purchase found"}),
                     400,
                 )
 
             result = db.process_referral_reward(
                 user_id,
-                transaction_reference,
-                float(transaction_amount),
-                transaction_currency,
+                purchase["reference"],
+                float(purchase["amount"]),
+                purchase["currency"],
             )
 
             return jsonify(result)
@@ -12280,6 +12339,14 @@ class ReloadlyWebApp:
             data = request.json or {}
             transaction_ref = data.get("transaction_reference")
             user_id = g.current_user_id
+
+            purchase = _referral_purchase(user_id, transaction_ref)
+            if not purchase:
+                return (
+                    jsonify({"success": False, "error": "No qualifying purchase found"}),
+                    400,
+                )
+            max_bonus = float(db.get_referral_bonus_config().get("max_bonus") or 5000.0)
 
             conn = db.get_db_connection()
             c = conn.cursor()
@@ -12330,8 +12397,8 @@ class ReloadlyWebApp:
                         )
                         if tx:
                             amount = float(tx.get("amount", 0))
-                            bonus_amount = amount * (
-                                referrer_bonus["bonus_value"] / 100
+                            bonus_amount = min(
+                                amount * (referrer_bonus["bonus_value"] / 100), max_bonus
                             )
                         else:
                             bonus_amount = 0
@@ -12365,8 +12432,8 @@ class ReloadlyWebApp:
                         )
                         if tx:
                             amount = float(tx.get("amount", 0))
-                            bonus_amount = amount * (
-                                referred_bonus["bonus_value"] / 100
+                            bonus_amount = min(
+                                amount * (referred_bonus["bonus_value"] / 100), max_bonus
                             )
                         else:
                             bonus_amount = 0
@@ -20617,7 +20684,7 @@ class ReloadlyWebApp:
             return jsonify({"success": True, "campaigns": campaigns})
 
         @self.app.route("/api/notifications/send", methods=["POST"])
-        @login_required
+        @admin_required
         def send_notification_route():
             data = request.json
             user_id = data.get("user_id")
@@ -20642,6 +20709,16 @@ class ReloadlyWebApp:
         @self.app.route("/api/notifications/read/<notification_id>", methods=["POST"])
         @login_required
         def mark_notification_read(notification_id):
+            conn = db.get_db_connection()
+            try:
+                owned = conn.execute(
+                    "SELECT 1 FROM notifications WHERE id = ? AND user_id = ?",
+                    (notification_id, g.current_user_id),
+                ).fetchone()
+            finally:
+                conn.close()
+            if not owned:
+                return jsonify({"success": False, "error": "Not found"}), 404
             result = db.mark_notification_read(notification_id)
             return jsonify({"success": result})
 
