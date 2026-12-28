@@ -1,0 +1,117 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex">
+<title>__TITLE__</title><meta property="og:title" content="__TITLE__"><meta name="theme-color" content="#0f172a">
+<style>
+:root{--c1:#0f172a;--c2:#6366f1;--c3:#22d3ee;--bg:#f4f6fb;--card:#fff;--tx:#0f172a;--dim:#64748b;--line:#e5e9f2}
+@media(prefers-color-scheme:dark){:root{--bg:#070b16;--card:#0f1629;--tx:#e8ecf6;--dim:#93a0bb;--line:#1f2a44}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--tx);line-height:1.45}
+.hero{position:relative;overflow:hidden;color:#fff;padding:34px 20px 74px;background:var(--c1)}
+.hero:before,.hero:after{content:"";position:absolute;width:520px;height:520px;border-radius:50%;filter:blur(70px);opacity:.55;animation:fl 14s ease-in-out infinite}
+.hero:before{background:var(--c2);left:-160px;top:-200px}.hero:after{background:var(--c3);right:-180px;bottom:-260px;animation-delay:-7s}
+@keyframes fl{50%{transform:translate(60px,40px) scale(1.15)}}
+.grid{position:absolute;inset:0;background-image:linear-gradient(#ffffff10 1px,transparent 1px),linear-gradient(90deg,#ffffff10 1px,transparent 1px);background-size:30px 30px;mask-image:radial-gradient(circle at 50% 0,#000,transparent 75%)}
+.in{position:relative;z-index:1;max-width:680px;margin:0 auto}.kind{display:inline-flex;gap:6px;align-items:center;background:#ffffff1f;border:1px solid #ffffff33;border-radius:99px;padding:4px 12px;font-size:12px;letter-spacing:.6px;text-transform:uppercase;backdrop-filter:blur(8px)}
+.dot{width:8px;height:8px;border-radius:50%;background:#34d399;box-shadow:0 0 0 0 #34d39988;animation:pu 1.8s infinite}.dot.o{background:#f59e0b;animation:none}.dot.r{background:#f43f5e;animation:none}@keyframes pu{70%{box-shadow:0 0 0 9px #34d39900}}
+h1{font-size:clamp(26px,6vw,40px);line-height:1.1;margin:14px 0 8px;letter-spacing:-.5px}.sub{opacity:.88;font-size:16px;max-width:560px}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.chip{background:#ffffff1a;border:1px solid #ffffff2b;border-radius:12px;padding:7px 12px;font-size:13px;backdrop-filter:blur(8px)}
+.w{max-width:680px;margin:-46px auto 0;padding:0 14px 40px;position:relative;z-index:2}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;margin-bottom:14px;box-shadow:0 10px 36px -18px rgba(15,23,42,.35)}
+.card h3{margin:0 0 10px;font-size:15px;letter-spacing:.2px}
+.cd{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center}.cd div{background:linear-gradient(160deg,var(--c1),var(--c2));color:#fff;border-radius:14px;padding:12px 4px}.cd b{display:block;font-size:26px;font-variant-numeric:tabular-nums}.cd span{font-size:10.5px;opacity:.8;text-transform:uppercase;letter-spacing:.8px}
+.msgbig{text-align:center;padding:10px;font-size:16px;font-weight:700}
+.bar{height:14px;border-radius:99px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--c2),var(--c3));transition:width 1.2s cubic-bezier(.2,.8,.2,1);position:relative}
+.bar i:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#ffffff66,transparent);animation:sh 2.2s infinite}@keyframes sh{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.big{font-size:30px;font-weight:800;letter-spacing:-.5px}.dim{color:var(--dim);font-size:13px}.row{display:flex;justify-content:space-between;gap:10px;align-items:baseline;margin-bottom:8px}
+label{display:block;font-size:12px;color:var(--dim);margin:11px 0 4px}input,textarea,select{width:100%;padding:13px;border:1px solid var(--line);border-radius:12px;background:transparent;color:var(--tx);font-size:16px;font-family:inherit}input:focus,textarea:focus{outline:2px solid var(--c2);outline-offset:1px}
+.btn{display:block;width:100%;border:0;border-radius:14px;padding:15px;font-weight:800;font-size:16px;color:#fff;cursor:pointer;background:linear-gradient(135deg,var(--c2),var(--c1));margin-top:14px;box-shadow:0 10px 24px -10px var(--c2)}.btn:disabled{opacity:.5}
+.btn.o{background:transparent;color:var(--tx);border:1px solid var(--line);box-shadow:none;margin-top:8px;padding:12px;font-size:14px}.btn.wa{background:#16a34a;box-shadow:none}
+.amts{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}.amts button{border:1px solid var(--line);background:transparent;color:var(--tx);border-radius:99px;padding:9px 15px;font-weight:700;cursor:pointer}.amts button.on{background:var(--c2);color:#fff;border-color:var(--c2)}
+.chk{display:flex;gap:9px;align-items:flex-start;margin-top:12px;font-size:13px;color:var(--dim)}.chk input{width:auto;margin-top:3px}
+.tl{border-left:2px solid var(--line);margin-left:6px;padding-left:16px}.tl div{position:relative;margin-bottom:14px}.tl div:before{content:"";position:absolute;left:-23px;top:5px;width:10px;height:10px;border-radius:50%;background:var(--c2)}.tl b{display:block}
+.it{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}.it:last-child{border:0}.it .nm{font-weight:700}.qty{display:flex;align-items:center;gap:10px}.qty button{width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:transparent;color:var(--tx);font-size:18px;cursor:pointer}.low{color:#f59e0b;font-size:12px;font-weight:700}
+.up{border-left:3px solid var(--c2);padding:6px 12px;margin:8px 0;background:color-mix(in srgb,var(--c2) 8%,transparent);border-radius:0 10px 10px 0;font-size:14px}.up small{display:block;color:var(--dim)}
+.wall div{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px dashed var(--line);font-size:14px}.wall div:last-child{border:0}
+.faq details{border-bottom:1px solid var(--line);padding:10px 0}.faq summary{cursor:pointer;font-weight:700}.faq p{margin:8px 0 0;color:var(--dim);font-size:14px;white-space:pre-line}
+.err{background:#fee2e2;color:#991b1b;padding:10px 12px;border-radius:10px;margin-top:10px;font-size:14px}.ok{background:#dcfce7;color:#166534;padding:10px 12px;border-radius:10px;margin-top:10px;font-size:14px}
+.tk{text-align:center}.tk img{width:230px;height:230px;border-radius:18px;border:1px solid var(--line);padding:8px;background:#fff}.code{font-family:ui-monospace,Menlo,monospace;font-size:28px;letter-spacing:5px;font-weight:800;margin:8px 0}
+.badge{display:inline-block;border-radius:99px;padding:4px 12px;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.6px}.b-ok{background:#dcfce7;color:#166534}.b-pend{background:#fef3c7;color:#92400e}.b-in{background:#dbeafe;color:#1e40af}.b-x{background:#fee2e2;color:#991b1b}
+.bank{background:linear-gradient(135deg,#0f172a,#1e293b);color:#fff;border-radius:16px;padding:16px;margin-top:10px}.bank b{font-size:22px;letter-spacing:2px;font-variant-numeric:tabular-nums}.bank small{opacity:.7;display:block}.bank button{float:right;background:#ffffff22;border:0;color:#fff;border-radius:8px;padding:6px 10px;cursor:pointer}
+.ft{text-align:center;color:var(--dim);font-size:12px;padding:6px}.ft a{color:var(--c2);font-weight:700}
+canvas#cf{position:fixed;inset:0;pointer-events:none;z-index:50}
+.lead span{display:inline-block;background:var(--line);border-radius:99px;padding:5px 12px;margin:3px 4px 0 0;font-size:13px}
+</style></head><body><div id="root"></div><canvas id="cf"></canvas>
+<script id="cfg" type="application/json">__CFG__</script>
+<script>
+var CFG=JSON.parse(document.getElementById('cfg').textContent),P=CFG.page,T=CFG.ticket,qs=new URLSearchParams(location.search);
+var REF=CFG.ref||localStorage.getItem('n365ref_'+P.slug)||'';if(REF)try{localStorage.setItem('n365ref_'+P.slug,REF)}catch(e){}
+function E(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function N(n){return Math.round(n).toLocaleString('en-US')}
+function $(i){return document.getElementById(i)}
+var rs=document.documentElement.style;rs.setProperty('--c1',P.colors[0]);rs.setProperty('--c2',P.colors[1]);rs.setProperty('--c3',P.colors[2]);
+var skew=0;function now(){return Date.now()/1000+skew}skew=P.now-Date.now()/1000;
+var LABEL={event:'Event',fundraiser:'Fundraiser',sale:'Flash sale'};
+function fdate(ts){return ts?new Date(ts*1000).toLocaleString([], {weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):''}
+function phase(){var n=now();if(P.phase==='ended')return'ended';if(P.ends_at&&n>P.ends_at)return'ended';if(P.starts_at&&n<P.starts_at)return'upcoming';return'live'}
+function hero(){var ph=phase();var tag=ph==='live'?'<i class="dot"></i> Live now':ph==='upcoming'?'<i class="dot o"></i> Coming soon':'<i class="dot r"></i> Closed';
+ var m=[];if(P.starts_at)m.push('🗓 '+fdate(P.starts_at));var loc=[P.venue,P.city].filter(Boolean).join(', ');if(loc)m.push('📍 '+E(loc));if(P.online_url)m.push('💻 Online');
+ if(P.kind==='fundraiser'&&P.ends_at)m.push('⏳ Ends '+fdate(P.ends_at));if(P.kind==='sale'&&P.ends_at)m.push('⏳ Ends '+fdate(P.ends_at));
+ return '<div class="hero"><div class="grid"></div><div class="in"><span class="kind">'+tag+' &nbsp;·&nbsp; '+LABEL[P.kind]+'</span><h1>'+E(P.title)+'</h1><div class="sub">'+E(P.subtitle||'')+'</div><div class="meta">'+m.map(function(x){return'<span class="chip">'+x+'</span>'}).join('')+'</div></div></div>'}
+function countdown(){var ph=phase(),target=ph==='upcoming'?P.starts_at:P.ends_at;
+ if(ph==='ended')return'<div class="card"><div class="msgbig">'+(P.kind==='fundraiser'?'This fundraiser has closed. Thank you to everyone who gave. 🙏':P.kind==='sale'?'This sale has ended.':'This event has ended. Thank you for being part of it.')+'</div></div>';
+ if(!target)return'';return'<div class="card"><div class="dim" style="text-align:center;margin-bottom:8px">'+(ph==='upcoming'?(P.kind==='event'?'Starts in':'Opens in'):(P.kind==='event'?'Happening now. Ends in':'Closes in'))+'</div><div class="cd" id="cd"></div></div>'}
+function tick(){var el=$('cd');if(!el)return;var ph=phase(),t=(ph==='upcoming'?P.starts_at:P.ends_at)-now();if(t<=0){render();return}
+ var d=Math.floor(t/86400),h=Math.floor(t%86400/3600),m=Math.floor(t%3600/60),s=Math.floor(t%60);el.innerHTML=[['Days',d],['Hours',h],['Mins',m],['Secs',s]].map(function(x){return'<div><b>'+String(x[1]).padStart(2,'0')+'</b><span>'+x[0]+'</span></div>'}).join('')}
+function progress(){if(P.kind==='event'&&P.capacity){var pc=Math.min(100,P.taken/P.capacity*100);return'<div class="card"><div class="row"><b>'+(P.spots_left>0?P.spots_left+' places left':'Fully booked')+'</b><span class="dim">'+N(P.taken)+' / '+N(P.capacity)+'</span></div><div class="bar"><i style="width:'+pc+'%"></i></div>'+(P.spots_left<=0?'<div class="dim" style="margin-top:8px">You can still join the waitlist below.</div>':'')+'</div>'}
+ if(P.kind==='event'&&P.people>=10)return'<div class="card"><b>'+N(P.people)+' people</b> <span class="dim">have signed up</span></div>';
+ if(P.kind==='fundraiser'){var g=P.goal,r=P.raised,pc2=g?Math.min(100,r/g*100):0;return'<div class="card"><div class="row"><span class="big">₦'+N(r)+'</span><span class="dim">'+(g?'of ₦'+N(g)+' goal':'raised')+'</span></div>'+(g?'<div class="bar"><i style="width:'+pc2+'%"></i></div><div class="row" style="margin-top:8px"><span class="dim">'+Math.round(pc2)+'% funded</span><span class="dim">'+P.people+' supporters</span></div>':'<div class="dim">'+P.people+' supporters</div>')+'</div>'}return''}
+function about(){var h='';if(P.description)h+='<div class="card"><h3>About</h3><div style="white-space:pre-line;font-size:15px">'+E(P.description)+'</div></div>';
+ if(P.updates&&P.updates.length)h+='<div class="card"><h3>Latest updates</h3>'+P.updates.map(function(u){return'<div class="up">'+E(u.message)+'<small>'+E(u.created_at.slice(0,16))+' UTC</small></div>'}).join('')+'</div>';
+ if(P.schedule&&P.schedule.length)h+='<div class="card"><h3>Programme</h3><div class="tl">'+P.schedule.map(function(s){return'<div><b>'+E(s.time)+' &nbsp;'+E(s.title)+'</b>'+(s.who?'<span class="dim">'+E(s.who)+'</span>':'')+'</div>'}).join('')+'</div></div>';
+ if(P.address||P.venue){var q=encodeURIComponent([P.venue,P.address,P.city].filter(Boolean).join(' '));h+='<div class="card"><h3>Where</h3><div>'+E([P.venue,P.address,P.city].filter(Boolean).join(', '))+'</div><a class="btn o" style="text-decoration:none;text-align:center" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query='+q+'">Open in Maps</a>'+(P.online_url?'<a class="btn o" style="text-decoration:none;text-align:center" target="_blank" rel="noopener nofollow" href="'+E(P.online_url)+'">Join online</a>':'')+'</div>'}
+ return h}
+function bankBox(code,amount){if(!P.bank)return'';return'<div class="bank"><button onclick="navigator.clipboard&&navigator.clipboard.writeText(\''+E(P.bank.account)+'\');this.textContent=\'Copied\'">Copy</button><small>Pay to</small><b>'+E(P.bank.account)+'</b><small style="margin-top:6px">'+E(P.bank.bank)+' · '+E(P.bank.holder)+'</small>'+(amount?'<small style="margin-top:8px">Amount</small><b>₦'+N(amount)+'</b>':'')+(code?'<small style="margin-top:8px">Put this in the narration</small><b>'+E(code)+'</b>':'')+'</div>'}
+var SEL={},AMT=0;
+function form(){var ph=phase();if(ph==='ended')return'';if(ph==='upcoming'&&P.kind==='sale')return'<div class="card"><div class="msgbig">The sale opens soon. Come back when the countdown ends.</div></div>';
+ var h='<div class="card" id="fm"><h3>'+(P.kind==='event'?(P.spots_left===0&&P.capacity?'Join the waitlist':'Get your free ticket'):P.kind==='fundraiser'?'Give or pledge':'Place your order')+'</h3>';
+ if(P.kind==='fundraiser'){h+='<div class="amts" id="amts">'+[1000,2000,5000,10000,50000].map(function(a){return'<button data-a="'+a+'">₦'+N(a)+'</button>'}).join('')+'</div><label>Or enter an amount (₦)</label><input id="am" inputmode="numeric" placeholder="'+(P.min_amount?'Minimum ₦'+N(P.min_amount):'5000')+'">'}
+ if(P.kind==='sale'){h+=P.items.map(function(i){var out=i.left!==null&&i.left<=0;return'<div class="it"><div><div class="nm">'+E(i.name)+'</div><div class="dim">₦'+N(i.price)+'</div>'+(i.left!==null&&i.left>0&&i.left<=5?'<div class="low">Only '+i.left+' left</div>':'')+'</div>'+(out?'<b class="dim">Sold out</b>':'<div class="qty"><button data-m="'+i.id+'">−</button><b id="q'+i.id+'">0</b><button data-p="'+i.id+'">+</button></div>')+'</div>'}).join('')+'<div class="row" style="margin-top:10px"><b>Total</b><b id="tot">₦0</b></div>'}
+ h+='<label>Your name</label><input id="nm" autocomplete="name" maxlength="80"><label>Phone number</label><input id="ph" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="0803 000 0000">';
+ if(P.kind==='event')h+='<label>How many people (including you)?</label><select id="qt">'+[1,2,3,4,5,6,8,10].map(function(n){return'<option>'+n+'</option>'}).join('')+'</select>';
+ h+='<label>Email (optional)</label><input id="em" type="email" autocomplete="email"><label>Note (optional)</label><input id="nt" maxlength="200">';
+ if(P.kind==='fundraiser')h+='<label class="chk"><input type="checkbox" id="an"> Show me as "Anonymous" on the supporter list</label>';
+ h+='<input id="hp" style="position:absolute;left:-9999px" tabindex="-1" autocomplete="off"><label class="chk"><input type="checkbox" id="cs"> Send me updates about this by SMS. I can stop at any time.</label>';
+ h+='<div id="fe"></div><button class="btn" id="go">'+(P.kind==='event'?'Reserve my place':P.kind==='fundraiser'?'Continue':'Place order')+'</button></div>';return h}
+function bindForm(){var go=$('go');if(!go)return;
+ var am=$('amts');if(am)am.onclick=function(e){var b=e.target.closest('button');if(!b)return;AMT=+b.dataset.a;$('am').value=AMT;[].forEach.call(am.children,function(x){x.classList.toggle('on',x===b)})};
+ function tot(){var t=0;P.items.forEach(function(i){t+=(SEL[i.id]||0)*i.price});$('tot').textContent='₦'+N(t)}
+ document.querySelectorAll('[data-p],[data-m]').forEach(function(b){b.onclick=function(){var id=+(b.dataset.p||b.dataset.m),it=P.items.filter(function(x){return x.id===id})[0],q=(SEL[id]||0)+(b.dataset.p?1:-1);q=Math.max(0,Math.min(it.left===null?20:Math.min(20,it.left),q));SEL[id]=q;$('q'+id).textContent=q;tot()}});
+ go.onclick=function(){var fe=$('fe');fe.innerHTML='';var b={name:$('nm').value,phone:$('ph').value,email:$('em').value,note:$('nt').value,consent:$('cs').checked,ref:REF,website:$('hp').value};
+  if(P.kind==='event')b.qty=$('qt').value;if(P.kind==='fundraiser'){b.amount=$('am').value.replace(/[^\d.]/g,'');b.anonymous=$('an').checked}
+  if(P.kind==='sale')b.items=Object.keys(SEL).filter(function(k){return SEL[k]>0}).map(function(k){return{id:+k,qty:SEL[k]}});
+  go.disabled=true;go.textContent='One moment...';
+  fetch('/api/pages/public/'+P.slug+'/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(function(r){return r.json()}).then(function(r){
+   if(!r.success){go.disabled=false;go.textContent='Try again';fe.innerHTML='<div class="err">'+E(r.error||'Something went wrong')+'</div>';return}
+   try{localStorage.setItem('n365t_'+P.slug,r.ticket)}catch(e){}location.href=r.ticket+'?new=1'}).catch(function(){go.disabled=false;go.textContent='Try again';fe.innerHTML='<div class="err">No connection. Please try again.</div>'})}}
+function social(){var h='';if(P.kind==='fundraiser'&&P.wall&&P.wall.length)h+='<div class="card"><h3>Supporters</h3><div class="wall">'+P.wall.map(function(w){return'<div><span>'+E(w.name)+'</span><b>₦'+N(w.amount)+'</b></div>'}).join('')+'</div></div>';
+ if(P.leaders&&P.leaders.length)h+='<div class="card lead"><h3>Top promoters 🏆</h3>'+P.leaders.map(function(l,i){return'<span>'+['🥇','🥈','🥉'][i]+' '+E(l.name)+' · '+l.n+'</span>'}).join('')+'</div>';
+ if(P.faq&&P.faq.length)h+='<div class="card faq"><h3>Questions</h3>'+P.faq.map(function(f){return'<details><summary>'+E(f.q)+'</summary><p>'+E(f.a)+'</p></details>'}).join('')+'</div>';
+ if(P.contact_phone)h+='<div class="card"><h3>Contact'+(P.contact_name?' '+E(P.contact_name):'')+'</h3><a class="btn o" style="text-decoration:none;text-align:center" href="tel:'+E(P.contact_phone)+'">Call</a><a class="btn o" style="text-decoration:none;text-align:center" target="_blank" rel="noopener" href="https://wa.me/'+E(P.contact_phone.replace(/\D/g,''))+'">WhatsApp</a></div>';
+ var msg=encodeURIComponent(P.title+' - '+(P.starts_at?fdate(P.starts_at)+'. ':'')+CFG.url);
+ h+='<div class="card"><h3>Share this</h3><a class="btn wa" style="text-decoration:none;text-align:center" target="_blank" rel="noopener" href="https://wa.me/?text='+msg+'">Share on WhatsApp</a>'+(P.starts_at?'<a class="btn o" style="text-decoration:none;text-align:center" href="/p/'+E(P.slug)+'.ics">Add to calendar</a>':'')+'<div style="text-align:center;margin-top:12px"><img src="/p/'+E(P.slug)+'/qr.svg" alt="QR" style="width:150px;height:150px;border-radius:12px;border:1px solid var(--line);padding:5px;background:#fff" onerror="this.remove()"></div></div>';
+ return h}
+function foot(){return'<div class="ft">Powered by <a href="/">Net365</a> · <a href="#" onclick="var r=prompt(\'What is wrong with this page?\');if(r)fetch(\'/api/pages/public/'+P.slug+'/report\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({reason:r})}).then(function(){alert(\'Thank you\')});return false">Report</a></div>'}
+function ticket(){var s=T.status,bad=s==='cancelled',wl=T.kind==='waitlist';
+ var b=bad?'<span class="badge b-x">Cancelled</span>':wl?'<span class="badge b-pend">On waitlist</span>':s==='checked_in'?'<span class="badge b-in">Checked in</span>':(P.kind!=='event'&&s==='pending')?'<span class="badge b-pend">Awaiting payment</span>':'<span class="badge b-ok">'+(P.kind==='event'?'Valid ticket':'Confirmed')+'</span>';
+ var h=hero()+'<div class="w"><div class="card tk"><div>'+b+'</div><h2 style="margin:10px 0 0">'+E(T.name)+'</h2><div class="dim">'+(P.kind==='event'?T.qty+' '+(T.qty>1?'people':'person'):P.kind==='fundraiser'?'Pledge of ₦'+N(T.amount):'Order of ₦'+N(T.amount))+'</div>'+
+  (P.kind==='event'&&!bad?'<img src="'+E(T.qr)+'" alt="Ticket QR" onerror="this.remove()"><div class="code">'+E(T.code)+'</div><div class="dim">Show this QR at the entrance. Screenshot it in case you have no data.</div>':'<div class="code">'+E(T.code)+'</div>')+'</div>';
+ if(P.kind!=='event'&&s==='pending'&&!bad){h+='<div class="card"><h3>Complete your '+(P.kind==='fundraiser'?'gift':'order')+'</h3><div>Transfer <b>₦'+N(T.amount)+'</b> and use <b>'+E(T.code)+'</b> as the narration. The organizer will confirm it here.</div>'+bankBox(T.code,T.amount)+'</div>'}
+ if(T.items&&T.items.length)h+='<div class="card"><h3>Your order</h3>'+T.items.map(function(i){return'<div class="row"><span>'+i.qty+' × '+E(i.name)+'</span><b>₦'+N(i.qty*i.price)+'</b></div>'}).join('')+'</div>';
+ h+='<div class="card"><h3>Bring a friend'+(P.kind==='fundraiser'?' to give':'')+'</h3><div class="dim" style="margin-bottom:8px">Your personal link counts every person you bring.</div><a class="btn wa" style="text-decoration:none;text-align:center" target="_blank" rel="noopener" href="https://wa.me/?text='+encodeURIComponent(P.title+' - join me: '+T.share)+'">Invite on WhatsApp</a></div>';
+ if(P.starts_at)h+='<div class="card"><a class="btn o" style="text-decoration:none;text-align:center;margin:0" href="/p/'+E(P.slug)+'.ics">Add to calendar</a></div>';
+ h+='<div class="card"><a class="btn o" style="text-decoration:none;text-align:center;margin:0" href="/p/'+E(P.slug)+'">View the page</a></div>'+foot()+'</div>';$('root').innerHTML=h;if(qs.get('new'))confetti()}
+function render(){if(CFG.mode==='ticket')return ticket();var y=window.scrollY;$('root').innerHTML=hero()+'<div class="w">'+countdown()+progress()+form()+about()+social()+foot()+'</div>';bindForm();tick();window.scrollTo(0,y)}
+function refresh(){fetch('/api/pages/public/'+P.slug).then(function(r){return r.json()}).then(function(r){if(!r.success)return;var focus=document.activeElement&&document.activeElement.tagName;if(focus==='INPUT'||focus==='SELECT')return;
+  var ph=phase();P=r.page;skew=P.now-Date.now()/1000;if(CFG.mode==='page'&&!Object.keys(SEL).some(function(k){return SEL[k]}))render()}).catch(function(){})}
+function confetti(){var c=$('cf'),x=c.getContext('2d');c.width=innerWidth;c.height=innerHeight;var ps=[];for(var i=0;i<140;i++)ps.push({x:Math.random()*c.width,y:-20-Math.random()*c.height*.5,vx:(Math.random()-.5)*4,vy:2+Math.random()*4,s:5+Math.random()*7,r:Math.random()*6,c:P.colors[i%3]==='#0f172a'?'#f59e0b':P.colors[i%3]});var t=0;
+ (function f(){x.clearRect(0,0,c.width,c.height);ps.forEach(function(p){p.x+=p.vx;p.y+=p.vy;p.r+=.1;x.save();x.translate(p.x,p.y);x.rotate(p.r);x.fillStyle=p.c;x.fillRect(-p.s/2,-p.s/2,p.s,p.s*.6);x.restore()});if(++t<150)requestAnimationFrame(f);else x.clearRect(0,0,c.width,c.height)})()}
+render();setInterval(tick,1000);if(CFG.mode==='page')setInterval(refresh,25000);
+</script></body></html>

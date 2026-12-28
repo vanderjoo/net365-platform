@@ -89,7 +89,7 @@ def categorize(tx_type, payload):
 
 
 def init_dealers(app, db, admin_required, login_required, decrypt_payload=None, encrypt=None, decrypt=None,
-                 notify=None):
+                 notify=None, bot_required=None, **_ignored):
     """notify(user_id, title, message) -> optional in-app notification."""
     enc = encrypt or (lambda s: s)
     dec = decrypt or (lambda s: s)

@@ -2231,6 +2231,84 @@ def wa_utility_resend():
                     "amount": float(row["amount"] or 0), "token": _find_token(res)})
 
 
+# --------------------------------------------------------------------------- "My profile" card
+def _last_payment_method(user_id):
+    """Best effort: the gateway/channel this customer paid with last. Never raises; '' when unknown."""
+    try:
+        import net365_paypref as _pp
+        for fn in ("last_for_user", "last_method", "last_used", "last_channel_for_user", "last_gateway"):
+            f = getattr(_pp, fn, None)
+            if callable(f):
+                v = f(user_id)
+                if isinstance(v, dict):
+                    v = v.get("gateway") or v.get("method") or v.get("provider")
+                if v:
+                    return str(v).lower()
+    except Exception:
+        pass
+    try:
+        c = _conn()
+        cols = {r[1] for r in c.execute("PRAGMA table_info(transactions)").fetchall()}
+        col = next((x for x in ("payment_method", "gateway", "provider") if x in cols), None)
+        if col:
+            r = c.execute(f"SELECT {col} FROM transactions WHERE user_id = ? AND {col} IS NOT NULL AND {col} != '' "
+                          "AND lower(status) IN ('fulfilled','completed','success','paid') ORDER BY created_at DESC LIMIT 1", (user_id,)).fetchone()
+            if r and r[0]:
+                return str(r[0]).lower()
+    except Exception:
+        logger.debug("last payment lookup failed", exc_info=True)
+    return ""
+
+
+@wa_bp.route("/api/whatsapp/profile", methods=["POST"])
+@bot_required
+def wa_profile():
+    """The 'My profile' card in the chat: name, masked email, phone, level, points, streak, last payment method.
+    404 only when this chat is not linked at all (the bot relies on that). Every optional part fails soft."""
+    wa = _wa(_body())
+    if not wa:
+        return jsonify({"success": False, "error": "bad_number"}), 400
+    link = _get_link(wa)
+    if not link:
+        return jsonify({"success": False, "error": "not_linked"}), 404
+    guest = bool(link.get("is_guest"))
+    channel = chat_source_for_link(link)
+    if guest:
+        return jsonify({"success": True, "guest": True, "channel": channel, "name": "Guest", "email_masked": _mask_email(link.get("receipt_email")) if link.get("receipt_email") else None,
+                        "phone": "", "phone_verified": False, "frozen": bool(link.get("frozen")), "points": None, "level": None, "streak": 0, "joined": None, "last_payment": ""})
+    user = _db.get_user(link["user_id"])
+    if _blocked_user(user):
+        return jsonify({"success": False, "error": "account_unavailable"}), 403
+    phone, verified = "", False
+    try:
+        import net365_identity as ident
+        ep = ident.effective_phone(link["user_id"])
+        if ep:
+            phone, verified = ep.get("national") or "", bool(ep.get("verified"))
+    except Exception:
+        logger.debug("profile phone lookup failed", exc_info=True)
+    if not phone:
+        phone, verified = str(user.get("phone") or ""), bool(user.get("phone_verified"))
+    level = points = None
+    streak = 0
+    try:
+        import net365_rewards as rw
+        sm = rw.summary(int(link["user_id"]))
+        level, points, streak = sm.get("level_title"), sm.get("total"), sm.get("streak") or 0
+    except Exception:
+        logger.debug("profile rewards lookup failed", exc_info=True)
+    joined = None
+    try:
+        d = _parse(user.get("created_at"))
+        joined = d.strftime("%b %Y") if d else None
+    except Exception:
+        pass
+    return jsonify({"success": True, "guest": False, "channel": channel, "name": str(user.get("full_name") or "").strip(),
+                    "email_masked": _mask_email(user.get("email") or "") if user.get("email") else None,
+                    "phone": phone, "phone_verified": verified, "joined": joined, "level": level, "points": points,
+                    "streak": streak, "last_payment": _last_payment_method(link["user_id"]), "frozen": bool(link.get("frozen"))})
+
+
 # --------------------------------------------------------------------------- app.py registration
 # Add this inside ReloadlyWebApp.__init__ (next to the ads_bp block), after db.init_db():
 #
