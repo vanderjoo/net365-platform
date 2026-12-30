@@ -144,6 +144,7 @@ from ip_intel import IPIntel, detect_bot
 from webhook_security import verify_paystack_signature, verify_flutterwave_signature
 from net365_ua import DeviceDetector, parse_device_model
 from geo_resolver import GeoResolver, is_public_ip
+from net365_status import status_bp
 
 GeoResolver.configure(db.get_db_connection)
 
@@ -8410,6 +8411,7 @@ class ReloadlyWebApp:
         self.app.config["SESSION_COOKIE_SAMESITE"] = SESSION_COOKIE_SAMESITE
         self.app.config["SESSION_COOKIE_DOMAIN"] = SESSION_COOKIE_DOMAIN
         self.app.config["SESSION_COOKIE_PATH"] = "/"
+        self.app.register_blueprint(status_bp)
 
         db.init_db()
         # Activity logs (admin "Logs" tab): every sign-up, login, code sent/entered, admin action. Never breaks a request.
@@ -21191,6 +21193,7 @@ _SITEMAP_PATHS = [
     "/about",
     "/privacy",
     "/contact",
+    "/status",
 ]
 
 
