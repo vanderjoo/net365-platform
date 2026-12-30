@@ -8521,6 +8521,17 @@ class ReloadlyWebApp:
             init_growth(self.app, db, admin_required, get_user=get_authenticated_user, get_client_ip=get_client_ip)
         except Exception as _gr_err:
             print(f"Campaign scoreboard not loaded (everything else is unaffected): {_gr_err}")
+        # SafeSignal early warnings (net365_signal.py). Off unless NET365_SIGNAL_ENABLED=true.
+        try:
+            from net365_signal_web import init_signal
+            try:
+                from net365_whatsapp import bot_required as _sig_bot_required
+            except Exception:
+                _sig_bot_required = None
+            init_signal(self.app, db, admin_required, get_user=get_authenticated_user, send_email=send_email_notification,
+                        send_sms=send_sms_via_provider, bot_required=_sig_bot_required)
+        except Exception as _sig_err:
+            print(f"SafeSignal not loaded (everything else is unaffected): {_sig_err}")
         # Fee rules (off / show-only / live per service), real gateway cost recording and profit alerts (net365_fees.py).
         try:
             from net365_fees import init_fees
