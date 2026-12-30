@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en-NG">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{% set one = data.services[slug] if slug else none %}
+{% set title = ('Is ' ~ one.name ~ ' working right now?') if one else 'Is it working right now? Airtime, data, bills and PINs' %}
+<title>{{ title }} | Net365</title>
+<meta name="description" content="Live status from recent Net365 transactions{% if one %} for {{ one.name }}{% endif %}, and what to do if a payment does not arrive.">
+<link rel="canonical" href="https://app.net365co.com/status{% if slug %}/{{ slug }}{% endif %}">
+<style>
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;background:#f0f4f8;color:#1e293b;line-height:1.6}
+main{max-width:760px;margin:0 auto;padding:24px 18px 50px}
+a{color:#4f46e5}
+.row{display:flex;justify-content:space-between;gap:12px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:13px 16px;margin:8px 0;text-decoration:none;color:inherit}
+.ok{color:#15803d}.slow{color:#b45309}.down{color:#b91c1c}.unknown{color:#64748b}
+b.ok,b.slow,b.down,b.unknown{white-space:nowrap}
+</style>
+</head>
+<body>
+<main>
+<p><a href="/">Net365</a>{% if slug %} · <a href="/status">All services</a>{% endif %}</p>
+<h1>{{ title }}</h1>
+<p>Based on Net365 transactions in the last hour. Checked {{ data.updated_at }} (UTC). This shows what our customers experienced, not an official notice from the provider.</p>
+{% set labels = {'ok':'Working normally','slow':'Slower than usual','down':'Having problems','unknown':'Not enough data'} %}
+{% for key, s in data.services.items() if not slug or key == slug %}
+<a class="row" href="/status/{{ key }}">
+  <span>{{ s.name }}{% if s.success_rate is not none %}<br><small>{{ (s.success_rate * 100)|round|int }}% successful{% if s.median_seconds is not none %} · typically {{ s.median_seconds }} seconds{% endif %}</small>{% endif %}</span>
+  <b class="{{ s.state }}">{{ labels[s.state] }}</b>
+</a>
+{% endfor %}
+<h2>Debited but nothing arrived?</h2>
+<ol>
+<li>Check your transaction history before paying again, so you are not charged twice.</li>
+<li>Confirm the phone, meter or smartcard number on the receipt.</li>
+<li>Contact us with the transaction reference: <a href="mailto:support@net365co.com">support@net365co.com</a> or <a href="tel:+2348036939103">08036939103</a>.</li>
+</ol>
+<p>We will never ask for your PIN, password or one-time code.</p>
+<p><a href="/">Make a payment</a></p>
+</main>
+</body>
+</html>

@@ -406,5 +406,6 @@ document.addEventListener('pointermove', function(e){ if (e.pointerType !== 'mou
 document.addEventListener('pointerout', function(e){ var c = e.target.closest && e.target.closest('.card'); if (c && !c.contains(e.relatedTarget)) { c.style.setProperty('--rx', '0deg'); c.style.setProperty('--ry', '0deg'); } });
 </script>
 <script id="net365-sidebar" src="/static/net365-sidebar.js?v=3" defer></script>
+<script src="/static/net365-status.js?v=1" defer></script>
 </body>
 </html>
