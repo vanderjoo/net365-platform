@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Net365 SafeSignal</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#111827;--dim:#5b6472;--line:#dde1e7;--brand:#0b5fff;--bad:#b91c1c;--good:#15803d}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1217;--card:#181d25;--ink:#eef1f5;--dim:#9aa4b2;--line:#2b323d;--brand:#5b91ff;--bad:#f87171;--good:#4ade80}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+h1{font-size:22px;margin:8px 0}h2{font-size:17px;margin:0 0 8px}.dim{color:var(--dim);font-size:14px}
+input,select,textarea,button{font:inherit;color:inherit}
+input:not([type=checkbox]),select,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);margin:4px 0 10px}
+button{padding:10px 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
+button.main{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
+label.check{display:block;margin:6px 0}
+.item{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+#msg{position:sticky;top:0;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;display:none}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Net365 SafeSignal</h1>
+<p class="dim">Early warnings for the places you care about. This is information only and cannot guarantee your safety. In an emergency call <b>112</b>.</p>
+<div id="msg" role="status"></div>
+
+<section id="community" hidden></section>
+
+<section id="signin" hidden>
+<h2>Sign in with your Net365 account</h2>
+<form id="loginForm"><label>Email<input name="email" type="email" required autocomplete="username"></label>
+<label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+<button class="main">Sign in</button></form>
+</section>
+
+<div id="app" hidden>
+<section><h2>Your places</h2><div id="places"></div>
+<form id="placeForm"><label>Name it<input name="label" placeholder="Home, Mum's village, Warehouse" maxlength="40"></label>
+<label>State<select name="state" id="stateSel"></select></label>
+<label>Town or LGA (optional)<input name="lga" maxlength="60"></label><button>Add place</button></form></section>
+
+<section><h2>Your alerts</h2>
+<form id="prefs"><div id="cats"></div><p class="dim">How to reach you</p><div id="chans"></div>
+<label class="check"><input type="checkbox" name="briefing"> Morning summary when there is something to tell</label>
+<label class="check"><input type="checkbox" name="consent" required> I agree to receive SafeSignal messages on the channels I ticked. I can switch them off at any time.</label>
+<p><button class="main">Save</button> <button type="button" id="off">Turn all alerts off</button></p><p class="dim" id="state"></p></form></section>
+
+<section><h2>Recent alerts near your places</h2><div id="feed"></div></section>
+
+<section><h2>Report something</h2><p class="dim">Kept private and checked by our team before anyone is told. Do not name suspects.</p>
+<form id="reportForm"><label>Type<select name="category" id="catSel"></select></label><label>State<select name="state" id="stateSel2"></select></label>
+<label>Town or LGA<input name="lga" maxlength="60"></label><label>What did you see?<textarea name="text" rows="3" maxlength="500" required></textarea></label><button>Send report</button></form></section>
+
+<section id="plans" hidden></section>
+</div>
+</main>
+<script>
+(function () {
+  'use strict';
+  var opt, $ = function (id) { return document.getElementById(id); };
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function say(t, bad) { var m = $('msg'); m.textContent = t; m.style.display = t ? 'block' : 'none'; m.style.color = bad ? 'var(--bad)' : 'var(--good)'; }
+  async function api(path, payload) {
+    var o = { credentials: 'same-origin', headers: { 'X-Requested-With': 'safesignal' } };
+    if (payload !== undefined) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(payload); }
+    var r = await fetch(path, o), d = await r.json().catch(function () { return {}; });
+    if (!d.success) { var e = new Error(d.error || 'Something went wrong.'); e.status = r.status; throw e; }
+    return d;
+  }
+  function values(f) { var v = {}; [].forEach.call(f.elements, function (x) { if (x.name && x.type !== 'checkbox') v[x.name] = x.value; }); return v; }
+  function items(list) {
+    return list.map(function (i) {
+      return '<div class="item"><b>' + esc(i.severity_label) + ': ' + esc(i.title) + '</b>' + (i.status === 'resolved' || i.status === 'withdrawn' ? ' <span class="dim">(' + esc(i.status) + ')</span>' : '') +
+        '<div>' + esc(i.summary) + '</div><div class="dim">' + esc(i.states.join(', ')) + ' · ' + esc(i.certainty_label) + ' · ' + esc(i.updated_at) + ' UTC</div></div>';
+    }).join('') || '<p class="dim">Nothing to show.</p>';
+  }
+  async function load() {
+    var me;
+    try { me = await api('/api/signal/me'); } catch (e) { if (e.status === 401) { $('signin').hidden = false; $('app').hidden = true; return; } throw e; }
+    $('signin').hidden = true; $('app').hidden = false;
+    var p = me.profile || { categories: ['weather'], channels: me.linked.filter(function (c) { return c !== 'sms'; }), active: false };
+    $('places').innerHTML = me.locations.map(function (l) { return '<div class="item">' + esc((l.label ? l.label + ': ' : '') + (l.lga ? l.lga + ', ' : '') + l.state) + ' <button data-del="' + l.id + '">Remove</button></div>'; }).join('') || '<p class="dim">Add at least one place to receive alerts.</p>';
+    $('cats').innerHTML = opt.categories.map(function (c) { return '<label class="check"><input type="checkbox" name="cat" value="' + esc(c.code) + '"' + (p.categories.indexOf(c.code) >= 0 ? ' checked' : '') + '> ' + esc(c.name) + '</label>'; }).join('');
+    var names = { telegram: 'Telegram', whatsapp: 'WhatsApp', email: 'Email', sms: 'SMS for high alerts', voice: 'Phone call for critical alerts' };
+    $('chans').innerHTML = Object.keys(names).filter(function (c) { return (c !== 'sms' || opt.sms) && (c !== 'voice' || opt.voice); }).map(function (c) {
+      var ok = me.linked.indexOf(c === 'voice' ? 'sms' : c) >= 0;
+      return '<label class="check"><input type="checkbox" name="chan" value="' + c + '"' + (ok && p.channels.indexOf(c) >= 0 ? ' checked' : '') + (ok ? '' : ' disabled') + '> ' + names[c] + (ok ? '' : ' <span class="dim">(link or verify it in your account first)</span>') + '</label>';
+    }).join('');
+    $('prefs').elements.briefing.checked = !!p.briefing;
+    $('state').textContent = p.active && me.profile.categories.length ? 'Alerts are on.' : 'Alerts are off until you save.';
+    $('feed').innerHTML = items((await api('/api/signal/feed')).incidents);
+    if (opt.billing) {
+      $('plans').hidden = false;
+      $('plans').innerHTML = '<h2>Plans</h2><p class="dim">Paid from your Net365 wallet for 30 days. No automatic renewal. Serious warnings reach free users too.</p>' + opt.plans.map(function (x) {
+        return '<div class="item"><b>' + esc(x.name) + '</b> ₦' + Number(x.price).toLocaleString() + '<div class="dim">' + x.locations + ' place(s), ' + x.sms + ' SMS, ' + x.voice + ' calls a month' + (me.plan === x.code ? ' · your plan' : '') + '</div>' + (x.price > 0 ? '<button data-plan="' + esc(x.code) + '" data-price="' + x.price + '">Choose</button>' : '') + '</div>';
+      }).join('');
+    }
+  }
+  function run(fn) { fn().catch(function (e) { say(e.message, true); }); }
+  $('loginForm').addEventListener('submit', function (ev) { ev.preventDefault(); run(async function () { await api('/api/auth/login', values(ev.target)); say(''); await load(); }); });
+  $('placeForm').addEventListener('submit', function (ev) { ev.preventDefault(); run(async function () { await api('/api/signal/locations', values(ev.target)); ev.target.reset(); say('Place added.'); await load(); }); });
+  $('reportForm').addEventListener('submit', function (ev) { ev.preventDefault(); run(async function () { var r = await api('/api/signal/report', values(ev.target)); ev.target.elements.text.value = ''; say(r.message); }); });
+  $('prefs').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var f = ev.target, pick = function (n) { return [].map.call(f.querySelectorAll('input[name=' + n + ']:checked'), function (x) { return x.value; }); };
+    run(async function () { await api('/api/signal/me', { consent: f.elements.consent.checked, categories: pick('cat'), channels: pick('chan'), briefing: f.elements.briefing.checked }); say('Saved. Alerts are on.'); await load(); });
+  });
+  $('off').addEventListener('click', function () { run(async function () { await api('/api/signal/me', { active: false }); say('All SafeSignal alerts are off.'); await load(); }); });
+  document.addEventListener('click', function (ev) {
+    var del = ev.target.getAttribute('data-del'), plan = ev.target.getAttribute('data-plan');
+    if (del) run(async function () { await api('/api/signal/locations/' + del + '/delete', {}); await load(); });
+    if (plan && window.confirm('Pay ₦' + ev.target.getAttribute('data-price') + ' from your wallet for 30 days?'))
+      run(async function () { var r = await api('/api/signal/subscribe', { plan: plan, request_id: Date.now() + '-' + Math.random().toString(36).slice(2, 10) }); say(r.message); await load(); });
+  });
+  run(async function () {
+    opt = await api('/api/signal/options');
+    var states = opt.states.map(function (s) { return '<option>' + esc(s) + '</option>'; }).join('');
+    $('stateSel').innerHTML = states; $('stateSel2').innerHTML = states;
+    $('catSel').innerHTML = opt.categories.map(function (c) { return '<option value="' + esc(c.code) + '">' + esc(c.name) + '</option>'; }).join('');
+    var z = new URLSearchParams(location.search).get('community');
+    if (z) {
+      var d = await api('/api/signal/zone/' + encodeURIComponent(z));
+      $('community').hidden = false;
+      $('community').innerHTML = '<h2>' + esc(d.zone.name) + '</h2><p>' + esc(d.zone.notice) + '</p>' + (d.zone.contacts ? '<p class="dim">Emergency contacts: ' + esc(d.zone.contacts) + '</p>' : '') + items(d.incidents);
+    }
+    await load();
+  });
+})();
+</script>
+</body>
+</html>
