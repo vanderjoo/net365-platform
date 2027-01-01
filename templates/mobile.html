@@ -2759,8 +2759,39 @@ function renderReceipt(tx){
     const val=document.createElement('span'); val.className='v'; val.textContent=String(v ?? 'Not provided');
     row.append(key,val); rows.appendChild(row);
   });
+  nxRepeatButton(tx);
   backdrop.classList.add('show');
   document.body.style.overflow='hidden';
+}
+
+/* Repeat a past purchase. Nothing is charged until the customer presses Pay. */
+function nxRepeatButton(tx){
+  document.getElementById('nxRepeatBtn')?.remove();
+  const type = String(tx.tx_type || '').toLowerCase(), ref = tx.reference || tx.id;
+  if (!ref || !['topup','airtime','data','electricity','tv','education','utility'].includes(type)) return;
+  const b = document.createElement('button');
+  b.id = 'nxRepeatBtn'; b.type = 'button'; b.className = 'btn-hero inline';
+  b.style.margin = '14px 0 0'; b.textContent = 'Repeat this payment';
+  b.onclick = () => nxRepeat(ref, b);
+  document.getElementById('receiptRows').after(b);
+}
+async function nxRepeat(ref, b){
+  b.disabled = true;
+  try{
+    const res = await fetch(`${API_BASE}/user/transaction/${encodeURIComponent(ref)}/repeat`, {credentials:'include'});
+    const d = await res.json().catch(()=>({}));
+    if (!res.ok || !d.success){ toast(d.error || 'This payment cannot be repeated.', 'warning'); return; }
+    const x = d.repeat;
+    if (x.kind !== 'topup'){ window.location.href = '/utilities?repeat=' + encodeURIComponent(ref); return; }
+    closeReceipt(); showView('recharge');
+    const cc = String(x.country_code || 'NG').toUpperCase(), sel = document.getElementById('countryOverrideSelect');
+    if (sel && [...sel.options].some(o => o.value === cc)){ sel.value = cc; setManualCountry(cc); }
+    const phone = document.getElementById('phoneInput'), amt = document.getElementById('amountInput');
+    phone.value = x.phone; onPhoneInput();
+    amt.value = x.amount; onAmountInput();
+    toast('Check the number and amount, then press Pay.', 'info');
+  }catch(e){ toast('Could not load this payment.', 'error'); }
+  finally{ b.disabled = false; }
 }
 
 function closeReceipt(){
