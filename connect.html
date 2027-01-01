@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Net365 Connect</title>
+<style>
+:root{--bg:#f6f4f2;--card:#fff;--ink:#191412;--dim:#6b605b;--line:#e8e1dc;--brand:#dc2626;--brand2:#f97316;--soft:#fdeee7;--ok:#15803d;--okbg:#e7f6ec;--shadow:0 10px 30px rgba(60,30,15,.08)}
+@media (prefers-color-scheme:dark){:root{--bg:#100d0c;--card:#1b1716;--ink:#f5efec;--dim:#a99e98;--line:#302926;--soft:#33201a;--ok:#5fd38a;--okbg:#14301f;--shadow:none}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:16px 16px 60px}
+header{background:linear-gradient(135deg,#b91c1c,#ea580c 70%,#f59e0b);color:#fff;border-radius:24px;padding:26px 22px;margin-bottom:16px;position:relative;overflow:hidden}
+header svg{position:absolute;right:-20px;top:-10px;opacity:.25;width:210px}
+header .top{display:flex;justify-content:space-between;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+header a{color:#fff}
+h1{font-size:clamp(27px,7vw,40px);line-height:1.1;margin:18px 0 8px;letter-spacing:-.02em;max-width:14ch}
+header p{margin:0;max-width:38ch;opacity:.95}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;margin-bottom:14px;box-shadow:var(--shadow)}
+h2{font-size:19px;margin:0 0 4px;letter-spacing:-.01em}.dim{color:var(--dim);font-size:14px;margin:4px 0 10px}
+label{display:block;font-size:13px;font-weight:600;color:var(--dim);margin-top:12px;min-width:0}
+input,select,textarea,button{font:inherit;color:var(--ink)}
+input:not([type=checkbox]):not([type=radio]),select,textarea{width:100%;margin-top:4px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+:focus-visible{outline:3px solid var(--brand2);outline-offset:2px}
+.btn{display:inline-block;padding:12px 18px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-weight:700;cursor:pointer;text-decoration:none;color:var(--ink)}
+.btn.main{background:linear-gradient(135deg,var(--brand),var(--brand2));border:0;color:#fff}
+.btn.small{padding:6px 12px;font-size:13px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:0 12px}
+.seg{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.seg label{margin:0}.seg input{position:absolute;opacity:0}
+.seg span{display:block;padding:10px 16px;border:1px solid var(--line);border-radius:999px;cursor:pointer;color:var(--ink);font-size:14px}
+.seg input:checked+span{background:var(--soft);border-color:var(--brand);font-weight:700}
+.seg input:focus-visible+span{outline:3px solid var(--brand2)}
+.seg input:disabled+span{opacity:.45;cursor:not-allowed}
+.check{display:flex;gap:10px;align-items:flex-start;color:var(--ink);font-weight:400;font-size:14px}.check input{margin-top:4px}
+.chip{display:inline-block;background:var(--soft);border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;margin:0 6px 6px 0}
+.chip.ok{background:var(--okbg);color:var(--ok)}
+.match{display:grid;grid-template-columns:62px 1fr;gap:14px;border-top:1px solid var(--line);padding:16px 0}
+.match:first-of-type{border-top:0}
+.ring{width:62px;height:62px;border-radius:50%;background:conic-gradient(var(--brand2) calc(var(--p)*1%),var(--line) 0);display:grid;place-items:center;font-weight:800}
+.ring i{font-style:normal;width:48px;height:48px;border-radius:50%;background:var(--card);display:grid;place-items:center}
+.match>div:last-child{min-width:0;overflow-wrap:anywhere}
+.item{display:flex;justify-content:space-between;gap:10px;align-items:center;border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+#msg{position:sticky;top:8px;z-index:5;background:var(--card);border:2px solid currentColor;border-radius:14px;padding:12px;margin-bottom:12px;display:none;font-weight:600}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<svg viewBox="0 0 200 200" fill="none" stroke="#fff" stroke-width="2" aria-hidden="true"><circle cx="40" cy="60" r="12"/><circle cx="140" cy="40" r="18"/><circle cx="100" cy="130" r="14"/><circle cx="175" cy="120" r="9"/><path d="M52 58l70-14M48 70l44 50M132 56l-26 60M154 53l18 58M114 130l52-8"/></svg>
+<div class="top"><span>Net365 Connect</span><a href="/">Home</a></div>
+<h1 id="h1">Find your next customer or supplier</h1>
+<p id="sub">Say what you sell and what you need. Net365 introduces you. Contacts are shared only when you both say yes.</p>
+</header>
+<div id="msg" role="status"></div>
+
+<section class="card" id="public" hidden></section>
+
+<section class="card" id="signin" hidden>
+<h2>Sign in to join</h2><p class="dim">Use your Net365 account. New here? <a href="/">Create an account</a>, then come back.</p>
+<form id="loginForm"><label>Email<input name="email" type="email" required autocomplete="username"></label>
+<label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+<div class="row"><button class="btn main">Sign in</button></div></form>
+</section>
+
+<div id="app" hidden>
+<section class="card" id="matchCard"><h2>Your matches</h2><div id="matches"></div></section>
+
+<section class="card" id="listCard"><h2>What you sell and need</h2><div id="items"></div>
+<form id="itemForm">
+<div class="seg" role="radiogroup" aria-label="Sell or need"><label><input type="radio" name="side" value="sell" checked><span>I sell</span></label><label><input type="radio" name="side" value="need"><span>I need</span></label></div>
+<label>Product or service<select name="trade_id" id="trade" required></select></label>
+<label>Short description<input name="note" maxlength="200" placeholder="e.g. School uniforms, all sizes"></label>
+<div class="two" data-for="need"><label>Quantity<input name="qty" type="number" min="1" inputmode="numeric"></label><label>Budget per unit (₦, optional)<input name="price" data-n="need" type="number" min="1"></label></div>
+<div class="two" data-for="sell"><label>Smallest order<input name="min_qty" type="number" min="1"></label><label>Largest order<input name="max_qty" type="number" min="1"></label><label>Price from, per unit (₦, optional)<input name="price" data-n="sell" type="number" min="1"></label></div>
+<label class="check" data-for="sell"><input type="checkbox" name="nationwide"> I can deliver anywhere in Nigeria</label>
+<div class="row"><button class="btn main">Add and find matches</button></div></form>
+<form id="suggestForm" class="row"><input name="text" maxlength="60" placeholder="Not listed? Suggest it" aria-label="Suggest a product or service" style="flex:1;min-width:180px"><button class="btn small">Suggest</button></form>
+</section>
+
+<section class="card" id="demandCard" hidden><h2>Wanted near you</h2><p class="dim">Open requests in your state. If you supply one, add it under "I sell".</p><div id="demand"></div></section>
+
+<section class="card" id="profileCard"><h2 id="profileTitle">Create your profile</h2><p class="dim" id="profileNote">About a minute.</p>
+<form id="profile">
+<div class="seg" role="radiogroup" aria-label="Who are you"><label><input type="radio" name="kind" value="individual"><span>Individual</span></label><label><input type="radio" name="kind" value="sme" checked><span>Small business</span></label><label><input type="radio" name="kind" value="corporate"><span>Company</span></label></div>
+<div class="two"><label>Name or business name<input name="name" required maxlength="80"></label><label>Phone your matches can call<input name="phone" type="tel" required></label>
+<label>State<select name="state" id="state" required></select></label><label>Town or area<input name="town" maxlength="60"></label></div>
+<input type="hidden" name="lat"><input type="hidden" name="lng">
+<div class="row"><button type="button" class="btn small" id="locate">Use my location for closer matches</button><span class="dim" id="located"></span></div>
+<label>About you (optional)<textarea name="about" rows="2" maxlength="300"></textarea></label>
+<label>Tell me about matches by</label><div class="seg" id="chans"></div><p class="dim" id="chanNote"></p>
+<label class="check"><input type="checkbox" name="share_email"> Also share my email with people I connect with</label>
+<label class="check"><input type="checkbox" name="public_page"> Give me a public page I can share (never shows my phone or email)</label>
+<label class="check"><input type="checkbox" name="consent" required> I agree to receive introductions, and that my phone number is shared only with people I say yes to.</label>
+<div class="row"><button class="btn main">Save profile</button><button type="button" class="btn" id="pause" hidden>Pause my profile</button></div>
+<div class="row" id="share" hidden></div></form></section>
+</div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var opt, state, $ = function (id) { return document.getElementById(id); };
+  var slug = (location.pathname.match(/\/connect\/b\/([a-z0-9-]+)/) || [])[1];
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function say(t, bad) { var m = $('msg'); m.textContent = t; m.style.display = t ? 'block' : 'none'; m.style.color = bad ? 'var(--brand)' : 'var(--ok)'; }
+  async function api(path, payload) {
+    var o = { credentials: 'same-origin', headers: { 'X-Requested-With': 'connect' } };
+    if (payload !== undefined) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(payload); }
+    var r = await fetch(path, o), d = await r.json().catch(function () { return {}; });
+    if (!d.success) { var e = new Error(d.error || 'Something went wrong.'); e.status = r.status; throw e; }
+    return d;
+  }
+  function run(fn) { fn().catch(function (e) { say(e.message, true); }); }
+  function values(f) { var v = {}; [].forEach.call(f.elements, function (x) { if (!x.name || x.disabled) return; if (x.type === 'radio') { if (x.checked) v[x.name] = x.value; } else if (x.type === 'checkbox') v[x.name] = x.checked; else v[x.name] = x.value; }); return v; }
+  var KIND = { individual: 'Individual', sme: 'Small business', corporate: 'Company' };
+
+  function matchCard(n) {
+    var t = n.them, where = [t.town, t.state].filter(Boolean).join(', ');
+    var head = n.status === 'connected' && t.name ? t.name : (n.you_are === 'seller' ? 'Someone needs ' : 'A supplier of ') + n.trade.toLowerCase();
+    var action = '';
+    if (n.status === 'proposed' && !n.your_answer) action = '<div class="row"><button class="btn main" data-id="' + n.id + '" data-answer="yes">Yes, connect us</button><button class="btn" data-id="' + n.id + '" data-answer="no">No thanks</button></div>';
+    else if (n.status === 'proposed') action = '<p class="dim">You said yes. Waiting for them.</p>';
+    else if (n.status === 'declined') action = '<p class="dim">Not connected.</p>';
+    else if (n.status === 'connected' && t.phone) {
+      var wa = t.phone.replace(/\D/g, '').replace(/^0/, '234');
+      action = '<p><b>' + esc(t.phone) + '</b> ' + (t.phone_checked ? '<span class="chip ok">Number verified</span>' : '<span class="dim">(not verified)</span>') + (t.email ? '<br>' + esc(t.email) : '') + '</p><div class="row"><a class="btn main" href="tel:' + esc(t.phone) + '">Call</a><a class="btn" href="https://wa.me/' + esc(wa) + '" target="_blank" rel="noopener">WhatsApp</a></div>' +
+        '<p class="dim">' + (n.your_deal ? 'You told us: ' + { yes: 'we made a deal', talking: 'still talking', no: 'no deal' }[n.your_deal] : 'How did it go?') + '</p><div class="row">' + [['yes', 'We made a deal'], ['talking', 'Still talking'], ['no', 'No deal']].map(function (x) { return '<button class="btn small" data-id="' + n.id + '" data-deal="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
+    }
+    return '<div class="match"><div class="ring" style="--p:' + n.score + '" title="Match strength out of 100"><i>' + n.score + '</i></div><div><b>' + esc(head) + '</b><div class="dim">' + esc(KIND[t.kind] + ' · ' + where) + (n.qty ? ' · quantity ' + esc(n.qty) : '') + (n.price ? ' · ₦' + Number(n.price).toLocaleString() : '') + '</div>' +
+      (t.verified ? '<span class="chip ok">Verified by Net365</span>' : '<span class="chip">Not yet verified</span>') + n.reasons.map(function (r) { return '<span class="chip">' + esc(r) + '</span>'; }).join('') +
+      (n.they_say ? '<div>"' + esc(n.they_say) + '"</div>' : '') + action + '<div><button class="btn small" data-report="' + n.id + '" style="margin-top:8px;border:0;background:none;padding:0;color:var(--dim);text-decoration:underline">Report a problem</button></div></div></div>';
+  }
+
+  function sides() {
+    var side = document.querySelector('input[name=side]:checked').value;
+    [].forEach.call(document.querySelectorAll('[data-for]'), function (x) { x.hidden = x.getAttribute('data-for') !== side; });
+    [].forEach.call(document.querySelectorAll('input[data-n]'), function (x) { x.disabled = x.getAttribute('data-n') !== side; });
+  }
+
+  async function load(fill) {
+    var me;
+    try { me = await api('/api/connect/me'); } catch (e) { if (e.status === 401) { $('signin').hidden = false; $('app').hidden = true; return; } throw e; }
+    state = me; $('signin').hidden = true; $('app').hidden = false;
+    var p = me.profile, f = $('profile');
+    ['matchCard', 'listCard'].forEach(function (id) { $(id).hidden = !p; });
+    if (fill !== false) {
+      var v = p || me.suggested || {}, chans = p ? p.channels : me.linked;
+      ['name', 'phone', 'state', 'town', 'about', 'lat', 'lng'].forEach(function (k) { if (v[k] != null && v[k] !== '') f.elements[k].value = v[k]; });
+      if (p) { f.querySelector('input[name=kind][value=' + p.kind + ']').checked = true; f.elements.share_email.checked = !!p.share_email; f.elements.public_page.checked = !!p.public_page; f.elements.consent.checked = true; }
+      $('chans').innerHTML = [['email', 'Email'], ['telegram', 'Telegram'], ['whatsapp', 'WhatsApp']].map(function (c) { var ok = me.linked.indexOf(c[0]) >= 0; return '<label><input type="checkbox" name="ch_' + c[0] + '"' + (ok && chans.indexOf(c[0]) >= 0 ? ' checked' : '') + (ok ? '' : ' disabled') + '><span>' + c[1] + '</span></label>'; }).join('');
+      $('chanNote').textContent = me.linked.length < 3 ? 'Greyed out: link that chat to your Net365 account first.' : '';
+      if (!p && me.suggested) $('profileNote').textContent = 'We filled in what we could from your "Around me" listing.';
+    }
+    $('profileTitle').textContent = p ? 'Your profile' : 'Create your profile';
+    if (p) $('profileNote').textContent = p.suspended ? 'Your profile is suspended. Contact support.' : !p.active ? 'Paused. Save your profile to start again.' : p.verified ? 'Verified by Net365.' : 'Not yet verified. You still get matches.';
+    $('pause').hidden = !(p && p.active);
+    $('share').hidden = !(p && p.public_page);
+    if (p && p.public_page) {
+      var url = location.origin + '/connect/b/' + p.slug;
+      $('share').innerHTML = '<a class="btn small" href="' + esc(url) + '">View my page</a><a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent('Find me on Net365 Connect: ' + url) + '">Share on WhatsApp</a>';
+    }
+    $('demandCard').hidden = !(p && me.demand.length);
+    if (!p) return;
+    $('matches').innerHTML = me.intros.map(matchCard).join('') || '<p class="dim">No matches yet. ' + (me.items.length ? 'We keep looking and will tell you when someone fits.' : 'Add what you sell or need below.') + '</p>';
+    $('items').innerHTML = me.items.map(function (i) { return '<div class="item"><div><span class="chip">' + (i.side === 'sell' ? 'I sell' : 'I need') + '</span><b>' + esc(i.trade) + '</b><div class="dim">' + esc(i.note || '') + '</div></div><button class="btn small" data-close="' + i.id + '">Remove</button></div>'; }).join('');
+    $('demand').innerHTML = me.demand.map(function (d) { return '<span class="chip">' + esc(d.trade) + ' · ' + d.n + '</span>'; }).join('');
+  }
+
+  $('loginForm').addEventListener('submit', function (ev) { ev.preventDefault(); run(async function () { await api('/api/auth/login', values(ev.target)); say(''); await load(); }); });
+  $('profile').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var v = values(ev.target);
+    v.channels = ['email', 'telegram', 'whatsapp'].filter(function (c) { return v['ch_' + c]; });
+    run(async function () { var first = !state.profile; await api('/api/connect/profile', v); say(first ? 'Welcome. Now add what you sell or need.' : 'Profile saved.'); await load(); if (first) $('listCard').scrollIntoView({ behavior: 'smooth' }); });
+  });
+  $('pause').addEventListener('click', function () { run(async function () { await api('/api/connect/profile', { active: false }); say('Your profile is paused. No new matches or messages.'); await load(); }); });
+  $('itemForm').addEventListener('change', sides);
+  $('itemForm').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var f = ev.target, v = values(f);
+    run(async function () { var r = await api('/api/connect/items', v); ['note', 'qty', 'min_qty', 'max_qty'].forEach(function (k) { f.elements[k].value = ''; }); [].forEach.call(f.querySelectorAll('[name=price]'), function (x) { x.value = ''; }); say(r.new_matches ? r.new_matches + ' new match(es). See the top of the page.' : 'Added. No one fits yet; we will tell you when someone does.'); await load(false); });
+  });
+  $('suggestForm').addEventListener('submit', function (ev) { ev.preventDefault(); run(async function () { await api('/api/connect/suggest', values(ev.target)); ev.target.reset(); say('Thank you. We will review it.'); }); });
+  $('locate').addEventListener('click', function () {
+    if (!navigator.geolocation) return say('Your browser cannot share a location.', true);
+    navigator.geolocation.getCurrentPosition(function (pos) { var f = $('profile'); f.elements.lat.value = pos.coords.latitude.toFixed(2); f.elements.lng.value = pos.coords.longitude.toFixed(2); $('located').textContent = 'Added (to about 1 km). Save your profile.'; }, function () { say('Location was not shared. Your town and state are enough.', true); });
+  });
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest('button'); if (!b) return;
+    var id = b.getAttribute('data-id'), a = b.getAttribute('data-answer'), deal = b.getAttribute('data-deal'), close = b.getAttribute('data-close'), rep = b.getAttribute('data-report');
+    if (a) run(async function () { var r = await api('/api/connect/intros/' + id, { answer: a }); say(r.intro.status === 'connected' ? 'You are connected. The contact is below.' : a === 'yes' ? 'Sent. We will tell you when they answer.' : 'No problem.'); await load(false); });
+    if (deal) run(async function () { await api('/api/connect/intros/' + id, { deal: deal }); say('Thank you.'); await load(false); });
+    if (close) run(async function () { await api('/api/connect/items/' + close + '/close', {}); await load(false); });
+    if (rep) { var why = window.prompt('What was wrong?'); if (why) run(async function () { await api('/api/connect/intros/' + rep + '/report', { text: why }); say('Reported. Our team will look at it.'); await load(false); }); }
+  });
+
+  run(async function () {
+    if (slug) {
+      var d = await api('/api/connect/public/' + slug), b = d.business;
+      $('h1').textContent = b.name; $('sub').textContent = [KIND[b.kind], b.town, b.state].filter(Boolean).join(' · ');
+      $('public').hidden = false;
+      $('public').innerHTML = (b.verified ? '<span class="chip ok">Verified by Net365</span>' : '<span class="chip">Not yet verified</span>') + '<p>' + esc(b.about) + '</p>' + d.items.map(function (i) { return '<div class="item"><div><span class="chip">' + (i.side === 'sell' ? 'Sells' : 'Needs') + '</span><b>' + esc(i.trade) + '</b><div class="dim">' + esc(i.note) + '</div></div></div>'; }).join('') + '<div class="row"><a class="btn main" href="/connect">Join Net365 Connect</a></div>';
+      return;
+    }
+    opt = await api('/api/connect/options');
+    $('state').innerHTML = '<option value="">Choose</option>' + opt.states.map(function (s) { return '<option>' + esc(s) + '</option>'; }).join('');
+    var groups = {}; opt.trades.forEach(function (t) { (groups[t.sector] = groups[t.sector] || []).push(t); });
+    $('trade').innerHTML = '<option value="">Choose</option>' + Object.keys(groups).map(function (g) { return '<optgroup label="' + esc(g) + '">' + groups[g].map(function (t) { return '<option value="' + t.id + '">' + esc(t.name) + '</option>'; }).join('') + '</optgroup>'; }).join('');
+    sides();
+    await load();
+  });
+})();
+</script>
+</body>
+</html>
