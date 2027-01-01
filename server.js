@@ -46,13 +46,25 @@ const GRAPH_BASE = env('WHATSAPP_GRAPH_BASE', 'https://graph.facebook.com');
 const NET365_API_URL = env('NET365_API_URL', 'http://127.0.0.1:3000').replace(/\/+$/, '');
 const NET365_PUBLIC_URL = env('NET365_PUBLIC_URL', NET365_API_URL).replace(/\/+$/, '');
 
+// One editable order card on Telegram (change amount, network or number in the same message, then pay). Off unless TG_ORDER_CARD=true.
+const TG_ORDER_CARD = /^(1|true|yes|on)$/i.test(env('TG_ORDER_CARD', 'false'));
 const AIRTIME_MIN = Number(env('AIRTIME_MIN', 50));
 const AIRTIME_MAX = Number(env('AIRTIME_MAX', 50000));
 // Must match the Flask app's fee rule (FEE_PERCENT / FEE_MIN_NGN). The server rejects a payment whose fee
 // is lower than its own calculation, so keep these two values identical on both sides.
 const FEE_PERCENT = Number(env('FEE_PERCENT', 2.5));
 const FEE_MIN_NGN = Number(env('FEE_MIN_NGN', 0));
-const feeFor = (amount) => Math.max(Math.round(amount * FEE_PERCENT) / 100, FEE_MIN_NGN);
+// WhatsApp only: Meta bills every message Net365 sends there (Telegram is free), so a flat WhatsApp fee can be added.
+// WA_FEE_FLAT_NGN=0 (default) changes nothing. WA_FEE_WAIVE_ABOVE_NGN waives it on big tickets whose margin already covers
+// the messages (0 = never waive). MUST equal the same two values on the Flask side or the server refuses the payment.
+const WA_FEE_FLAT_NGN = Number(env('WA_FEE_FLAT_NGN', 0));
+const WA_FEE_WAIVE_ABOVE_NGN = Number(env('WA_FEE_WAIVE_ABOVE_NGN', 0));
+const waSurcharge = (amount, wa) => {
+  if (!wa || isTg(wa) || !(WA_FEE_FLAT_NGN > 0)) return 0;
+  if (WA_FEE_WAIVE_ABOVE_NGN > 0 && Number(amount) >= WA_FEE_WAIVE_ABOVE_NGN) return 0;
+  return WA_FEE_FLAT_NGN;
+};
+const feeFor = (amount, wa) => Math.round((Math.max(Math.round(amount * FEE_PERCENT) / 100, FEE_MIN_NGN) + waSurcharge(amount, wa)) * 100) / 100;
 const FUND_MIN = Number(env('FUND_MIN', 100));
 // WALLET_ENABLED=false -> no wallet balance / funding / wallet payments; every purchase is paid
 // per transaction by card or bank transfer through the payment provider. Required until Net365
@@ -135,6 +147,58 @@ async function bot(path, body) {
     return { status: 503, data: { success: false, error: 'service_unavailable' } };
   }
 }
+// ---------------------------------------------------------------------------
+// BOT VISITOR TRACKING (Telegram + WhatsApp). Queued and sent in the background so a slow or sleeping API never
+// delays a chat. Only profile details and an activity category are sent: never message text, PINs or card data.
+// ---------------------------------------------------------------------------
+const visitQueue = [];
+let visitSending = false;
+function queueVisit(wa, event, extra = {}) {
+  try {
+    const tg = isTg(wa);
+    visitQueue.push({ platform: tg ? 'telegram' : 'whatsapp', user_id: tg ? tgId(wa) : String(wa), event, at: Date.now(), event_id: crypto.randomUUID(), ...extra });
+    if (visitQueue.length > 5000) visitQueue.shift();
+  } catch (e) { log('visitor tracking skipped', e.message); }
+}
+async function flushVisits() {
+  if (visitSending || !visitQueue.length) return;
+  visitSending = true;
+  const batch = visitQueue.splice(0, 50);
+  try {
+    const r = await bot('/api/whatsapp/visitors/track', { events: batch });
+    if (r.status !== 200) {
+      if (r.status !== 400) visitQueue.unshift(...batch); // keep for the next try (event_id prevents double counting)
+      log('visitor tracking not saved, status', r.status);
+      await new Promise((done) => setTimeout(done, 30000));
+    }
+  } catch (e) { visitQueue.unshift(...batch); log('visitor tracking failed', e.message); }
+  finally { visitSending = false; }
+}
+setInterval(flushVisits, 3000).unref();
+
+const VISIT_TOPICS = [
+  ['support', /support|help|complain|report|voice/],
+  ['offers', /offer|promo|^cmpt_|^mm_/],
+  ['data', /\bdata\b|^data/],
+  ['electricity', /electric|\blight\b|meter/],
+  ['cable_tv', /cable|dstv|gotv|startimes|^tv/],
+  ['bills', /bill|utilit/],
+  ['airtime_abroad', /abroad|international|^intl/],
+  ['airtime', /airtime|recharge|top ?up|^air/],
+  ['gift_cards', /gift/],
+  ['link_account', /^link/],
+  ['started_bot', /^start/],
+  ['menu', /^menu/],
+];
+/** Turns an incoming message into a category. The words the person typed are not kept. */
+function visitActivity(msg) {
+  if (msg.kind === 'contact') return 'shared_contact';
+  if (msg.kind === 'location') return 'shared_location';
+  const value = String((msg.kind === 'reply' ? msg.id : msg.text) || '').trim().toLowerCase();
+  const hit = VISIT_TOPICS.find(([, rx]) => rx.test(value));
+  return hit ? hit[0] : msg.kind === 'reply' ? 'button' : 'message';
+}
+
 async function net365Get(path, params = {}) {
   await ensureAwake();
   try {
@@ -171,6 +235,8 @@ async function revoke(token) {
 // '999' + their numeric Telegram id. 999 is not an assigned country calling code, so the two can never
 // collide, and the Flask API (which only wants 8-15 digits) needs no changes.
 // ---------------------------------------------------------------------------
+// Gift cards are off by default (payment partners such as Monnify do not support them). Set GIFTCARDS_ENABLED=true to bring them back.
+const GIFTCARDS_ON = /^(1|true|yes|on)$/i.test(String(process.env.GIFTCARDS_ENABLED || ''));
 const isTg = (id) => /^999\d{1,12}$/.test(String(id));
 const tgId = (wa) => String(wa).slice(3);
 const waFromTg = (chatId) => '999' + String(chatId);
@@ -226,8 +292,21 @@ function tgHtmlInline(text) {
   }).join('');
 }
 
+// ---------------------------------------------------------------------------
+// MULTI-BOT (agent network). One process serves Net365's own bot plus every active agent bot.
+// The bot a message arrived on travels with it (AsyncLocalStorage), so every reply goes out with that bot's token.
+// ---------------------------------------------------------------------------
+const { AsyncLocalStorage } = require('async_hooks');
+const tgCtx = new AsyncLocalStorage();
+const chatBot = new Map();   // telegram chat id -> { token, username, agentCode }: lets background pushes use the bot the customer actually talks to
+function tgToken(chatId) {
+  const st = tgCtx.getStore();
+  if (st && st.token) return st.token;
+  const b = chatId !== undefined && chatId !== null ? chatBot.get(String(chatId)) : null;
+  return b ? b.token : TELEGRAM_BOT_TOKEN;
+}
 async function tgCall(method, payload, timeout = 15000) {
-  const r = await axios.post(`${TELEGRAM_API_BASE}/bot${TELEGRAM_BOT_TOKEN}/${method}`, payload || {}, { timeout, validateStatus: () => true });
+  const r = await axios.post(`${TELEGRAM_API_BASE}/bot${tgToken(payload && payload.chat_id)}/${method}`, payload || {}, { timeout, validateStatus: () => true });
   if (!r.data || !r.data.ok) {
     const err = new Error((r.data && r.data.description) || `HTTP ${r.status}`);
     err.status = r.status; throw err;
@@ -256,12 +335,97 @@ async function tgSend(to, text, keyboard) {
  *  and a rejected message used to vanish silently. So: try the button, and if the link is too long or the
  *  send fails, send the same link as plain text instead. */
 async function sendPayLink(wa, text, url) {
+  queueVisit(wa, 'payment_initiated');
+  // Pay methods: a Net365 bank-transfer page means a one-time account number, so show it right here in the chat.
+  try { if (await sendTransferCard(wa, text, url)) return; } catch (e) { log('⚠️ transfer card failed, sending the link', e.message); }
   if (isTg(wa) && publicHttps(url) && url.length <= 1900) {
     const ok = await tgSend(wa, text, [[{ text: T(wa, 'ui.paynow'), url }]]);
     if (ok) return;
     log('⚠️ pay button rejected, sending the link as text', mask(tgId(wa)), `len=${url.length}`);
   }
   return sendText(wa, `${text}\n\n👉 Tap to pay:\n${url}`);
+}
+
+
+// ---------------------------------------------------------------------------
+// PAY METHODS (bank transfer / USSD / Pay with bank / Google Pay). Off until the admin switches them on in Admin > Pay methods.
+// The customer picks once per payment; the choice rides along as pay_channel. Bank transfer shows the one-time account in the chat.
+// ---------------------------------------------------------------------------
+const PAYCH_ON = !/^(0|false|no|off)$/i.test(String(process.env.PAY_METHODS || ''));
+let payChCache = { at: 0, d: null };
+async function payChOptions() {
+  if (!PAYCH_ON) return null;
+  if (payChCache.d && Date.now() - payChCache.at < 60 * 1000) return payChCache.d;
+  try {
+    const r = await net365Get('/api/pay/options');
+    payChCache = { at: Date.now(), d: r.status === 200 && r.data && r.data.enabled && (r.data.methods || []).length ? r.data : { enabled: false } };
+  } catch (_) { payChCache = { at: Date.now(), d: { enabled: false } }; }
+  return payChCache.d;
+}
+const payChosen = new Map();   // wa -> { ch, at }  (one payment's choice; consumed when used)
+const payRetry = new Map();    // wa -> { retry, at, methods }
+/** Returns the channel to use ('' = nothing to ask), or null after it has asked (the tap re-runs `retry`). */
+async function payChannelFor(wa, retry) {
+  const hit = payChosen.get(wa);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) { payChosen.delete(wa); return hit.ch; }
+  const o = await payChOptions();
+  if (!o || !o.enabled) return '';
+  const ms = o.methods;
+  if (ms.length === 1) return ms[0].key === 'card' ? '' : ms[0].key;
+  payRetry.set(wa, { retry, at: Date.now() });
+  const head = `💳 *How would you like to pay?*\n\nYou pay for this order only. Nothing is stored.\n🔒 ${o.trust || 'Net365 never sees your card number.'}`;
+  if (isTg(wa)) {
+    const rows = ms.map((m) => [{ text: `${m.icon} ${m.label}${m.recommended ? ' · easiest' : ''}`, callback_data: `PCH:${m.key}` }]);
+    if (o.show_all) rows.push([{ text: 'See every option', callback_data: 'PCH:all' }]);
+    rows.push([{ text: T(wa, 'ui.cancel'), callback_data: 'PCH:cancel' }]);
+    await tgSend(wa, head, rows);
+  } else {
+    const rows = ms.map((m) => ({ id: `PCH:${m.key}`, title: Array.from(m.label).slice(0, 24).join(''), description: Array.from(m.sub).slice(0, 72).join('') }));
+    if (o.show_all) rows.push({ id: 'PCH:all', title: 'See every option', description: 'Open the full Paystack page' });
+    try {
+      await graph({ to: wa, type: 'interactive', interactive: { type: 'list', body: { text: beautify(head).slice(0, 1024) }, action: { button: 'Choose', sections: [{ title: 'Pay with', rows: rows.slice(0, 10) }] } } });
+    } catch (e) { await sendText(wa, `${head}\n\n${ms.map((m, i) => `${i + 1}. ${m.label}`).join('\n')}\n\nReply with the name (for example *transfer*), or *cancel*.`); }
+  }
+  return null;
+}
+async function payChTap(wa, msg) {
+  const id = String(msg.id || '').slice(4);
+  if (id.startsWith('paid:')) return transferCheck(wa, id.slice(5));
+  const pend = payRetry.get(wa); payRetry.delete(wa);
+  if (id === 'cancel') { reset(wa); await sendText(wa, 'Okay, nothing was charged. Reply *menu* any time.'); return true; }
+  if (!pend || Date.now() - pend.at > 15 * 60 * 1000) { await sendText(wa, 'That choice has expired. Please start the payment again.'); return true; }
+  payChosen.set(wa, { ch: id === 'all' ? '' : id, at: Date.now() });
+  await pend.retry();
+  return true;
+}
+const naira0 = (n) => '₦' + Number(n || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** If `url` is a Net365 bank-transfer page, show the account in the chat and return true. */
+async function sendTransferCard(wa, text, url) {
+  const m = /\/pay\/transfer\/([A-Za-z0-9_-]+)(?:\?|$)/.exec(String(url || ''));
+  if (!m) return false;
+  const ref = m[1];
+  const r = await net365Get(`/api/pay/transfer/${ref}`);
+  if (r.status !== 200 || !r.data || !r.data.success || !r.data.account_number) return false;
+  const d = r.data, mins = Math.max(1, Math.round((d.seconds_left || 0) / 60));
+  const body = `🏦 *Pay by bank transfer*\n\nSend exactly *${naira0(d.amount)}* to:\n\n*Bank:* ${d.bank}\n*Account number:* \`${d.account_number}\`\n*Account name:* ${d.account_name}\n\n⏱ This account is for this order only and works for about ${mins} minutes.\nI confirm it automatically and deliver, and I'll message you right here.\n\n🔒 Net365 never sees your card or bank login.`;
+  const pageUrl = d.page_url || url;
+  if (isTg(wa)) {
+    const kb = [[{ text: "✅ I've paid", callback_data: `PCH:paid:${ref}`.slice(0, 60) }]];
+    if (publicHttps(pageUrl)) kb.push([{ text: '🔗 Open payment page', url: pageUrl }]);
+    await tgSend(wa, body, kb);
+  } else {
+    await sendButtons(wa, body, [{ id: `PCH:paid:${ref}`.slice(0, 256), title: "I've paid" }]);
+    await sendText(wa, `Prefer a page with a timer and copy buttons?\n${pageUrl}`);
+  }
+  return true;
+}
+async function transferCheck(wa, ref) {
+  const r = await net365Get(`/api/pay/transfer/${ref}`);
+  if (r.status !== 200 || !r.data || !r.data.success) { await sendText(wa, 'I could not check that right now. I will message you here as soon as the payment is confirmed.'); return true; }
+  if (r.data.paid) await sendText(wa, '✅ *Payment received.* I am delivering it now and will confirm here in a moment.');
+  else if (r.data.expired) await sendText(wa, '⌛ That account has expired. Please do not pay it. Start the payment again and I will give you a new one.');
+  else await sendText(wa, 'Not received yet. Banks can take a minute. I will message you here the moment it arrives.');
+  return true;
 }
 
 const tgRows = (buttons, perRow = 3) => {
@@ -274,12 +438,27 @@ const tgButtons = (buttons) => buttons.map((b) => [{ text: b.title, callback_dat
 // ---------------------------------------------------------------------------
 // WHATSAPP SENDING
 // ---------------------------------------------------------------------------
+// Cost meter (in memory, resets on restart). GET /internal/wa-cost shows messages, purchases and cost per purchase.
+const WA_MSG_COST_NGN = Number(env('WA_MSG_COST_NGN', 14));        // about US$0.0101 at N1,340; check Meta's rate card
+const WA_CHAT_DAILY_ALERT = Number(env('WA_CHAT_DAILY_ALERT', 40)); // log a warning when one chat passes this many a day
+const waMeter = { day: '', msgs: 0, completions: 0, perChat: new Map() };
+function waMeterTick(to, kind) {
+  const day = new Date().toISOString().slice(0, 10);
+  if (waMeter.day !== day) { waMeter.day = day; waMeter.msgs = 0; waMeter.completions = 0; waMeter.perChat = new Map(); }
+  if (kind === 'completion') { waMeter.completions += 1; return; }
+  waMeter.msgs += 1;
+  const n = (waMeter.perChat.get(to) || 0) + 1;
+  waMeter.perChat.set(to, n);
+  if (n === WA_CHAT_DAILY_ALERT) log('⚠️ chat passed the daily WhatsApp message alert', mask(to), n);
+}
 async function graph(payload) {
   const url = `${GRAPH_BASE}/${GRAPH_VERSION}/${PHONE_NUMBER_ID}/messages`;
-  return axios.post(url, { messaging_product: 'whatsapp', recipient_type: 'individual', ...payload }, {
+  const r = await axios.post(url, { messaging_product: 'whatsapp', recipient_type: 'individual', ...payload }, {
     headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, 'Content-Type': 'application/json' },
     timeout: 15000,
   });
+  try { waMeterTick(payload.to); } catch (e) { /* the meter must never break a send */ }
+  return r;
 }
 
 async function sendText(to, body) {
@@ -288,6 +467,20 @@ async function sendText(to, body) {
     await graph({ to, type: 'text', text: { body: beautify(body).slice(0, 4000), preview_url: true } });
   } catch (e) {
     log('❌ send failed', mask(to), e.response?.data?.error?.message || e.message);
+  }
+}
+
+
+// Net365 Pages / Cards: command words the bot forwards to /api/bot/cmd, and a small "send a picture from a link" helper.
+const PAGES_CMD_RE = /^(bizcard|biz card|my biz card|business card|my business card|contacts|my contacts|bizcontacts|events|pages|join\s|eticket|my eticket|event ticket|my event ticket|pledge\s|shop\s|promo\s|rank\s|my pages|mypages|checkin\s|paid\s|stock\s)/;
+async function sendImageUrl(to, url, caption) {
+  const cap = String(caption || '').slice(0, 1000);
+  try {
+    if (isTg(to)) { await tgCall('sendPhoto', { chat_id: tgId(to), photo: url, caption: cap }); return; }
+    await graph({ to, type: 'image', image: { link: url, caption: cap } });
+  } catch (e) {
+    log('image send failed, sending text', mask(to), (e.response && e.response.data && e.response.data.error && e.response.data.error.message) || e.message);
+    await sendText(to, cap + '\n' + url);
   }
 }
 
@@ -330,84 +523,24 @@ const mkR = (lang = 'en') => {
     SAVED: row('SAVED', 'm.saved'), STATUS: row('STATUS', 'm.status'), BIZ: row('BIZ', 'm.biz'), LINK: row('LINK', 'm.link'),
     RECENT: row('RECENT', 'm.again'), OFFERS: row('OFFERS', 'm.offers'), INVITE: row('INVITE', 'm.invite'), INTL: row('INTL', 'm.intl'),
     LANG: row('LANG', 'm.lang'),
-    CONTACT: { id: 'CONTACT', title: '📱 My number & email', description: 'See, change or verify them' },
-    NAVSET: { id: 'NAVSET', title: '⚙️ Customize menu', description: 'Pin favourites, lock or auto-arrange' },
-    SUPPORT: { id: 'SUPPORT', title: 'Talk to support', description: 'Message our team right here' },
-    ASKNET: { id: 'ASKNET', title: 'Ask Net365', description: 'Quick answers about your spending' },
+    DATA: { id: 'DATA', title: '📶 Data', description: 'Data bundles for any network' },
+    ELEC: { id: 'UTILITY_ELECTRICITY', title: '💡 Electricity', description: 'Prepaid and postpaid meters' },
+    CABLE: { id: 'UTILITY_CABLE', title: '📺 Cable TV', description: 'DStv, GOtv, StarTimes' },
+    EDU: { id: 'EDU', title: '📚 Education', description: 'WAEC, NECO, JAMB and more' },
+    ASK: { id: 'ASK_PROMPT', title: '🤖 Ask Net365', description: 'Questions, support and feedback' },
     MORE: { id: 'MORE', title: t('m.more'), description: '' },
     BALANCE: { id: 'BALANCE', title: 'Wallet balance', description: 'See what you have (PIN)' },
     FUND: { id: 'FUND', title: 'Fund wallet', description: 'Add money by card or transfer' },
   };
 };
-// === NET365 NEURAL NAVIGATION: the menu order comes from the Net365 server's ranking engine, per customer ===
-// The bot only renders the order it is given. If the engine is missing, slow or down, the default menu is shown, so the menu never breaks.
-const BOT_BUILD = '2026-11-25-one-number-jamb';   // shown by *contact check* so you can see which bot version is running
-const NAV_ENABLED = String(env('NAV_ENABLED', 'true')).toLowerCase() !== 'false';
-const NAV_POOL = ['AIRTIME', 'DATA', 'UTILITY_ELECTRICITY', 'UTILITY_CABLE', 'INVITE', 'EDU', 'HISTORY', 'ASKNET'];
-const NAV_ALL = new Set([...NAV_POOL, 'GIFTCARD', 'SPENDING', 'SCHEDULE', 'INTL', 'SAVED', 'BIZ', 'REPORTS']);
-const navCache = new Map();
-const NAV_TTL_MS = 5 * 60 * 1000;
-let navDownUntil = 0;
-const navWithTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-async function navOrder(wa) {
-  if (!NAV_ENABLED || Date.now() < navDownUntil) return null;
-  const h = navCache.get(wa);
-  if (h && Date.now() - h.at < NAV_TTL_MS) return h.data;
-  try {
-    const r = await navWithTimeout(bot('/api/bot/nav/order', { wa }), 1500);
-    if (r.status === 200 && r.data && Array.isArray(r.data.order)) { navCache.set(wa, { at: Date.now(), data: r.data }); if (navCache.size > 5000) navCache.clear(); return r.data; }
-    if (r.status === 404 || r.status === 405) navDownUntil = Date.now() + 10 * 60 * 1000; // engine not installed: stop asking for a while
-  } catch (_) { navDownUntil = Date.now() + 60 * 1000; }
-  return h ? h.data : null;
-}
-const navSeen = new Map();
-function navLog(wa, service, event = 'tap') {
-  if (!NAV_ENABLED || !NAV_ALL.has(service) || Date.now() < navDownUntil) return;
-  const k = `${wa}|${service}|${event}`, t = Date.now();
-  if (t - (navSeen.get(k) || 0) < 5000) return;      // the same tap twice in 5 seconds counts once
-  navSeen.set(k, t); if (navSeen.size > 5000) navSeen.clear();
-  bot('/api/bot/nav/event', { wa, service, event }).catch(() => {}); // fire and forget: never slows the chat
-}
-/** Which menu service a finished purchase belongs to. Only completed purchases are sent; failed ones never are. */
-function navServiceFor(n) {
-  if (n.kind === 'topup') return 'AIRTIME';
-  if (n.kind === 'giftcard') return 'GIFTCARD';
-  if (n.kind !== 'utility') return '';
-  const b = String(n.biller_name || '');
-  if (/electric|disco|power|ikeja|eko\b|abuja|kano|ibadan|enugu|phed|aedc|ikedc|ekedc|kaduna|jos\b|yola|benin|kedco|ibedc|eedc/i.test(b)) return 'UTILITY_ELECTRICITY';
-  if (/dstv|gotv|startimes|showmax|cable|\btv\b/i.test(b)) return 'UTILITY_CABLE';
-  if (/waec|jamb|neco|exam|education|school/i.test(b)) return 'EDU';
-  if (/mtn|airtel|glo\b|9mobile|t2|data|bundle|spectranet|smile/i.test(b)) return 'DATA';
-  return '';
-}
-function navApply(items, nav) {
-  if (!nav || !Array.isArray(nav.order) || !nav.order.length) return items;
-  const by = new Map(items.map((i) => [i.id, i]));
-  const out = [];
-  for (const id of nav.order) if (by.has(id)) { out.push(by.get(id)); by.delete(id); }
-  return [...out, ...by.values()];
-}
 // Keep the first screen deliberately small. Wallet, saved items and business tools live under More.
 const menuSets = (lang = 'en') => {
   const R = mkR(lang);
   return {
     R,
-    // Customer-facing main grid (2 columns): Airtime | Data, Electricity | Cable TV, Invite | Education, History | Ask Net365
-    MAIN: (() => {
-      const t = (k) => i18n.tr(lang, k);
-      const ico = (e, k, fb) => { const x = String(t(k) || fb); return /\p{Extended_Pictographic}/u.test(x.slice(0, 3)) ? x : `${e} ${x}`; };
-      const out = [{ id: 'AIRTIME', title: ico('📱', 'm.airtime', 'Airtime'), description: t('m.airtime.d') }];
-      if (svcVisible('DATA')) out.push({ id: 'DATA', title: ico('📶', 'bills.data', 'Data'), description: t('svc.data.d') });
-      out.push({ id: 'UTILITY_ELECTRICITY', title: ico('💡', 'bills.elec', 'Electricity'), description: t('svc.elec.d') });
-      out.push({ id: 'UTILITY_CABLE', title: ico('📺', 'bills.tv', 'Cable TV'), description: t('svc.tv.d') });
-      out.push({ id: 'INVITE', title: ico('💰', 'm.invite', 'Invite Friends'), description: t('m.invite.d') });
-      if (svcVisible('EDU')) out.push({ id: 'EDU', title: ico('📚', 'svc.edu', 'Education'), description: t('svc.edu.d') });
-      out.push({ id: 'HISTORY', title: ico('📜', 'm.hist', 'History'), description: t('m.hist.d') });
-      out.push({ id: 'ASKNET', title: '🤖 Ask Net365', description: 'Quick answers, or talk to support' });
-      return out;
-    })(),
-    PAY: [R.AIRTIME, R.BILLS, R.GIFTCARD, ...(INTL_VISIBLE ? [R.INTL] : [])],
-    PLAN: [R.SPENDING, R.SCHEDULE, R.HISTORY],
+    // Airtime and Data first: they are the biggest earners. Gift cards, spending, schedules and the rest live under More.
+    PAY: [R.AIRTIME, R.DATA, R.ELEC, R.CABLE, R.EDU],
+    PLAN: [R.INVITE, R.HISTORY, { id: 'DEALER', title: '🤝 Dealer', description: 'Sell, earn commission, your customers' }],
     MORE: [R.MORE],
   };
 };
@@ -418,16 +551,22 @@ async function sendMore(to) {
   const lang = getLang(to);
   const { R } = menuSets(lang);
   const rows = [
-    R.CONTACT, ...(INTL_ENABLED ? [R.INTL] : []), R.GIFTCARD, R.SPENDING, R.SCHEDULE, ...(NAV_ENABLED ? [R.NAVSET] : []), R.SAVED, R.STATUS, R.RECENT,
+    // WhatsApp shows only the first 8 of these, so the most-used come first (and LINK stays visible for guests).
+    { id: 'PROFILE', title: '👤 My profile', description: 'Your details and level' },
+    { id: 'AROUND', title: '📍 Around me', description: 'Businesses and offers near you' },
+    ...((await connect.enabled()) ? [{ id: 'CONNECT', title: '🔗 Net365 Connect', description: 'Find buyers and suppliers' }] : []),
+    R.ASK,
+    R.SPENDING, R.SCHEDULE, ...(GIFTCARDS_ON ? [R.GIFTCARD] : []), R.SAVED, R.RECENT, R.STATUS, R.LINK,
     ...(WALLET_ENABLED ? [R.BALANCE, R.FUND] : []),
-    R.BIZ, R.LINK, R.REPORTS, R.OFFERS, ...(isTg(to) ? [{ id: 'GEO', title: 'My location', description: 'Optional' }] : []), R.LANG,
+    ...(INTL_VISIBLE ? [R.INTL] : []),
+    R.BIZ, R.REPORTS, R.OFFERS, ...(isTg(to) ? [{ id: 'GEO', title: 'My location', description: 'Optional' }] : []), R.LANG,
     { id: 'MENU', title: i18n.tr(lang, 'ui.back') },
   ];
   if (isTg(to)) return tgSend(to, beautify(i18n.tr(lang, 'more.title')), tgRows(rows, 2));
 
   // WhatsApp list messages support at most 10 rows. Keep the most-used account tools here;
   // language selection remains available by typing "language" or the language name.
-  const waRows = rows.filter((r) => !['LANG', 'MENU'].includes(r.id)).slice(0, 8);
+  const waRows = rows.filter((r) => !['LANG', 'MENU', 'STATUS'].includes(r.id)).slice(0, 8);
   waRows.push({ id: 'LANG', title: clip(i18n.tr(lang, 'm.lang'), 24), description: 'Change your language' });
   waRows.push({ id: 'MENU', title: i18n.tr(lang, 'ui.back') });
   try {
@@ -445,6 +584,35 @@ async function sendMore(to) {
   } catch (e) {
     log('⚠️ More menu failed, using text', mask(to), e.response?.data?.error?.message || e.message);
     await sendText(to, `${i18n.tr(lang, 'more.title')}\n\n${waRows.map((r) => `• ${r.title}`).join('\n')}\n\nType *menu* to return.`);
+  }
+}
+
+/** Ask Net365 hub: the one place for questions, a real person, problem reports, ideas and ratings. */
+async function sendAskHub(to) {
+  const lang = getLang(to);
+  const body = '🤖 *Ask Net365*\n\nHow can we help? Ask about your spending, talk to our support team, or tell us what we should fix or build next.';
+  const rows = [
+    { id: 'ASK_QUESTION', title: '💬 Ask a question', description: 'Spending, budget and how things work' },
+    { id: 'HELP', title: '🧑‍💼 Talk to support', description: 'Reach a real person' },
+    { id: 'VOICE_REPORT', title: '⚠️ Report a problem', description: 'Failed or missing order' },
+    { id: 'VOICE_TICKETS', title: '📋 My reports', description: 'Follow up on a report' },
+    { id: 'VOICE_IDEAS', title: '💡 Ideas & votes', description: 'Tell us what to build next' },
+    { id: 'VOICE_RATE', title: '⭐ Rate Net365', description: 'Share how we are doing' },
+    { id: 'MENU', title: i18n.tr(lang, 'ui.back') },
+  ];
+  if (isTg(to)) return tgSend(to, beautify(body), tgRows(rows, 2));
+  try {
+    await graph({
+      to, type: 'interactive',
+      interactive: {
+        type: 'list',
+        body: { text: beautify(body).slice(0, 1024) },
+        action: { button: clip(i18n.tr(lang, 'ui.openmenu'), 20), sections: [{ title: 'Ask Net365', rows: rows.map(waRow) }] },
+      },
+    });
+  } catch (e) {
+    log('⚠️ Ask hub list failed, using text', mask(to), e.response?.data?.error?.message || e.message);
+    await sendText(to, `${body}\n\nReply *ask* then your question, *help* for support, *feedback* to report a problem, or *menu* to go back.`);
   }
 }
 
@@ -498,7 +666,7 @@ const SVC_PAGE = 8;
 const SVC_PRODUCTS = {
   tv: [['dstv', 'DStv'], ['gotv', 'GOtv'], ['startimes', 'StarTimes'], ['showmax', 'Showmax']],
   education: [['waec', 'WAEC result checker PIN'], ['waec-registration', 'WAEC registration PIN'], ['jamb', 'JAMB PIN (UTME / Direct Entry)']],
-  data: [['mtn', 'MTN'], ['airtel', 'Airtel'], ['glo', 'Glo'], ['9mobile', 'T2']],
+  data: [['mtn', 'MTN'], ['airtel', 'Airtel'], ['glo', 'Glo'], ['9mobile', '9mobile']],
 };
 const SVC_TITLE = { tv: '📺 *TV subscription*', education: '🎓 *Exams & education*', data: '📡 *Data bundle*' };
 const svcLabel = (service, product) => ((SVC_PRODUCTS[service] || []).find((x) => x[0] === product) || [0, product])[1];
@@ -511,304 +679,22 @@ const svcPhone = (raw) => {
 // WhatsApp ids are the phone number; use it as the delivery contact when it is Nigerian. Telegram has none, so we ask.
 const svcWaPhone = (wa) => (isTg(wa) ? '' : svcPhone(String(wa).replace(/^whatsapp:/, '')));
 
-// === CONTACT MEMORY: the receipt number and email come from the account, never from typing ===
-// A linked customer is asked for a number or email only when nothing is on file. Everything below can be changed per payment or saved.
-const ctCache = new Map();
-const CT_TTL_MS = 5 * 60 * 1000;
-// The bot also keeps its own copy (a small file), used ONLY when the Net365 server cannot be reached, so a hiccup never makes
-// a customer type their details again.
-const CT_STORE = LANG_STORE === 'memory' ? 'memory' : nodePath.join(nodePath.dirname(LANG_STORE), 'contact-memory.json');
-const ctLocal = new Map();
-if (CT_STORE !== 'memory') { try { for (const [k, v] of Object.entries(JSON.parse(fsLang.readFileSync(CT_STORE, 'utf8')))) if (v) ctLocal.set(k, v); } catch (_) { /* none yet */ } }
-let ctSaveTimer = null;
-function ctSaveLocal() {
-  if (ctSaveTimer || CT_STORE === 'memory') return;
-  ctSaveTimer = setTimeout(() => {
-    ctSaveTimer = null;
-    while (ctLocal.size > 5000) ctLocal.delete(ctLocal.keys().next().value);
-    try { fsLang.mkdirSync(nodePath.dirname(CT_STORE), { recursive: true }); fsLang.writeFileSync(CT_STORE, JSON.stringify(Object.fromEntries(ctLocal))); } catch (e) { log('⚠️ could not save contact memory:', e.message); }
-  }, 500);
-  ctSaveTimer.unref();
+// The customer's own number, so the chat never has to ask for it: verified account number, then the number given at
+// sign-up, then the WhatsApp number itself. Telegram has no phone of its own; it uses the Net365 account.
+const contactCache = new Map(); // wa -> { t, v }
+async function myContact(wa, fresh = false) {
+  const hit = contactCache.get(wa);
+  if (!fresh && hit && Date.now() - hit.t < 2 * 60 * 1000) return hit.v;
+  let v = { phone: '', email: '', emailMasked: '' };
+  try {
+    const r = await bot('/api/whatsapp/contact', { wa });
+    if (r.status === 200 && r.data && r.data.success) v = { phone: String(r.data.phone || ''), email: String(r.data.email || ''), emailMasked: String(r.data.email_masked || '') };
+  } catch (e) { /* fall back below */ }
+  if (!v.phone) v.phone = svcWaPhone(wa) || '';
+  contactCache.set(wa, { t: Date.now(), v });
+  return v;
 }
-function ctFromLocal(wa) {
-  const l = ctLocal.get(wa);
-  if (!l || (!l.phone && !l.email)) return { linked: false };
-  return { success: true, linked: true, phone: l.phone || '', phone_source: l.phone ? 'saved' : '', email: l.email || '', email_masked: ctMaskEmail(l.email), email_source: l.email ? 'saved' : '' };
-}
-async function chatContact(wa, fresh = false) {
-  const hit = ctCache.get(wa);
-  if (!fresh && hit && Date.now() - hit.at < CT_TTL_MS) return hit.data;
-  let r = await bot('/api/bot/contact/get', { wa });
-  if (r.status === 404 || r.status === 405) r = await bot('/api/chat/contact/get', { wa }); // older server without the new route
-  if (r.status === 200 && r.data && r.data.success) {
-    let d = r.data;
-    if (!d.linked) { // no account link: this chat's own saved copy, or the WhatsApp number itself, still counts
-      const lc = ctFromLocal(wa);
-      if (lc.linked) return d.phone && !lc.phone ? { ...lc, phone: d.phone, phone_source: 'chat' } : lc;
-      return d.phone ? { success: true, linked: true, phone: d.phone, phone_source: 'chat', email: '', email_masked: '', email_source: '' } : d;
-    }
-    if (d.linked) {                      // fill any gap from this chat's own copy so a saved number is never lost
-      const l = ctLocal.get(wa);
-      if (l && ((!d.phone && l.phone) || (!d.email && l.email))) d = { ...d, phone: d.phone || l.phone || '', phone_source: d.phone ? d.phone_source : 'saved', email: d.email || l.email || '', email_masked: d.email ? d.email_masked : ctMaskEmail(l.email), email_source: d.email ? d.email_source : 'saved' };
-    }
-    if (d.linked && (d.phone || d.email)) ctCache.set(wa, { at: Date.now(), data: d }); // never cache "not linked / nothing yet": linking or saving must show at once
-    return d;
-  }
-  if (r.status >= 500 || r.status === 0) return ctFromLocal(wa); // server unreachable: use what this chat saved
-  return ctFromLocal(wa);
-}
-const ctPhone = async (wa) => { const c = await chatContact(wa); return (c.linked && c.phone) || svcWaPhone(wa) || ''; };
-const ctEmail = async (wa) => { const c = await chatContact(wa); return (c.linked && c.email) || ''; };
-const ctMaskPhone = (p) => (p ? `${String(p).slice(0, 4)}••••${String(p).slice(-3)}` : '');
-const ctMaskEmail = (e) => { const [n, d] = String(e || '').split('@'); return d ? `${n.slice(0, 1)}***@${d}` : ''; };
-let ctLastErr = '';
-async function ctRemember(wa, kind, value) {
-  const l = ctLocal.get(wa) || {}; l[kind] = value; ctLocal.set(wa, l); ctSaveLocal(); // always keep a copy here too
-  let r = await bot('/api/bot/contact/set', { wa, [kind]: value });
-  if (r.status === 404 || r.status === 405) r = await bot('/api/chat/contact/set', { wa, [kind]: value });
-  ctCache.delete(wa);
-  ctLastErr = '';
-  if (r.status === 200 && r.data && r.data.success === true) return true;
-  if (r.status === 200 && r.data && r.data.error_code === 'link_required') return true; // not linked yet: this chat's own copy holds it
-  if (r.status >= 500 || r.status === 0) return true;      // server down: the local copy holds it until it is back
-  ctLastErr = (r.data && r.data.error) || '';
-  { const l2 = ctLocal.get(wa) || {}; delete l2[kind]; ctLocal.set(wa, l2); ctSaveLocal(); } // refused: do not keep a copy that disagrees with the account
-  return false;
-}
-/** Nothing was on file, so the customer typed it once: keep it and say so. */
-async function ctAutoSave(wa, kind, value) {
-  if (await ctRemember(wa, kind, value)) await sendText(wa, `💾 Saved ${kind === 'phone' ? ctMaskPhone(value) : ctMaskEmail(value)} for your receipts. You won't be asked again. Reply *my contact* to change it.`);
-}
-const ctFlow = (s) => (s.state === 'SVC_CONFIRM' ? 'svc' : s.state === 'INS_CONFIRM' ? 'ins' : s.state === 'UTILITY_CONFIRM' ? 'util' : '');
-const CT_BTN = { id: 'CT_CHG', title: '✏️ Change contact' };
-
-// === INVITES: refer friends, add contacts, get people to join, all from the chat ===
-// The bot never messages a stranger first (WhatsApp and Telegram forbid it, and it would be spam). It hands the member a ready-made
-// message and a one-tap link, so the invite comes from the member. A friend who opens the bot with a code is remembered until they link.
-const BOT_WA_NUMBER = String(env('WHATSAPP_BOT_NUMBER', '')).replace(/\D/g, '');
-const waLink = (intl, text) => `https://wa.me/${intl}?text=${encodeURIComponent(text)}`;
-const tgShareLink = (url, text) => `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
-const invText = (d, name) => `Hi${name ? ' ' + name : ''}! I use Net365 for airtime, data, TV, electricity and gift cards in one chat. Join with my link and we both earn points: ${d.url}`;
-const invBotLines = (d) => [
-  BOT_USERNAME ? `✈️ Telegram: https://t.me/${BOT_USERNAME}?start=ref_${d.code}` : '',
-  BOT_WA_NUMBER ? `💬 WhatsApp: https://wa.me/${BOT_WA_NUMBER}?text=${encodeURIComponent('join ' + d.code)}` : '',
-].filter(Boolean).join('\n');
-const INV_BTNS = [{ id: 'INV_CONTACT', title: '📇 Invite someone' }, { id: 'INV_LIST', title: '👥 My invites' }, { id: 'MENU', title: 'Menu' }];
-
-async function invInfo(wa) { const r = await bot('/api/chat/invite/info', { wa }); return r.status === 200 && r.data && r.data.success ? r.data : null; }
-
-/** The Invite home. Returns false when the new endpoint is not deployed, so the old invite screen still works. */
-async function invHome(wa) {
-  const d = await invInfo(wa); if (!d) return false;
-  reset(wa);
-  if (d.guest) return sendButtons(wa, '🎁 *Invite friends*\nLink a free Net365 account to get your personal invite link and earn points when friends join.', [{ id: 'LINK', title: 'Link account' }, { id: 'MENU', title: 'Menu' }]);
-  if (!d.available) return sendText(wa, '🎁 Your invite link is not ready yet. Please try again later.');
-  const stats = d.invited || d.joined ? `\n📈 ${d.joined} joined from your link · ${d.invited} saved to invite` : '';
-  const bots = invBotLines(d);
-  return sendButtons(wa, `🎁 *Invite friends to Net365*\nYou earn Net365 points when a friend joins and buys.${stats}\n\n👉 Your link:\n${d.url}${bots ? `\n\nOpen the chat directly:\n${bots}` : ''}\n\nTap *Invite someone* and I will make a message you can send to a friend in one tap.`, INV_BTNS);
-}
-function invAsk(wa) {
-  const s = getSession(wa); s.state = 'INV_ADD'; s.data = {};
-  return sendText(wa, `📇 Who should I help you invite? Send their name and number, like *Chi 08012345678*.\nOutside Nigeria, start with +, like *Sam +14165551234*.${isTg(wa) ? '\nOn Telegram you can also share a contact.' : ''}\nReply *back* to cancel.`);
-}
-function invParse(text) {
-  const m = /^(.*?)[\s:,-]*(\+?\d[\d\s()-]{7,18})$/.exec(String(text || '').trim());
-  if (!m) return null;
-  const phone = m[2].replace(/[\s()-]/g, '');
-  return { name: m[1].replace(/[^\p{L}\p{N} .'-]/gu, '').trim().slice(0, 40), phone };
-}
-async function invSave(wa, name, phone) {
-  const r = await bot('/api/chat/invite/contact', { wa, name, phone });
-  if (r.status === 403) return sendButtons(wa, '📇 Link a free Net365 account first, then I can keep your contacts and track who joins.', [{ id: 'LINK', title: 'Link account' }, { id: 'MENU', title: 'Menu' }]);
-  if (r.status === 400) return sendText(wa, r.data.error === 'own_number' ? '😄 That is your own number. Send a friend’s number.' : '❌ That number does not look right. Try *Chi 08012345678*, or *+14165551234* for a number outside Nigeria. Reply *back* to cancel.');
-  if (r.status === 429) return sendText(wa, '📇 You have reached the limit of 200 saved contacts. Remove old ones on the website to add more.');
-  if (r.status !== 200 || !r.data.success) return sendText(wa, '⚠️ I could not save that right now. Please try again in a moment.');
-  reset(wa);
-  const who = r.data.name || 'them';
-  if (r.data.already_member) return sendButtons(wa, `✅ Saved. *${who}* is already on Net365, so no invite is needed.`, INV_BTNS);
-  const d = await invInfo(wa);
-  if (!d || !d.available) return sendButtons(wa, `✅ Saved *${who}*.`, INV_BTNS);
-  const msg = invText(d, r.data.name);
-  return sendButtons(wa, `✅ Saved *${who}*. Tap to send the invite yourself (it comes from you, I never message anyone first):\n\n💬 WhatsApp: ${waLink(r.data.phone, msg)}${isTg(wa) ? `\n✈️ Telegram: ${tgShareLink(d.url, msg)}` : ''}`, INV_BTNS);
-}
-async function invList(wa) {
-  const r = await bot('/api/chat/invite/list', { wa });
-  reset(wa);
-  if (r.status === 403) return sendButtons(wa, '👥 Link a free Net365 account to keep a list of people you invite.', [{ id: 'LINK', title: 'Link account' }, { id: 'MENU', title: 'Menu' }]);
-  if (r.status !== 200 || !r.data.success) return sendText(wa, '⚠️ I could not load your invites right now.');
-  const items = r.data.items || [];
-  if (!items.length) return sendButtons(wa, '👥 *My invites*\n\nNobody saved yet. Tap *Invite someone* to add a friend.', INV_BTNS);
-  const lines = items.slice(0, 15).map((i) => `${i.joined ? '✅' : '⏳'} ${i.name || 'Friend'} ${i.masked}${i.joined ? ' · joined' : ''}`).join('\n');
-  return sendButtons(wa, `👥 *My invites*\n\n${lines}\n\n✅ joined · ⏳ not yet`, INV_BTNS);
-}
-async function invButton(wa, id) {
-  if (id === 'INV_CONTACT') return invAsk(wa);
-  if (id === 'INV_LIST') return invList(wa);
-  return invHome(wa).then((r) => (r === false ? startIntent(wa, 'MENU') : r));
-}
-/** A friend arrives with someone's code (Telegram deep link or "join CODE" on WhatsApp). */
-// ---- Phone confirmation started on the website (no code to type) -------------------------------------------------
-// WhatsApp: the page opens this chat with "VERIFY N365-XXXXXX". A message that arrives FROM a number proves the sender
-//           controls it, so the sender's own number is verified.
-// Telegram: the page opens the bot with the code; the customer taps "Share my number". Telegram vouches for the number,
-//           and we only accept the sender's OWN contact.
-const VF_ERR = {
-  invalid_code: '⚠️ That confirmation code was not recognised or was already used. Go back to the Net365 page and tap the button again.',
-  invalid: '⚠️ I could not read that number. Please tap *Share my number* again.',
-  expired: '⌛ That confirmation link has expired. Go back to the Net365 page and tap the button again.',
-  phone_in_use: '⚠️ This number is already registered with another Net365 account. Sign in to that account, or contact ' + SUPPORT_EMAIL + ' if it is yours.',
-  rate_limited: '⏳ Too many tries. Please wait a while and try again.',
-  use_telegram: '⚠️ Telegram chats have no phone number. Start from the Telegram button on the Net365 page instead.',
-  not_own_contact: '⚠️ That is not your own number. Please tap *Share my number* and share your own contact.',
-};
-async function vfResult(wa, r) {
-  if (r.status === 200 && r.data.success) {
-    const n = r.data.national || r.data.masked || 'Your number';
-    const text = `✅ *Number confirmed.*\n${n} is now verified on your Net365 account. You can go back to the website, it will update by itself.`;
-    if (isTg(wa)) { await tgCall('sendMessage', { chat_id: tgId(wa), text: beautify(text).replace(/\*/g, ''), reply_markup: tgMainKeyboard(getLang(wa)) }).catch(() => {}); return; }
-    return sendButtons(wa, text, [{ id: 'MENU', title: 'Menu' }]);
-  }
-  const code = r.data && r.data.error_code;
-  if (r.status === 503 || r.status === 403) return sendText(wa, '⚠️ I could not confirm that right now. Please try again in a minute, or contact ' + SUPPORT_EMAIL + '.');
-  return sendText(wa, VF_ERR[code] || VF_ERR.invalid_code);
-}
-async function vfWhatsApp(wa, code) {
-  if (isTg(wa)) return sendText(wa, VF_ERR.use_telegram);
-  return vfResult(wa, await bot('/api/bot/identity/claim', { wa, code }));
-}
-async function vfAskContact(wa, code) {
-  const s = getSession(wa); s.state = 'VF_CONTACT'; s.data = { code };
-  return tgCall('sendMessage', {
-    chat_id: tgId(wa), text: '📲 To confirm your phone number, tap the button below to share it. Telegram vouches for it, so there is no code to type.',
-    reply_markup: { keyboard: [[{ text: '📲 Share my number', request_contact: true }], [{ text: 'Cancel' }]], resize_keyboard: true, one_time_keyboard: true },
-  }).catch((e) => { log('❌ vf ask contact failed', e.message); });
-}
-async function vfRemind(wa) {
-  return tgCall('sendMessage', {
-    chat_id: tgId(wa), text: 'Please tap *Share my number* below, or send Cancel.'.replace(/\*/g, ''),
-    reply_markup: { keyboard: [[{ text: '📲 Share my number', request_contact: true }], [{ text: 'Cancel' }]], resize_keyboard: true, one_time_keyboard: true },
-  }).catch(() => {});
-}
-async function vfContact(wa, msg) {
-  const s = getSession(wa); const code = s.data && s.data.code;
-  if (!isTg(wa) || !code) { reset(wa); return invSave(wa, msg.name || '', msg.phone); }
-  if (!msg.own) return sendText(wa, VF_ERR.not_own_contact);
-  const r = await bot('/api/bot/identity/claim-contact', { chat: wa, code, phone: msg.phone, own: true });
-  reset(wa);
-  return vfResult(wa, r);
-}
-
-async function refClaim(wa, code) {
-  const r = await bot('/api/chat/referral/claim', { wa, code });
-  if (r.status === 200 && r.data.member) return sendButtons(wa, '👋 You are already on Net365. To invite your own friends, reply *invite*.', [{ id: 'INVITE', title: '🎁 Invite friends' }, { id: 'MENU', title: 'Menu' }]);
-  if (r.status !== 200 || !r.data.success) return sendButtons(wa, '👋 That invite code was not recognised, but you can still use Net365 and join any time.', [{ id: 'AIRTIME', title: 'Buy airtime' }, { id: 'LINK', title: 'Link account' }, { id: 'MENU', title: 'Menu' }]);
-  const who = r.data.referrer_first_name;
-  return sendButtons(wa, `🎉 ${who ? `*${who}* invited you to Net365.` : 'You were invited to Net365.'}\nLink a free account and you both earn points. You can try airtime as a guest first.`, [{ id: 'LINK', title: 'Link account' }, { id: 'AIRTIME', title: 'Buy airtime' }, { id: 'MENU', title: 'Menu' }]);
-}
-
-async function ctShow(wa) {
-  reset(wa);
-  const c = await chatContact(wa, true);
-  if (!c.linked) return sendButtons(wa, '🔓 Link a free Net365 account and I will remember your receipt number and email, so you never type them again.', [{ id: 'LINK', title: 'Link account' }, { id: 'MENU', title: 'Menu' }]);
-  const src = { account: 'from your account', saved: 'saved in this chat', chat: 'this chat’s number' };
-  const lines = [`📱 ${c.phone ? `*${ctMaskPhone(c.phone)}* (${src[c.phone_source] || 'on file'})` : '_none yet_'}`, `✉️ ${c.email ? `*${c.email_masked}* (${src[c.email_source] || 'on file'})` : '_none yet_'}`];
-  const body = `🧾 *Your receipt details*\n\n${lines.join('\n')}\n\nI use these for airtime to *me*, education, cable TV, electricity and insurance, so you never type them. Change them any time.`;
-  if (isTg(wa)) return tgSend(wa, body, [[{ text: '📱 Change number', callback_data: 'CT_SPHONE' }, { text: '✉️ Change email', callback_data: 'CT_SEMAIL' }], [{ text: c.phone_verified ? '✅ Number verified' : '📲 Verify my number (1 tap)', callback_data: 'CT_SHARE' }], [{ text: '🔎 Contact check', callback_data: 'CT_CHECK' }, { text: 'Menu', callback_data: 'MENU' }]]);
-  return sendButtons(wa, body,
-    [{ id: 'CT_SPHONE', title: '📱 Change number' }, { id: 'CT_SEMAIL', title: '✉️ Change email' }, { id: 'CT_CHECK', title: '🔎 Contact check' }]);
-}
-function ctAsk(wa, kind) {
-  const s = getSession(wa); s.state = kind === 'phone' ? 'CT_PHONE' : 'CT_EMAIL';
-  if (isTg(wa) && kind === 'phone') return tgSend(wa, '📱 Send the Nigerian phone number for receipts, like *08012345678*, or tap the button to share yours in one tap. Reply *back* to keep what you have.', [[{ text: '📲 Share my number', callback_data: 'CT_SHARE' }]]);
-  return sendText(wa, kind === 'phone' ? '📱 Send the Nigerian phone number for receipts, like *08012345678*. Reply *back* to keep what you have.' : '✉️ Send the email address for receipts. Reply *back* to keep what you have.');
-}
-async function ctChange(wa) {
-  const s = getSession(wa); const kind = ctFlow(s); if (!kind) return ctShow(wa);
-  s.data.ctBack = kind;
-  if (kind === 'ins') { s.state = 'CT_PICK'; return sendButtons(wa, 'What would you like to change for this payment?', [{ id: 'CT_PHONE', title: '📱 Phone number' }, { id: 'CT_EMAIL', title: '✉️ Email' }, { id: 'CT_BACK', title: 'Back' }]); }
-  return ctAsk(wa, 'phone');
-}
-async function ctReturn(wa) {
-  const s = getSession(wa); const back = s.data.ctBack; delete s.data.ctNew;
-  if (back === 'svc' && s.data.svc) return svcConfirm(wa);
-  if (back === 'ins' && s.data.ins) return insConfirm(wa);
-  if (back === 'util') {
-    s.state = 'UTILITY_CONFIRM';
-    const po = await payOptions(wa, 'UTILITY_PAY'); if (po.length < 3) po.push(CT_BTN);
-    return sendButtons(wa, `✅ Receipt number for this payment: *${ctMaskPhone(s.data.contactPhone || await ctPhone(wa))}*.\nTap *Pay* to continue.`, po);
-  }
-  return ctShow(wa);
-}
-async function ctTyped(wa, kind, value) {
-  const s = getSession(wa);
-  if (!s.data.ctBack) { // changed from "my contact": that is a deliberate save
-    if (!(await ctRemember(wa, kind, value))) return sendText(wa, ctLastErr ? `⚠️ ${ctLastErr}` : '⚠️ I could not save that right now. Please try again in a moment.');
-    await sendText(wa, `✅ Saved. Receipts now go to *${kind === 'phone' ? ctMaskPhone(value) : ctMaskEmail(value)}*.`);
-    return ctShow(wa);
-  }
-  s.data.ctNew = { kind, value }; s.state = 'CT_KEEP';
-  return sendButtons(wa, `Use *${kind === 'phone' ? ctMaskPhone(value) : ctMaskEmail(value)}* for this payment only, or remember it for next time?`, [{ id: 'CT_ONCE', title: 'Just this time' }, { id: 'CT_SAVE', title: 'Remember it' }]);
-}
-// Telegram "Share my number": Telegram itself vouches for the number, so it is saved VERIFIED on the account in one tap.
-async function ctShareAsk(wa) {
-  const s = getSession(wa); const back = s.data && s.data.ctBack; s.state = 'CT_SHARE'; s.data = { ctBack: back };
-  return tgCall('sendMessage', {
-    chat_id: tgId(wa), text: '📲 Tap the button below to share your number. Telegram vouches for it, so there is no code to type, and I will remember it for airtime to yourself, bills and receipts.',
-    reply_markup: { keyboard: [[{ text: '📲 Share my number', request_contact: true }], [{ text: 'Cancel' }]], resize_keyboard: true, one_time_keyboard: true },
-  }).catch((e) => { log('❌ contact share ask failed', e.message); });
-}
-async function ctShared(wa, msg) {
-  if (!isTg(wa) || !msg.own) return sendText(wa, VF_ERR.not_own_contact);
-  const r = await bot('/api/bot/contact/share', { wa, phone: msg.phone, own: true });
-  ctCache.delete(wa);
-  const back = getSession(wa).data && getSession(wa).data.ctBack;
-  if (r.status === 200 && r.data && r.data.success) {
-    if (r.data.phone) { const l = ctLocal.get(wa) || {}; l.phone = r.data.phone; ctLocal.set(wa, l); ctSaveLocal(); }
-    reset(wa);
-    await tgCall('sendMessage', { chat_id: tgId(wa), text: `✅ Number verified and saved${r.data.phone ? ' (' + ctMaskPhone(r.data.phone) + ')' : ''}. I will use it for airtime to yourself, bills and receipts, so you will not type it again.`, reply_markup: tgMainKeyboard(getLang(wa)) }).catch(() => {});
-    return back ? undefined : ctShow(wa);
-  }
-  reset(wa);
-  const code = r.data && r.data.error_code;
-  if (code === 'link_required') return sendButtons(wa, '🔓 Link a free Net365 account first, then share your number.', [{ id: 'LINK', title: 'Link account' }, { id: 'MENU', title: 'Menu' }]);
-  log('⚠️ contact share failed', mask(wa), r.status, code || '');
-  return sendText(wa, VF_ERR[code] || `⚠️ I could not save that right now. Please try again in a moment.${r.status === 404 ? ' (The server needs the latest net365_chat_memory.py.)' : code ? ' (' + code + ')' : r.status ? ' (' + r.status + ')' : ''}`);
-}
-async function ctCheck(wa) {
-    const r = await bot('/api/bot/contact/debug', { wa });
-    const d = r.data || {};
-    let why;
-    if (r.status === 404 || r.status === 405) why = '❌ The Net365 server does not have the memory module. Put *net365_chat_memory.py* beside app.py, redeploy, and check the logs for "Chat contact memory ready".';
-    else if (r.status !== 200 || !d.success) why = `⚠️ The Net365 server answered ${r.status || 'nothing'}. Check that WHATSAPP_BOT_SECRET matches on both services.`;
-    else if (d.error) why = '⚠️ ' + d.error;
-    else if (!(d.links || []).length) why = '🔓 This chat is not linked to any Net365 account. Reply *link*, sign in once, and the number will be remembered.';
-    else if (d.guest) why = '✅ This chat works as a guest. Your number and email are remembered for this chat. Reply *link* to also keep them on a full account.';
-    else if (!d.linked) why = (d.links || []).every((l) => l.guest) ? '🔓 This chat is only a guest chat, not linked to your account. Reply *link* to link your real account.' : '🔓 The link to your account is switched off. Reply *link* to link again.';
-    else if (!d.phone) why = '✅ Linked to your account, but no phone number is saved on it. Reply *my contact* → Change number, once. (On Telegram you can tap Share my number.)';
-    else why = `✅ Linked. Number found (${d.phone_source === 'saved' ? 'saved in chat' : 'from your account'}). Email ${d.email ? 'found (' + (d.email_source === 'saved' ? 'saved in chat' : 'from your account') + ')' : 'not found'}.`;
-    const have = d.success ? `\n\nNumber on file: ${d.phone ? 'yes (' + (d.phone_source === 'saved' ? 'saved in chat' : d.phone_source === 'chat' ? 'this chat' : 'your account') + (d.phone_verified ? ', verified' : ', not verified yet') + ')' : 'no'}\nEmail on file: ${d.email ? 'yes' : 'no'}` : '';
-    return sendText(wa, `🔎 *Contact check*\n\n${why}${have}\n\n_Bot build ${BOT_BUILD} · server memory build ${d.build || 'old (update net365_chat_memory.py)'}_`);
-}
-
-async function ctButton(wa, id) {
-  const s = getSession(wa);
-  if (id === 'CT_SHARE') return isTg(wa) ? ctShareAsk(wa) : ctAsk(wa, 'phone');
-  if (id === 'CT_CHECK') return ctCheck(wa);
-  if (id === 'CT_CHG') return ctChange(wa);
-  if (id === 'CT_PHONE') return ctAsk(wa, 'phone');
-  if (id === 'CT_EMAIL') return ctAsk(wa, 'email');
-  if (id === 'CT_SPHONE') { reset(wa); return ctAsk(wa, 'phone'); }
-  if (id === 'CT_SEMAIL') { reset(wa); return ctAsk(wa, 'email'); }
-  if (id === 'CT_BACK') return ctReturn(wa);
-  if ((id === 'CT_ONCE' || id === 'CT_SAVE') && s.data.ctNew) {
-    const { kind, value } = s.data.ctNew;
-    if (kind === 'phone') { if (s.data.svc) s.data.svc.phone = value; if (s.data.ins) s.data.ins.phone = value; s.data.contactPhone = value; }
-    else if (s.data.ins) s.data.ins.d.email = value;
-    if (id === 'CT_SAVE') await ctRemember(wa, kind, value);
-    return ctReturn(wa);
-  }
-  return ctShow(wa);
-}
+async function myPhone(wa) { return (await myContact(wa)).phone; }
 
 async function svcStart(wa, service) {
   reset(wa);
@@ -826,6 +712,13 @@ async function svcAskAccount(wa) {
   if (p === 'jamb') { v.kind = 'profile'; return sendText(wa, `🆔 Send the candidate's *JAMB profile code* (from the JAMB website / registration).`); }
   v.kind = 'phone';
   const what = p === 'showmax' ? 'the phone number on the *Showmax* account' : (v.service === 'data' ? 'the phone number to receive the data' : 'the phone number for this PIN');
+  // Use the customer's own number by default (account number, sign-up number or the WhatsApp number), with a one-tap way to use another.
+  const mine = svcPhone(await myPhone(wa));
+  if (mine) {
+    v.myPhone = mine;
+    return sendButtons(wa, `📱 Which number is it for?\n\nUse your saved number *${mine}*, or tap *Other number* to type a different one.`,
+      [{ id: 'SVC_USE_MY', title: clip(`Use ${mine}`, 20) }, { id: 'SVC_OTHER', title: 'Other number' }, { id: 'MENU', title: 'Cancel' }]);
+  }
   return sendText(wa, `📱 Send ${what} (e.g. 08012345678).`);
 }
 
@@ -849,18 +742,19 @@ async function svcShowPlans(wa) {
   const from = v.page * SVC_PAGE;
   const lines = v.plans.slice(from, from + SVC_PAGE).map((p, i) => `${from + i + 1}. ${String(p.name).slice(0, 60)}: *${naira(p.price)}*`).join('\n');
   s.state = 'SVC_PLAN';
-  return sendText(wa, `${v.mode === 'change' ? '🔄 *Pick the new bouquet*' : '📋 *Choose a plan*'} (${v.page + 1}/${pages})\n\n${lines}\n\nReply with a number${pages > 1 ? ', *more* for the next page' : ''}, or *cancel*.`);
+  const body = `${v.mode === 'change' ? '🔄 *Pick the new bouquet*' : '📋 *Choose a plan*'} (${v.page + 1}/${pages}, ${v.plans.length} plans)\n\n${lines}\n\nReply with a number${pages > 1 ? ', tap *More plans* for the next page' : ''}, or *cancel*.`;
+  if (pages > 1) return sendButtons(wa, body, [{ id: 'SVC_MORE', title: 'More plans ➡️' }, { id: 'MENU', title: 'Cancel' }]);
+  return sendText(wa, body);
 }
 
 async function svcConfirm(wa) {
   const s = getSession(wa); const v = s.data.svc;
-  if (!v.phone) {
-    v.phone = await ctPhone(wa);
-    if (!v.phone) { s.state = 'SVC_PHONE'; return sendText(wa, `📱 Which *phone number* should the receipt and confirmation be linked to? (e.g. 08012345678)`); }
-  }
+  const me = await myContact(wa);
+  if (!v.phone && !v.phoneChanging) v.phone = svcPhone(me.phone);
+  if (!v.phone) { v.phoneChanging = false; s.state = 'SVC_PHONE'; return sendText(wa, `📱 Which *phone number* should the receipt and confirmation be linked to? (e.g. 08012345678)`); }
   const renew = v.mode === 'renew';
   const amount = renew ? v.renewal : v.plan.price;
-  const fee = v.product === 'jamb' ? 0 : feeFor(amount);
+  const fee = v.product === 'jamb' ? 0 : feeFor(amount, wa);
   v.amount = amount; v.fee = fee;
   if (v.schedule) {
     // Scheduling, not buying: keep the details and ask how often. The hub re-checks the price before every run.
@@ -879,11 +773,19 @@ async function svcConfirm(wa) {
   if (v.kind === 'profile') rows.push(['Profile', v.account]);
   if (v.kind === 'phone') rows.push(['Phone', v.account]);
   rows.push(['Plan', renew ? 'Renew current bouquet' : v.plan.name]);
+  rows.push(['Receipt to', v.phone + (me.emailMasked ? ` · ${me.emailMasked}` : '')]);
   rows.push(['Price', naira(amount)], ['Fee', fee ? naira(fee) : 'none']);
-  if (v.phone) rows.push(['Receipt to', ctMaskPhone(v.phone)]);
   s.state = 'SVC_CONFIRM';
+  await dlCommissionNote(wa, v.service === 'data' ? 'data' : (v.service === 'tv' ? 'cable' : 'pins'), amount);
   return sendButtons(wa, `🧾 *Please check*\n\n${card('Order', rows, ['TOTAL', naira(amount + fee)])}\nPay by card or bank transfer. I'll send your ${v.service === 'education' ? 'PIN' : 'confirmation'} here once it's done.`,
-    [{ id: 'SVC_PAY', title: 'Pay' }, CT_BTN, { id: 'MENU', title: 'Cancel' }]);
+    await (async () => {
+      const gws = await gatewayChoices(wa);
+      const b = [];
+      for (const k of gws.list) if (isTg(wa) || b.length < 2) b.push({ id: k === 'paystack' ? 'SVC_PAY' : k === 'opay' ? 'SVC_PAY_OPAY' : k === 'flutterwave' ? 'SVC_PAY_FLW' : 'SVC_PAY_MONNIFY', title: (gws.list.length > 1 || k !== 'paystack' ? GW_TITLE[k] + (k === gws.last ? ' ★' : '') : 'Pay') });
+      b.push({ id: 'SVC_PHONE_CHANGE', title: 'Change phone' });
+      if (isTg(wa) || b.length < 3) b.push({ id: 'MENU', title: 'Cancel' });
+      return b;
+    })());
 }
 
 async function svcVerifyCall(wa, product, code, variation) {
@@ -893,12 +795,12 @@ async function svcVerifyCall(wa, product, code, variation) {
   finally { revoke(a.data.token); }
 }
 
-async function svcPay(wa) {
+async function svcPay(wa, via = '') {
   const v = getSession(wa).data.svc;
   return startPayment(wa, '/api/services/checkout', {
     service: v.service, product: v.product, variation_code: v.plan ? v.plan.code : '', billers_code: v.account || '', phone: v.phone,
     subscription_type: v.mode === 'renew' ? 'renew' : (v.mode === 'change' ? 'change' : ''), quantity: 1,
-    source: isTg(wa) ? 'telegram' : 'whatsapp', return_url: `${NET365_PUBLIC_URL}/payment/success`,
+    source: isTg(wa) ? 'telegram' : 'whatsapp', return_url: `${NET365_PUBLIC_URL}/payment/success`, ...(via ? { provider: via } : {}),
   }, `🚀 *Final step!*\n\n${card('Pay', [['For', `${svcLabel(v.service, v.product)}${v.plan ? ' · ' + String(v.plan.name).slice(0, 40) : ''}`]], ['PAY', naira(v.amount + v.fee)])}\nBy card or bank transfer. I'll message you here when it goes through.`);
 }
 
@@ -933,25 +835,27 @@ async function insAsk(wa) {
   const s = getSession(wa); const v = s.data.ins;
   s.state = 'INS_FIELD';
   const f = INS_FIELDS[v.i];
-  if (f[0] === 'email') { const em = await ctEmail(wa); if (em) { v.d.email = em; v.i += 1; return insConfirm(wa); } } // the email on the account: no typing
+  if (f[0] === 'email' && !v.emailAsked) { // the certificate goes to the account email: use it unless the customer chooses to change it
+    const me = await myContact(wa);
+    if (me.email && f[2].test(me.email)) { v.d.email = me.email; v.i += 1; return v.i < INS_FIELDS.length ? insAsk(wa) : insConfirm(wa); }
+  }
   const head = v.i === 0 ? 'Enter the details exactly as on the vehicle papers. They go on the policy and cannot be changed afterwards.\n\n' : '';
   return sendText(wa, `${head}(${v.i + 1}/${INS_FIELDS.length}) Send ${f[1]}.`);
 }
 
 async function insConfirm(wa) {
   const s = getSession(wa); const v = s.data.ins;
-  if (!v.phone) {
-    v.phone = await ctPhone(wa);
-    if (!v.phone) { s.state = 'INS_PHONE'; return sendText(wa, '📱 Which *phone number* should the receipt be linked to? (e.g. 08012345678)'); }
-  }
-  const fee = feeFor(v.plan.price);
+  const me = await myContact(wa);
+  if (!v.phone && !v.phoneChanging) v.phone = svcPhone(me.phone);
+  if (!v.phone) { v.phoneChanging = false; s.state = 'INS_PHONE'; return sendText(wa, '📱 Which *phone number* should the receipt be linked to? (e.g. 08012345678)'); }
+  const fee = feeFor(v.plan.price, wa);
   v.amount = v.plan.price; v.fee = fee;
   const d = v.d;
   s.state = 'INS_CONFIRM';
   return sendButtons(wa, `🧾 *Please check carefully*\n\n${card('Policy', [['Cover', `Third-party · ${String(v.plan.name).slice(0, 30)}`], ['Owner', d.Insured_Name], ['Plate', d.Plate_Number.toUpperCase()],
     ['Chassis', d.Chasis_Number.toUpperCase()], ['Vehicle', `${d.vehicle_Make} ${d.vehicle_Model}, ${d.vehicle_Color}, ${d.YearofMake}`], ['Engine', `${d.engine_capacity} cc`],
-    ['Where', `${d.lga}, ${d.state}`], ['Email', d.email], ['Receipt to', ctMaskPhone(v.phone)], ['Premium', naira(v.amount)], ['Fee', fee ? naira(fee) : 'none']], ['TOTAL', naira(v.amount + fee)])}\nBy tapping *Pay* you confirm these details are correct and accept the insurance terms: ${NET365_PUBLIC_URL}/terms`,
-    [{ id: 'INS_PAY', title: 'Pay' }, CT_BTN, { id: 'MENU', title: 'Cancel' }]);
+    ['Where', `${d.lga}, ${d.state}`], ['Phone', v.phone], ['Email', d.email], ['Premium', naira(v.amount)], ['Fee', fee ? naira(fee) : 'none']], ['TOTAL', naira(v.amount + fee)])}\nBy tapping *Pay* you confirm these details are correct and accept the insurance terms: ${NET365_PUBLIC_URL}/terms`,
+    [{ id: 'INS_PAY', title: 'Pay' }, { id: 'INS_CHANGE', title: 'Change phone/email' }, { id: 'MENU', title: 'Cancel' }]);
 }
 
 async function insStep(wa, msg, raw) {
@@ -974,10 +878,15 @@ async function insStep(wa, msg, raw) {
     case 'INS_PHONE': {
       const ph = svcPhone(raw.replace(/\s+/g, ''));
       if (!ph) return sendText(wa, '❌ That does not look like a Nigerian phone number. Send it like 08012345678, or *cancel*.');
-      v.phone = ph; await ctAutoSave(wa, 'phone', ph);
+      v.phone = ph;
       return insConfirm(wa);
     }
     case 'INS_CONFIRM': {
+      if (msg.id === 'INS_CHANGE' || /^change$/i.test(raw)) {
+        return sendButtons(wa, 'What would you like to change?', [{ id: 'INS_CH_PHONE', title: 'Phone number' }, { id: 'INS_CH_EMAIL', title: 'Email' }, { id: 'MENU', title: 'Cancel' }]);
+      }
+      if (msg.id === 'INS_CH_PHONE') { v.phone = ''; v.phoneChanging = true; return insConfirm(wa); }
+      if (msg.id === 'INS_CH_EMAIL') { v.emailAsked = true; v.i = INS_FIELDS.findIndex((x) => x[0] === 'email'); return insAsk(wa); }
       if (msg.id !== 'INS_PAY' && !/^(pay|confirm|yes)$/i.test(raw)) return sendText(wa, 'Tap *Pay* to continue, or reply *cancel*.');
       return startPayment(wa, '/api/insurance/checkout', {
         product: v.product, variation_code: v.plan.code, details: v.d, phone: v.phone, accept: true,
@@ -998,14 +907,18 @@ async function svcStep(wa, msg, raw) {
       const list = SVC_PRODUCTS[v.service]; const n = Number(raw);
       if (!Number.isInteger(n) || n < 1 || n > list.length) return sendText(wa, '❌ Reply with one of the numbers shown, or *cancel*.');
       v.product = list[n - 1][0];
-      // JAMB: the profile check depends on the exam type (UTME with or without mock), so the PIN type is chosen FIRST,
-      // then the profile code is verified against that type. Asking the profile first checked every profile as "no mock".
-      if (v.product === 'jamb') return svcShowPlans(wa);
+      if (v.pre) {   // dealer one-tap: the number was chosen from a saved customer, so go straight to checking it
+        const a = v.pre; v.pre = null;
+        const k = v.service === 'data' ? 'phone' : (v.service === 'tv' ? (v.product === 'showmax' ? 'phone' : 'smartcard') : (v.product === 'jamb' ? 'profile' : ''));
+        if (k) { v.kind = k; s.state = 'SVC_ACCOUNT'; return handleMessage(wa, { kind: 'text', text: a }); }
+      }
       return svcAskAccount(wa);
     }
     case 'SVC_ACCOUNT': {
       const typed = raw.replace(/\s+/g, '');
       if (v.kind === 'phone') {
+        if (msg.id === 'SVC_USE_MY' && v.myPhone) { v.account = v.phone = v.myPhone; return svcShowPlans(wa); }
+        if (msg.id === 'SVC_OTHER') return sendText(wa, '📱 Send the other phone number (e.g. 08012345678), or *cancel*.');
         const ph = svcPhone(typed);
         if (!ph) return sendText(wa, '❌ That does not look like a Nigerian phone number. Send it like 08012345678, or *cancel*.');
         v.account = ph; v.phone = ph;
@@ -1026,6 +939,7 @@ async function svcStep(wa, msg, raw) {
       if (!r) return;
       if (r.status !== 200 || !r.data.success) return sendText(wa, `❌ ${(r.data && (r.data.message || r.data.error)) || 'I could not verify that smartcard.'}\nNo payment has been made. Send the correct number or *cancel*.`);
       v.customer = r.data.name;
+      if (v.fillSavedId) { bot('/api/whatsapp/saved/setnumber', { wa, id: v.fillSavedId, target: typed }).catch(() => {}); v.fillSavedId = null; }
       const d = r.data;
       const info = `✅ *Found it*\n\nName: ${d.name}${d.status ? `\nStatus: ${d.status}` : ''}${d.bouquet ? `\nCurrent plan: ${d.bouquet}` : ''}${d.due_date ? `\nDue date: ${d.due_date}` : ''}${d.balance != null ? `\nBalance: ${naira(d.balance)}` : ''}`;
       if (['dstv', 'gotv'].includes(v.product)) {
@@ -1045,7 +959,7 @@ async function svcStep(wa, msg, raw) {
       return sendText(wa, 'Please tap *Renew* or *Change bouquet*, or reply *cancel*.');
     }
     case 'SVC_PLAN': {
-      if (/^(more|next)$/i.test(raw)) { v.page += 1; return svcShowPlans(wa); }
+      if (msg.id === 'SVC_MORE' || /^(more|next)$/i.test(raw)) { v.page += 1; return svcShowPlans(wa); }
       const n = Number(raw);
       if (!Number.isInteger(n) || n < 1 || n > v.plans.length) return sendText(wa, '❌ Reply with a plan number from the list, *more*, or *cancel*.');
       v.plan = v.plans[n - 1];
@@ -1055,12 +969,17 @@ async function svcStep(wa, msg, raw) {
     case 'SVC_PHONE': {
       const ph = svcPhone(raw.replace(/\s+/g, ''));
       if (!ph) return sendText(wa, '❌ Send a Nigerian phone number like 08012345678, or *cancel*.');
-      v.phone = ph; await ctAutoSave(wa, 'phone', ph);
+      v.phone = ph;
       return svcConfirm(wa);
     }
     case 'SVC_CONFIRM': {
-      if (msg.id !== 'SVC_PAY' && !/^(pay|confirm|yes)$/i.test(raw)) return sendText(wa, 'Tap *Pay* to continue, or reply *cancel*.');
-      return svcPay(wa);
+      if (msg.id === 'SVC_PHONE_CHANGE' || /^change( phone| number)?$/i.test(raw)) { v.phone = ''; v.phoneChanging = true; return svcConfirm(wa); }
+      let via = msg.id === 'SVC_PAY_OPAY' || (OPAY_ON && /^opay$/i.test(raw)) ? 'opay' : msg.id === 'SVC_PAY_MONNIFY' || (MONNIFY_ON && /^(monnify|moniepoint)$/i.test(raw)) ? 'monnify' : msg.id === 'SVC_PAY_FLW' || (FLW_ON && /^flutterwave$/i.test(raw)) ? 'flutterwave' : '';
+      if (via === 'flutterwave' && !FLW_ON) via = '';
+      if (via === 'opay' && !OPAY_ON) via = '';
+      if (via === 'monnify' && !MONNIFY_ON) via = '';
+      if (!via && msg.id !== 'SVC_PAY' && !/^(pay|confirm|yes|paystack|card)$/i.test(raw)) return sendText(wa, 'Tap *Pay* to continue, or reply *cancel*.');
+      return svcPay(wa, via);
     }
   }
   return sendText(wa, 'Let us start again. Type *menu*.');
@@ -1102,7 +1021,7 @@ function welcomeText(wa, linked) {
   if (linked) {
     if (INTL_VISIBLE) feats.push(L('wf.intl'));
     if (BOT_UTILITY_ENABLED) feats.push(L('wf.bills'));
-    feats.push(L('wf.gift'), L('wf.sched'), L('wf.spend'));
+    feats.push(...(GIFTCARDS_ON ? [L('wf.gift')] : []), L('wf.sched'), L('wf.spend'));
     if (WALLET_ENABLED) feats.push(L('wf.wallet'));
   }
   const web = L('wf.web') + (siteUrl() ? '\n' + siteUrl() : '');
@@ -1113,19 +1032,272 @@ function welcomeText(wa, linked) {
   return t;
 }
 
+const quickPayCache = new Map();
+/** The number behind a saved item, masked, so the customer can see which phone / smartcard / meter a button pays. */
+const qpMask = (i) => { const m = String(i.masked || i.mask || i.target_mask || ''); return m && !String(i.label || '').includes(m) ? m + ' · ' : ''; };
+const qpName = (i) => { const m = String(i.masked || i.mask || i.target_mask || ''); return m && !String(i.label || '').includes(m) && !/[•*]/.test(String(i.label || '')) ? `${i.label} ${m}` : String(i.label || ''); };
+const QUICK_ICON = { airtime: '📱', data: '📶', tv: '📺', electricity: '💡' };
+/** The customer's most-used saved recipients, for one-tap payment at the top of the menu (linked accounts only). */
+async function quickPayItems(wa) {
+  const hit = quickPayCache.get(wa);
+  if (hit && Date.now() - hit.t < 60 * 1000) return hit.items;
+  let items = [];
+  try {
+    const r = await bot('/api/whatsapp/saved/list', { wa });
+    if (r.status === 200 && r.data.linked) items = (r.data.items || []).filter((i) => QUICK_ICON[i.kind]).slice(0, 3);
+  } catch (e) { /* no quick pay this time */ }
+  quickPayCache.set(wa, { t: Date.now(), items });
+  return items;
+}
+
+// ---------------------------------------------------------------------------
+// AROUND ME (business discovery) + BRANDED DASHBOARD IMAGE.
+// Uses the public /api/places/* endpoints of net365_places.py. The customer's position is kept in this chat's
+// session memory only (never sent to Net365 for storage, never shared with a business or advertiser).
+// ---------------------------------------------------------------------------
+const PL_CITIES = [['Lagos', 6.5244, 3.3792], ['Abuja', 9.0765, 7.3986], ['Port Harcourt', 4.8156, 7.0498], ['Ibadan', 7.3775, 3.9470], ['Kano', 12.0022, 8.5920], ['Benin City', 6.3350, 5.6037], ['Enugu', 6.4584, 7.5464], ['Kaduna', 10.5105, 7.4165], ['Abeokuta', 7.1475, 3.3619], ['Warri', 5.5160, 5.7500], ['Owerri', 5.4836, 7.0333], ['Ilorin', 8.4966, 4.5421], ['Jos', 9.8965, 8.8583], ['Uyo', 5.0377, 7.9128], ['Calabar', 4.9757, 8.3417], ['Asaba', 6.1985, 6.7337]];
+const PL_PAGE = 5;
+let plCfgCache = { t: 0, v: null };
+async function plCfg() {
+  if (plCfgCache.v && Date.now() - plCfgCache.t < 5 * 60 * 1000) return plCfgCache.v;
+  const r = await net365Get('/api/places/config');
+  const ok = r.status === 200 && r.data && r.data.success && r.data.enabled;
+  const v = ok ? { enabled: true, label: String(r.data.label || 'Around me').slice(0, 24), categories: r.data.categories || [], def: Number(r.data.default_radius_km) || 5, max: Number(r.data.max_radius_km) || 50 } : { enabled: false, label: 'Around me', categories: [], def: 5, max: 50 };
+  plCfgCache = { t: ok || r.status === 200 ? Date.now() : Date.now() - 4 * 60 * 1000, v };   // an unreachable service is re-checked after a minute
+  return v;
+}
+const plClean = (x, n = 60) => clip(String(x == null ? '' : x).replace(/[*_`\[\]<>]/g, '').replace(/\s+/g, ' ').trim(), n);
+const plKm = (d) => (d == null ? '' : d < 1 ? `${Math.max(50, Math.round(d * 10) * 100)} m` : `${d.toFixed(1)} km`);
+
+async function plPut(wa, text, rows) {
+  const s = getSession(wa), chat_id = tgId(wa);
+  const base = { chat_id, disable_web_page_preview: true, reply_markup: { inline_keyboard: rows } };
+  const body = beautify(text).slice(0, 4000);
+  if (s.data.plMsg) {
+    try { await tgCall('editMessageText', { ...base, message_id: s.data.plMsg, text: tgHtml(body), parse_mode: 'HTML' }); return true; }
+    catch (e) { if (/not modified/i.test(e.message)) return true; }
+  }
+  try {
+    let m;
+    try { m = await tgCall('sendMessage', { ...base, text: tgHtml(body), parse_mode: 'HTML' }); }
+    catch (e) { if (e.status === 400 && /parse|entit/i.test(e.message)) m = await tgCall('sendMessage', { ...base, text: body }); else throw e; }
+    s.data.plMsg = m.message_id; return true;
+  } catch (e) { log('❌ around-me send failed', mask(chat_id), e.message); return false; }
+}
+
+async function plHome(wa) {
+  const s = getSession(wa);
+  const cfg = await plCfg();
+  if (!cfg.enabled) { s.state = 'IDLE'; return isTg(wa) ? tgSend(wa, '📍 *Around me* is not available yet. Check back soon.', [[{ text: 'Menu', callback_data: 'MENU' }]]) : sendButtons(wa, '📍 *Around me* is not available yet. Check back soon.', [{ id: 'MENU', title: 'Menu' }]); }
+  const old = s.data.pl;
+  s.state = 'IDLE';
+  if (old && old.lat != null && Date.now() - (old.at || 0) < 6 * 3600 * 1000) { s.data.plMsg = null; return plList(wa, true); }
+  return plAsk(wa);
+}
+async function plAsk(wa) {
+  const s = getSession(wa), cfg = await plCfg();
+  s.data.plAwait = Date.now(); s.data.plMsg = null;
+  const intro = `📍 *${cfg.label}*\n\nSee shops, food, pharmacies, agents and offers close to you.\n\n_Your location is used only for this search. Net365 does not store it or share it with any business._`;
+  if (!isTg(wa)) {
+    try { await graph({ to: wa, type: 'interactive', interactive: { type: 'location_request_message', body: { text: intro.replace(/_/g, '').slice(0, 1000) }, action: { name: 'send_location' } } }); return; }
+    catch (e) { return sendText(wa, `${intro}\n\nTap the + (attachment) icon, choose Location, then send your current location.`); }
+  }
+  await tgCall('sendMessage', { chat_id: tgId(wa), text: tgHtml(beautify(intro)), parse_mode: 'HTML', reply_markup: { keyboard: [[{ text: '📍 Share my location', request_location: true }], [{ text: 'Cancel' }]], resize_keyboard: true, one_time_keyboard: true } }).catch(() => {});
+  const cityBtns = PL_CITIES.slice(0, 12).map((c, i) => ({ text: c[0], callback_data: `PL:city:${i}` }));
+  const rows = []; for (let i = 0; i < cityBtns.length; i += 3) rows.push(cityBtns.slice(i, i + 3));
+  rows.push([{ text: '⬅ Menu', callback_data: 'MENU' }]);
+  return plPut(wa, 'Or pick your city:', rows);
+}
+async function plGotLocation(wa, msg) {
+  const s = getSession(wa), cfg = await plCfg();
+  const lat = Math.round(Number(msg.lat) * 1000) / 1000, lng = Math.round(Number(msg.lng) * 1000) / 1000;
+  if (!isFinite(lat) || !isFinite(lng)) return;
+  s.data.plAwait = 0;
+  s.data.pl = { lat, lng, place: 'you', cat: '', radius: cfg.def, open: false, offers: false, page: 0, at: Date.now() };
+  if (isTg(wa)) await tgCall('sendMessage', { chat_id: tgId(wa), text: '📍 Got it. Searching near you…', reply_markup: tgMainKeyboard(getLang(wa)) }).catch(() => {});
+  s.data.plMsg = null;
+  return plList(wa, true);
+}
+async function plFetch(p) {
+  const params = { lat: p.lat, lng: p.lng, radius_km: p.radius, limit: 40 };
+  if (p.cat) params.category = p.cat;
+  if (p.open) params.open_now = 1;
+  if (p.offers) params.offers = 1;
+  const r = await net365Get('/api/places/nearby', params);
+  if (r.status !== 200 || !r.data || !r.data.success) return null;
+  return r.data;
+}
+async function plList(wa, refetch) {
+  const s = getSession(wa), p = s.data.pl, cfg = await plCfg();
+  if (!p) return plAsk(wa);
+  if (refetch || !p.res) { const d = await plFetch(p); if (!d) return isTg(wa) ? plPut(wa, 'I could not load businesses right now. Please try again shortly.', [[{ text: '🔄 Try again', callback_data: 'PL:go' }, { text: '⬅ Menu', callback_data: 'MENU' }]]) : sendText(wa, 'I could not load businesses right now. Please try again shortly.'); p.res = { items: d.items || [], sponsored: d.sponsored || [], radius: d.radius_km, widened: d.widened, asked: d.asked_km }; }
+  const R = p.res, catName = (cfg.categories.find((c) => c[0] === p.cat) || [])[1];
+  const pages = Math.max(1, Math.ceil(R.items.length / PL_PAGE)); p.page = Math.min(Math.max(0, p.page || 0), pages - 1);
+  const slice = R.items.slice(p.page * PL_PAGE, p.page * PL_PAGE + PL_PAGE);
+  const spons = p.page === 0 ? R.sponsored.slice(0, 2) : [];
+  const where = p.place === 'you' ? 'you' : p.place;
+  const filt = [catName, p.open && 'Open now', p.offers && 'Offers'].filter(Boolean).join(' · ');
+  const line = (b, i, sp) => `${sp ? '📣' : `${i}.`} *${plClean(b.name)}*${b.verified ? ' ✔' : ''}\n     ${[plKm(b.distance_km), plClean((cfg.categories.find((c) => c[0] === b.category) || [])[1] || b.category, 20), b.open_now === true ? '🟢 Open' : b.open_now === false ? '⚪ Closed' : '', b.offer ? '🎁 ' + plClean(b.offer.title, 24) : '', sp ? '_Sponsored_' : ''].filter(Boolean).join(' · ')}`;
+  const all = [...spons.map((b) => [b, true]), ...slice.map((b) => [b, false])];
+  let n = 0; const lines = all.map(([b, sp]) => line(b, sp ? 0 : ++n + p.page * PL_PAGE, sp));
+  const head = `📍 *${cfg.label}* · within ${R.radius != null ? Math.round(R.radius * 10) / 10 : p.radius} km of ${where}${filt ? `\n_${filt}_` : ''}${R.widened ? `\n_Nothing close by, so I widened the search to ${Math.round(R.radius)} km._` : ''}`;
+  const text = all.length ? `${head}\n\n${lines.join('\n\n')}\n\n_${R.items.length} found${pages > 1 ? ` · page ${p.page + 1}/${pages}` : ''}_` : `${head}\n\nNo businesses found with these filters. Try a wider radius or clear a filter.`;
+  if (!isTg(wa)) {
+    const rows = all.slice(0, 10).map(([b, sp]) => ({ id: `PL:d:${b.id}`, title: clip(plClean(b.name, 24), 24), description: clip(`${plKm(b.distance_km)} · ${sp ? 'Sponsored' : plClean(b.category, 16)}${b.open_now === true ? ' · Open' : ''}`, 72) }));
+    if (!rows.length) return sendButtons(wa, text.replace(/[_]/g, ''), [{ id: 'AROUND_AGAIN', title: 'Change place' }, { id: 'MENU', title: 'Menu' }]);
+    try { return await graph({ to: wa, type: 'interactive', interactive: { type: 'list', body: { text: beautify(text).replace(/_/g, '').slice(0, 1024) }, action: { button: 'Open list', sections: [{ title: 'Nearby', rows }] } } }); }
+    catch (e) { return sendText(wa, text.replace(/_/g, '') + '\n\nOpen the business pages from the Net365 app: ' + NET365_PUBLIC_URL + '/?around=1'); }
+  }
+  const kb = all.map(([b, sp]) => [{ text: clip(`${sp ? '📣' : '▸'} ${plClean(b.name, 30)} · ${plKm(b.distance_km)}`, 60), callback_data: `PL:d:${b.id}` }]);
+  kb.push([{ text: `🗂 ${catName ? clip(catName, 14) : 'Category'}`, callback_data: 'PL:cats' }, { text: `📏 ${p.radius} km`, callback_data: 'PL:rad' }]);
+  kb.push([{ text: `${p.open ? '✅' : '🟢'} Open now`, callback_data: 'PL:open' }, { text: `${p.offers ? '✅' : '🎁'} Offers`, callback_data: 'PL:off' }]);
+  if (pages > 1) kb.push([{ text: '◀', callback_data: `PL:pg:${p.page - 1}` }, { text: `${p.page + 1}/${pages}`, callback_data: 'PL:noop' }, { text: '▶', callback_data: `PL:pg:${p.page + 1}` }]);
+  kb.push([{ text: '📍 Change place', callback_data: 'PL:ask' }, { text: '🏪 Add my business', url: `${NET365_PUBLIC_URL}/?around=1` }]);
+  kb.push([{ text: '⬅ Menu', callback_data: 'MENU' }]);
+  return plPut(wa, text, kb);
+}
+async function plDetail(wa, id) {
+  const s = getSession(wa), cfg = await plCfg();
+  const r = await net365Get(`/api/places/${encodeURIComponent(id)}`);
+  const b = r.data && (r.data.place || r.data.item || r.data);
+  if (r.status !== 200 || !b || !b.name) return isTg(wa) ? tgSend(wa, 'That business is no longer listed.', [[{ text: '⬅ Back', callback_data: 'PL:back' }]]) : sendText(wa, 'That business is no longer listed.');
+  const cat = (cfg.categories.find((c) => c[0] === b.category) || [])[1] || b.category;
+  const p = s.data.pl, dist = p && b.lat != null ? haversineKm(p.lat, p.lng, b.lat, b.lng) : null;
+  const hours = b.always_open ? 'Open 24 hours' : (b.open_time && b.close_time ? `${b.open_time} – ${b.close_time}` : '');
+  const text = [`🏪 *${plClean(b.name, 80)}*${b.verified ? ' ✔ Verified' : ''}`, [plClean(cat, 24), dist != null ? plKm(dist) : ''].filter(Boolean).join(' · '),
+    b.open_now === true ? '🟢 Open now' : b.open_now === false ? '⚪ Closed now' : '', hours && `🕒 ${hours}`, (b.address || b.city) && `📌 ${plClean([b.address, b.city].filter(Boolean).join(', '), 120)}`,
+    b.description && `\n${plClean(b.description, 400)}`, b.offer && `\n🎁 *${plClean(b.offer.title, 60)}*${b.offer.text ? '\n' + plClean(b.offer.text, 200) : ''}`,
+    b.accepts_net365 ? '\n✅ Accepts Net365 payments' : '', b.dealer ? '🤝 Net365 dealer' : '',
+    '\n_Always confirm prices and opening hours with the business._'].filter((x) => x !== '' && x != null && x !== false).join('\n');
+  if (!isTg(wa)) return sendText(wa, text.replace(/_/g, '') + (b.whatsapp ? `\n\nWhatsApp: https://wa.me/${String(b.whatsapp).replace(/\D/g, '')}` : b.phone ? `\n\nCall: ${b.phone}` : '') + (b.url ? `\n${b.url}` : ''));
+  const row1 = [];
+  const waNum = String(b.whatsapp || '').replace(/\D/g, '');
+  if (waNum.length >= 10) row1.push({ text: '💬 WhatsApp', url: `https://wa.me/${waNum}` });
+  if (b.phone) row1.push({ text: '📞 Call', callback_data: `PL:tel:${b.id}` });
+  const row2 = [];
+  if (b.lat != null && b.lng != null) row2.push({ text: '🧭 Map', callback_data: `PL:map:${b.id}` });
+  if (b.url && publicHttps(b.url)) row2.push({ text: '🔗 Page', url: b.url });
+  const kb = [row1, row2].filter((x) => x.length);
+  kb.push([{ text: '⬅ Back to list', callback_data: 'PL:back' }]);
+  s.data.plDet = { id: b.id, name: b.name, lat: b.lat, lng: b.lng, phone: b.phone, addr: b.address };
+  return plPut(wa, text, kb);
+}
+function haversineKm(a, b, c, d) {
+  const R = 6371, rad = (x) => (x * Math.PI) / 180, dLa = rad(c - a), dLo = rad(d - b);
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(rad(a)) * Math.cos(rad(c)) * Math.sin(dLo / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const plEvent = (id, type) => net365.post(`/api/places/${encodeURIComponent(id)}/event`, { kind: type }, { timeout: 8000, validateStatus: () => true }).catch(() => {});
+
+async function plTap(wa, msg) {
+  const s = getSession(wa), id = String(msg.id || '');
+  const [, act, arg] = id.split(':');
+  if (act === 'go') { s.data.plMsg = null; return plHome(wa); }
+  if (act === 'noop') return true;
+  if (act === 'ask') { s.data.pl = null; return plAsk(wa); }
+  if (act === 'city') {
+    const c = PL_CITIES[Number(arg)]; if (!c) return plAsk(wa);
+    const cfg = await plCfg();
+    s.data.pl = { lat: c[1], lng: c[2], place: c[0], cat: '', radius: cfg.def, open: false, offers: false, page: 0, at: Date.now() }; s.data.plAwait = 0;
+    return plList(wa, true);
+  }
+  const p = s.data.pl;
+  if (!p) return plAsk(wa);
+  const cfg = await plCfg();
+  if (act === 'back') return plList(wa, false);
+  if (act === 'cats') {
+    const rows = [[{ text: p.cat ? '🗂 All categories' : '✅ All categories', callback_data: 'PL:cat:all' }]];
+    const cs = cfg.categories.map((c) => ({ text: `${p.cat === c[0] ? '✅ ' : ''}${c[2] || ''} ${clip(c[1], 16)}`.trim(), callback_data: `PL:cat:${c[0]}` }));
+    for (let i = 0; i < cs.length; i += 2) rows.push(cs.slice(i, i + 2));
+    rows.push([{ text: '⬅ Back', callback_data: 'PL:back' }]);
+    return plPut(wa, '🗂 *Choose a category*', rows);
+  }
+  if (act === 'cat') { p.cat = arg === 'all' ? '' : (cfg.categories.some((c) => c[0] === arg) ? arg : ''); p.page = 0; return plList(wa, true); }
+  if (act === 'rad') {
+    const opts = [1, 3, 5, 10, 25, 50].filter((k) => k <= cfg.max);
+    const rows = []; for (let i = 0; i < opts.length; i += 3) rows.push(opts.slice(i, i + 3).map((k) => ({ text: `${p.radius === k ? '✅ ' : ''}${k} km`, callback_data: `PL:r:${k}` })));
+    rows.push([{ text: '⬅ Back', callback_data: 'PL:back' }]);
+    return plPut(wa, '📏 *How far should I look?*', rows);
+  }
+  if (act === 'r') { const k = Number(arg); if ([1, 3, 5, 10, 25, 50].includes(k) && k <= cfg.max) { p.radius = k; p.page = 0; } return plList(wa, true); }
+  if (act === 'open') { p.open = !p.open; p.page = 0; return plList(wa, true); }
+  if (act === 'off') { p.offers = !p.offers; p.page = 0; return plList(wa, true); }
+  if (act === 'pg') { p.page = Number(arg) || 0; return plList(wa, false); }
+  if (act === 'd') return plDetail(wa, arg);
+  const det = s.data.plDet;
+  if (act === 'map' && det && String(det.id) === String(arg) && det.lat != null) {
+    plEvent(arg, 'directions');
+    await tgCall('sendVenue', { chat_id: tgId(wa), latitude: det.lat, longitude: det.lng, title: plClean(det.name, 80), address: plClean(det.addr || 'Open in Maps for directions', 100) }).catch(() => {});
+    return true;
+  }
+  if (act === 'tel' && det && String(det.id) === String(arg) && det.phone) {
+    plEvent(arg, 'call');
+    const digits = String(det.phone).replace(/[^\d+]/g, '');
+    const intl = digits.startsWith('+') ? digits : digits.startsWith('0') ? '+234' + digits.slice(1) : digits;
+    await tgCall('sendContact', { chat_id: tgId(wa), phone_number: intl, first_name: plClean(det.name, 60) }).catch(() => {});
+    return true;
+  }
+  return plList(wa, false);
+}
+
+// ---- Branded dashboard picture (Telegram menu) ----
+const DASH_FILE = nodePath.join(__dirname, 'assets', 'net365_dashboard.png');
+const DASH_EVERY_MS = Number(env('DASH_EVERY_MIN', 5)) * 60 * 1000;   // between picture menus per chat; in between, the quick text menu keeps chats short. 0 = every time
+const dashSeen = new Map();
+let dashFileId = null;
+async function sendDashboard(to, intro, kb) {
+  if (String(env('DASH_IMAGE', 'true')).toLowerCase() === 'false') return false;
+  if (DASH_EVERY_MS > 0 && Date.now() - (dashSeen.get(to) || 0) < DASH_EVERY_MS) return false;
+  const caption = beautify(intro).slice(0, 1000), markup = { inline_keyboard: kb };
+  try {
+    if (dashFileId) {
+      try { await tgCall('sendPhoto', { chat_id: tgId(to), photo: dashFileId, caption: tgHtml(caption), parse_mode: 'HTML', reply_markup: markup }); dashSeen.set(to, Date.now()); return true; }
+      catch (e) { if (!/file|wrong|not found|invalid/i.test(e.message)) throw e; dashFileId = null; }
+    }
+    if (!fsLang.existsSync(DASH_FILE)) return false;
+    const res = await tgUploadPhoto(tgId(to), fsLang.readFileSync(DASH_FILE), 'net365_dashboard.png', caption, markup);
+    const ph = res && res.photo; if (ph && ph.length) dashFileId = ph[ph.length - 1].file_id;
+    dashSeen.set(to, Date.now()); return true;
+  } catch (e) { log('⚠️ dashboard picture failed, sending the text menu', mask(tgId(to)), e.message); return false; }
+}
+
+// One menu per customer action: whatever triggers the menu twice (a double /start, a link completing, a retry), the customer sees one.
+const inboundSeq = new Map();   // chat -> number of messages received from the customer
+const menuMark = new Map();     // chat -> { seq, t } of the last menu sent
+const menuSentRecently = (to, ms) => { const m = menuMark.get(to); return !!m && Date.now() - m.t < ms; };
 async function sendMenu(to, intro) {
+  const seq = inboundSeq.get(to) || 0, mk = menuMark.get(to);
+  if (mk && mk.seq === seq) return;                       // already answered this message with a menu
+  menuMark.set(to, { seq, t: Date.now() });
   const lang = getLang(to);
-  const { R, MAIN: MAIN_DEFAULT } = menuSets(lang);
-  const MAIN = navApply(MAIN_DEFAULT, await navOrder(to));
+  const { R, PAY: MENU_PAY, PLAN: MENU_PLAN, MORE: MENU_MORE } = menuSets(lang);
   if (isTg(to)) {
-    const kb = tgRows(MAIN, 2); kb.push([{ text: R.MORE.title, callback_data: 'MORE' }]);
+    const gridBtn = (id, title) => ({ id, title });
+    const plOn = (await plCfg()).enabled;
+    const grid = [
+      gridBtn('AIRTIME', '📱 Airtime'), gridBtn('DATA', '📶 Data'),
+      gridBtn('UTILITY_ELECTRICITY', '💡 Electricity'), gridBtn('UTILITY_CABLE', '📺 Cable TV'),
+      ...(plOn ? [gridBtn('AROUND', `📍 ${plCfgCache.v.label}`)] : []), gridBtn('ASK_PROMPT', '🤖 Ask Net365'),
+      gridBtn('DEALER', '🤝 Dealer'), gridBtn('INVITE', '🎁 Refer a friend'),
+      gridBtn('EDU', '📚 Education'), gridBtn('HISTORY', '📜 History'),
+      gridBtn('PROFILE', '👤 Profile'), gridBtn('MORE', '··· More'),
+      ...((await connect.enabled()) ? [gridBtn('CONNECT', '🔗 Buyers & sellers')] : []),
+    ];
+    const kb = tgRows(grid, 2);
+    const qp = await quickPayItems(to);
+    qp.slice().reverse().forEach((i) => kb.unshift([{ text: clip(`⚡ ${QUICK_ICON[i.kind]} ${qpName(i)}${i.last_amount ? ' · ' + naira(i.last_amount) : ''}`, 60), callback_data: 'SV_' + i.id }]));
     if (MINI_APP_URL) kb.unshift([{ text: i18n.tr(lang, 'ui.openapp'), web_app: { url: MINI_APP_URL } }]);
+    if (await sendDashboard(to, intro, kb)) return true;
     return tgSend(to, intro, kb);
   }
   // WhatsApp lists hold 10 rows in total
+  const qpItems = (await quickPayItems(to)).slice(0, Math.max(0, Math.min(3, 10 - MENU_PAY.length - MENU_PLAN.length - 1)));
+  const room = 10 - MENU_PAY.length - MENU_PLAN.length - qpItems.length;
   const sections = [
-    { title: clip(i18n.tr(lang, 'sec.pay'), 24), rows: MAIN.map(waRow) },
-    { title: clip(i18n.tr(lang, 'sec.more'), 24), rows: [R.MORE].map(waRow) },
+    ...(qpItems.length ? [{ title: '⚡ Quick pay', rows: qpItems.map((i) => ({ id: 'SV_' + i.id, title: clip(i.label, 24), description: clip(`${QUICK_ICON[i.kind]} ${qpMask(i)}Tap to pay${i.last_amount ? ' ' + naira(i.last_amount) : ''} again`, 72) })) }] : []),
+    { title: clip(i18n.tr(lang, 'sec.pay'), 24), rows: MENU_PAY.map(waRow) },
+    { title: clip(i18n.tr(lang, 'sec.plan'), 24), rows: MENU_PLAN.map(waRow) },
+    { title: clip(i18n.tr(lang, 'sec.more'), 24), rows: MENU_MORE.slice(0, Math.max(1, room)).map(waRow) },
   ];
   try {
     await graph({
@@ -1138,7 +1310,7 @@ async function sendMenu(to, intro) {
     });
   } catch (e) {
     log('⚠️ list failed, using text', mask(to), e.response?.data?.error?.message || e.message);
-    await sendText(to, `${intro}\n\nType a command: *airtime*, *bills*, *gift cards*, *spending*, *schedules*, *history*, *saved*, *link*, *language* or *help*.`);
+    await sendText(to, `${intro}\n\nType a command: *airtime*, *bills*, *spending*, *schedules*, *history*, *saved*, *link*, *language* or *help*.`);
   }
 }
 
@@ -1223,30 +1395,9 @@ const COUNTRIES = [
   ['DE', 'Germany', '🇩🇪', '49'], ['ES', 'Spain', '🇪🇸', '34'], ['IT', 'Italy', '🇮🇹', '39'],
   ['IE', 'Ireland', '🇮🇪', '353'], ['NL', 'Netherlands', '🇳🇱', '31'], ['AU', 'Australia', '🇦🇺', '61'],
   ['IN', 'India', '🇮🇳', '91'], ['PH', 'Philippines', '🇵🇭', '63'],
-  ['CM', 'Cameroon', '🇨🇲', '237'], ['RW', 'Rwanda', '🇷🇼', '250'], ['SZ', 'Eswatini', '🇸🇿', '268'], ['YE', 'Yemen', '🇾🇪', '967'],
 ].map(([cc, name, flag, dial]) => ({ cc, name, flag, dial }));
 // Customers just type the number and Net365 works out local vs foreign, the country and the network, so the "Airtime abroad" menu
 // entries are hidden by default. Typing "abroad" still works. Set INTL_MENU_VISIBLE=true to show them again.
-// The short list above is only the favourites. The full list (every country Net365 sells airtime to) comes from the Net365 server.
-const flagOf = (cc) => { try { return String.fromCodePoint(...[...cc].map((ch) => 0x1F1E6 + ch.charCodeAt(0) - 65)); } catch (_) { return '🌍'; } };
-let COUNTRIES_LOADED_AT = 0;
-async function loadCountries() {
-  try {
-    const r = await net365Get('/api/countries');
-    const list = Array.isArray(r.data) ? r.data : Array.isArray(r.data && r.data.countries) ? r.data.countries : [];
-    if (r.status !== 200 || !list.length) return;
-    const have = new Set(COUNTRIES.map((c) => c.cc));
-    let added = 0;
-    for (const c of list) {
-      const cc = String(c.isoName || c.iso || c.code || '').toUpperCase();
-      if (!/^[A-Z]{2}$/.test(cc) || cc === 'NG' || have.has(cc)) continue;
-      const dial = String((c.callingCodes && c.callingCodes[0]) || '').replace(/\D/g, '');
-      COUNTRIES.push({ cc, name: String(c.name || regionName(cc)), flag: flagOf(cc), dial: dial || '', extra: true }); have.add(cc); added++;
-    }
-    if (added) { DIAL_SORTED = [...COUNTRIES].filter((x) => x.dial).sort((a, b) => b.dial.length - a.dial.length); log(`🌍 countries loaded: ${COUNTRIES.length} (+${added})`); }
-    COUNTRIES_LOADED_AT = Date.now();
-  } catch (e) { log('⚠️ could not load the full country list:', e.message); }
-}
 const INTL_VISIBLE = INTL_ENABLED && String(env('INTL_MENU_VISIBLE', 'false')).toLowerCase() === 'true';
 
 // Services in the Bills & services hub that are backed by the VTpass products.
@@ -1256,10 +1407,69 @@ const INTL_VISIBLE = INTL_ENABLED && String(env('INTL_MENU_VISIBLE', 'false')).t
 const SVC_DEFAULTS = { DATA: 'soon', EDU: 'live', INSURANCE: 'off', TV: 'live' };
 // TV = the VTpass TV flow (DStv/GOtv/StarTimes/Showmax). 'live' replaces the older cable-biller list; otherwise that older flow stays.
 const SVC_BUILT = new Set(['DATA', 'EDU', 'TV', 'INSURANCE']);
+// The website, the app and the bots follow the same admin switch: the backend's /api/hub/config says which services are on
+// (Admin > Provider Routing > VTpass ON/OFF). It can only hide or demote a service, never open one, and a failed lookup changes nothing.
+let OPAY_ON = false;
+let MONNIFY_ON = false;
+let FLW_ON = false;   // Flutterwave: offered everywhere once the backend reports it on
+let OPAY_SEEN = false;
+let GW_ORDER = [], GW_OFF = [];
+const payPrefCache = new Map();
+/** Gateways to offer this customer, best first: the one they used last, then the admin's order. Only ones that are switched on. */
+async function gatewayChoices(wa) {
+  const withFlw = FLW_ON;
+  let last = '';
+  const hit = payPrefCache.get(wa);
+  if (hit && Date.now() - hit.t < 60 * 1000) last = hit.m;
+  else {
+    try { const r = await bot('/api/whatsapp/pay-pref', { wa }); last = (r.status === 200 && r.data.method) || ''; } catch (e) { /* no preference */ }
+    payPrefCache.set(wa, { t: Date.now(), m: last });
+  }
+  const on = (k) => !GW_OFF.includes(k) && (k !== 'opay' || OPAY_ON) && (k !== 'monnify' || MONNIFY_ON) && (k !== 'flutterwave' || withFlw);
+  const known = ['monnify', 'paystack', 'opay', 'flutterwave'];
+  const base = (GW_ORDER.length ? GW_ORDER : ['monnify', 'paystack', 'opay']).filter((k) => known.includes(k) && on(k));
+  if (withFlw && !base.includes('flutterwave') && on('flutterwave')) base.push('flutterwave');
+  if (!base.length) base.push('paystack');
+  if (last && base.includes(last)) { base.splice(base.indexOf(last), 1); base.unshift(last); }
+  return { list: base, last };
+}
+const GW_TITLE = { paystack: 'Paystack (card)', opay: 'OPay', monnify: 'Monnify', flutterwave: 'Flutterwave' };
+async function refreshPaymentMethods() {
+  try {
+    const r = await net365Get('/api/payment/methods');
+    if (r && r.status === 200 && r.data) {
+      const now = !!r.data.opay;
+      if (now !== OPAY_ON || !OPAY_SEEN) log(`💳 OPay is ${now ? 'ON' : 'OFF'} (from the backend)`);
+      OPAY_ON = now;
+      MONNIFY_ON = !!r.data.monnify;
+      GW_ORDER = Array.isArray(r.data.order) ? r.data.order : []; GW_OFF = Array.isArray(r.data.off) ? r.data.off : [];
+      FLW_ON = !!r.data.flutterwave || (GW_ORDER.includes('flutterwave') && !GW_OFF.includes('flutterwave'));
+    } else log('⚠️ OPay check failed: backend answered', r && r.status);
+    OPAY_SEEN = true;
+  } catch (e) { /* keep the last answer */ }
+}
+setTimeout(refreshPaymentMethods, 3000);
+setInterval(refreshPaymentMethods, 60 * 1000);
+let HUB_SERVICES = null;
+const HUB_KEY = { DATA: 'data', EDU: 'education', TV: 'tv', INSURANCE: 'insurance' };
+async function refreshHubServices() {
+  try {
+    const r = await net365Get('/api/hub/config');
+    if (r && r.status === 200 && r.data && r.data.success && r.data.services) HUB_SERVICES = r.data.services;
+  } catch (e) { /* keep the last answer */ }
+}
+setTimeout(refreshHubServices, 3000);
+setInterval(refreshHubServices, 30 * 1000);
 const svcState = (k) => {
   const v = String(env('SVC_' + k, SVC_DEFAULTS[k] || 'off')).toLowerCase();
-  const st = ['off', 'soon', 'live'].includes(v) ? v : 'soon';
-  return st === 'live' && !SVC_BUILT.has(k) ? 'soon' : st;
+  let st = ['off', 'soon', 'live'].includes(v) ? v : 'soon';
+  if (st === 'live' && !SVC_BUILT.has(k)) st = 'soon';
+  const h = HUB_KEY[k] && HUB_SERVICES ? HUB_SERVICES[HUB_KEY[k]] : null;
+  // No explicit SVC_<k> env: the backend's switch decides, so Data opens when the admin turns it on.
+  if (h === 'live' && SVC_BUILT.has(k) && String(env('SVC_' + k, '')) === '') return 'live';
+  if (h === 'off') return 'off';
+  if (h === 'soon' && st === 'live') return 'soon';
+  return st;
 };
 const svcVisible = (k) => svcState(k) !== 'off';
 // Country detection for ANY number. Optional: `npm i libphonenumber-js`. Without it the built-in dial-code table above is used.
@@ -1280,14 +1490,14 @@ function findCountry(text) {
   const t = String(text || '').trim().toLowerCase();
   if (!t) return null;
   if (ALIASES[t]) return COUNTRIES.find((c) => c.cc === ALIASES[t]) || null;
-  return COUNTRIES.find((c) => c.cc.toLowerCase() === t || c.name.toLowerCase() === t) || COUNTRIES.find((c) => t.length >= 3 && c.name.toLowerCase().startsWith(t)) || COUNTRIES.find((c) => t.length >= 5 && c.name.toLowerCase().includes(t)) || null;
+  return COUNTRIES.find((c) => c.cc.toLowerCase() === t || c.name.toLowerCase() === t) || COUNTRIES.find((c) => t.length >= 4 && c.name.toLowerCase().startsWith(t)) || null;
 }
 /** "+233 24 123 4567" -> { country, national } using the longest matching dial code (+1 resolves to US). */
 function countryFromPlus(text) {
   const raw = String(text || '').trim();
   if (!raw.startsWith('+')) return null;
   const d = raw.replace(/\D/g, '');
-  const c = [...COUNTRIES].filter((x) => x.dial).sort((a, b) => b.dial.length - a.dial.length).find((x) => d.startsWith(x.dial));
+  const c = [...COUNTRIES].sort((a, b) => b.dial.length - a.dial.length).find((x) => d.startsWith(x.dial));
   return c ? { country: c, national: d.slice(c.dial.length).replace(/^0+/, '') } : null;
 }
 function intlNational(country, input) {
@@ -1331,10 +1541,9 @@ function parseAmount(text) {
   return Number.isFinite(v) ? Math.round(v * 100) / 100 : null;
 }
 
-const MENU_WORDS = /^((hi|hello|hey|menu|start|home|hola|bonjour|salut|salam|sannu|nnoo|bawo|good (morning|afternoon|evening))\b|مرحبا|مرحباً|أهلا|اهلا|السلام عليكم|你好|您好|开始)/i;
+const MENU_WORDS = /^((hi|hello|hey|menu|start(?!\s+(?:ads|adverts|updates|promos)\b)|home|hola|bonjour|salut|salam|sannu|nnoo|bawo|good (morning|afternoon|evening))\b|مرحبا|مرحباً|أهلا|اهلا|السلام عليكم|你好|您好|开始)/i;
 function intentFrom(text) {
   const t = text.toLowerCase();
-  if (/^(my (receipt )?(contact|contacts|details|number and email)|(receipt )?contact (details|info)|change (my )?(receipt )?(contact|number|phone|email))$/.test(t)) return 'CONTACT';
   if (INTL_ENABLED && /^(abroad|international|foreign|overseas|send airtime abroad|airtime abroad)\b/.test(t)) return 'INTL';
   if (/^(resend |send |show |get |my |lost |forgot |missing )*(my )?(electricity |light |power |meter |nepa |prepaid )?token( again)?$/.test(t) || /^(resend|send again) (my )?(electricity |power |meter )?token/.test(t)) return 'TOKEN';
   if (/^(my (tickets?|reports?)|tickets?)$/.test(t)) return 'VOICE_TICKETS';
@@ -1345,8 +1554,8 @@ function intentFrom(text) {
   if (/^(insurance|motor insurance|car insurance|third[- ]party)\b/.test(t)) return 'INSURANCE';
   if (/^(1|airtime|buy|buy airtime|recharge|top ?up)\b/.test(t)) return 'AIRTIME';
   if (/^(bills?|utilities|electricity|power bill|dstv|gotv|startimes|cable tv)\b/.test(t)) return 'BILLS';
-  if (/^(gift ?cards? code|resend (my )?(gift ?card )?code|my (gift ?card )?code)/.test(t)) return 'GIFTCODE';
-  if (/^(gift ?cards?|vouchers?|steam|playstation|xbox|apple card|google play|netflix|spotify|amazon)\b/.test(t)) return 'GIFTCARD';
+  if (GIFTCARDS_ON && /^(gift ?cards? code|resend (my )?(gift ?card )?code|my (gift ?card )?code)/.test(t)) return 'GIFTCODE';
+  if (GIFTCARDS_ON && /^(gift ?cards?|vouchers?|steam|playstation|xbox|apple card|google play|netflix|spotify|amazon)\b/.test(t)) return 'GIFTCARD';
   if (/^(offers?|deals?|promos?|promotions?)\b/.test(t)) return 'OFFERS';
   if (/^(bulk|bulk recharge|bulk airtime|bulk top ?up|business api|api|developers?|integration)\b/.test(t)) return 'WEBONLY';
   if (WALLET_ENABLED && /^(2|balance|wallet|bal)\b/.test(t)) return 'BALANCE';
@@ -1354,6 +1563,7 @@ function intentFrom(text) {
   if (/^(4|history|transactions?|statement)\b/.test(t)) return 'HISTORY';
   if (/^(spending|spend|expenses?|expenditure|insights?|my money|monitor|analytics|budget)\b/.test(t)) return 'SPENDING';
   if (/^(reports?|weekly report|monthly report|money report)\b/.test(t)) return 'REPORTS';
+  if (/^(profile|my profile|account|my account|my details|who am i)$/.test(t)) return 'PROFILE';
   if (/^(more|more options|everything)$/.test(t)) return 'MORE';
   if (/^(schedules?|scheduler|scheduled|reminders?|recurring|auto ?top ?up)\b/.test(t)) return 'SCHEDULE';
   if (/^(5|link|register|sign ?up)\b/.test(t)) return 'LINK';
@@ -1365,17 +1575,16 @@ function intentFrom(text) {
   if (/^(my card|saved card|card)\b/.test(t)) return 'CARD';
   if (/^(unfreeze|un-freeze)\b/.test(t)) return 'UNFREEZE';
   if (/^(unlink|disconnect)\b/.test(t)) return 'UNLINK';
-  if (/^(talk to (support|a person|an agent|human)|support|agent|human|contact support)\b/.test(t)) return 'SUPPORT';
-  if (/^ask net365\b/.test(t)) return 'ASKNET';
-  if (/^(customi[sz]e( my)? menu|my menu|menu settings)$/.test(t)) return 'NAVSET';
-  if (/^(suggested|recommended)( for me)?$/.test(t)) return 'NAV_REC';
-  if (/^(6|help)\b/.test(t)) return 'HELP';
+  if (/^(around me|around|near me|nearby|close to me|discover|happening around me)$/.test(t)) return 'AROUND';
+  if (/^(dealer|dealers|my dealer|dealer account|become a dealer|be a dealer|reseller|commission)\b/.test(t)) return 'DEALER';
+  if (/^(6|help|support|agent)\b/.test(t)) return 'HELP';
   return null;
 }
 
 function explainApiError(r, fallback) {
   const d = r.data || {};
   if (r.status === 401) return 'Your session could not be verified. Please try again.';
+  if (d.error_code === 'PROFILE_INCOMPLETE') return '📱 Please verify your phone number before paying. Reply *verify phone*. It takes a few seconds.';
   return d.error || d.message || fallback;
 }
 
@@ -1386,32 +1595,24 @@ function explainApiError(r, fallback) {
 // WRONG NETWORK: detection can be wrong (ported numbers, prefix fallback, sandbox stand-in operator), so the user can always
 // change it, exactly like on the website. Operator ids always come from the live operator list, never hard-coded.
 // ---------------------------------------------------------------------------
-const NET_DEFS = [['MTN', /mtn/i], ['Airtel', /airtel/i], ['Glo', /\bglo\b/i], ['T2', /9\s?mobile|etisalat|\bt2\b/i]];
+const NET_DEFS = [['MTN', /mtn/i], ['Airtel', /airtel/i], ['Glo', /\bglo\b/i], ['9mobile', /9\s?mobile|etisalat|\bt2\b|t2\s?mobile/i]];
 const netShort = (name) => { const h = NET_DEFS.find(([, rx]) => rx.test(String(name || ''))); return h ? h[0] : String(name || 'Network').replace(/\s*nigeria\s*/i, '').trim() || 'Network'; };
 let opCache = { t: 0, list: [] };
-// Reloadly's list can leave a network out (sandbox, a flagged operator, a renamed entry). A customer must still be able to pick it,
-// so any missing network falls back to the Net365 standard operator id (the same 49-52 ids the website backend uses). If Reloadly
-// then refuses it, the backend's routing hands the order to VTpass, which only needs the network name.
-const NG_FALLBACK = { MTN: ['49', 'MTN Nigeria'], Glo: ['50', 'Glo Nigeria'], Airtel: ['51', 'Airtel Nigeria'], T2: ['52', '9mobile Nigeria'] };
-const fallbackNg = (short) => ({ id: NG_FALLBACK[short][0], name: NG_FALLBACK[short][1], short, fallback: true });
-let opMissingLogged = '';
 async function ngOperators() {
   if (Date.now() - opCache.t < 10 * 60 * 1000 && opCache.list.length) return opCache.list;
   const r = await net365Get('/api/operators/country/NG');
   const arr = Array.isArray(r.data) ? r.data : (Array.isArray(r.data && r.data.operators) ? r.data.operators : []);
-  if (r.status !== 200 || !arr.length) return opCache.list.length ? opCache.list : NET_DEFS.map(([short]) => fallbackNg(short)); // an old list beats no list; no list at all beats an empty menu
-  const out = [], missing = [];
-  const notProduct = (o) => !/data|bundle|\bpin\b|voucher/i.test(o.name || '') && o.data !== true && o.pin !== true;
-  for (const [short, rx] of NET_DEFS) {
-    const base = arr.filter((o) => (o.operatorId || o.id) && rx.test(o.name || '') && notProduct(o));
-    const pick = (l) => l.sort((a, b) => String(a.name).length - String(b.name).length)[0];
-    const c = pick(base.filter((o) => !o.status || /active/i.test(o.status))) || pick(base); // an unusual status text must not hide the network
-    if (c) out.push({ id: String(c.operatorId || c.id), name: c.name, short });
-    else { out.push(fallbackNg(short)); missing.push(short); }
+  if (r.status !== 200 || !arr.length) {
+    if (opCache.list.length) return opCache.list; // an old list beats no list
+    return [['MTN', '49'], ['Airtel', '51'], ['Glo', '50'], ['9mobile', '52']].map(([short, id]) => ({ id, name: short + ' Nigeria', short }));
   }
-  const key = missing.join(',');
-  if (key !== opMissingLogged) { opMissingLogged = key; if (key) log('⚠️ Reloadly did not list these Nigerian networks, using standard ids instead:', key); }
-  opCache = { t: Date.now(), list: out };
+  const out = [];
+  for (const [short, rx] of NET_DEFS) {
+    const c = arr.filter((o) => (o.operatorId || o.id) && rx.test(o.name || '') && !/data|bundle|\bpin\b|voucher/i.test(o.name || '') && o.data !== true && o.pin !== true && (!o.status || /active/i.test(o.status)))
+      .sort((a, b) => String(a.name).length - String(b.name).length)[0];
+    if (c) out.push({ id: String(c.operatorId || c.id), name: c.name, short });
+  }
+  if (out.length) opCache = { t: Date.now(), list: out };
   return out;
 }
 // A correction is remembered per chat and number, so the same mistake is not made twice.
@@ -1430,9 +1631,10 @@ function saveNet() {
 }
 /** The last successful (or customer-confirmed) network for a number comes from the Net365 database, so the website, mobile page and
  *  bots all share it. If the backend does not have the endpoint yet, this bot's own file is used instead. */
+const cleanOpName = (v) => (typeof v === 'string' && /sandbox/i.test(v) ? (v.replace(/\s*[(\[]?\s*sandbox(\s+test)?(\s+operator)?\s*[)\]]?/ig, '').replace(/^[\s\-–—]+|[\s\-–—]+$/g, '') || v) : v);
 async function netMemGet(wa, national, cc = 'NG') {
   const r = await bot('/api/whatsapp/netmem/get', { wa, number: national, country: cc });
-  if (r.status === 200 && r.data.success) return r.data.found ? { id: String(r.data.operator_id), name: r.data.operator_name, source: r.data.source, successes: Number(r.data.successes || 0) } : (netMem.get(wa + ':' + national) || null);
+  if (r.status === 200 && r.data.success) return r.data.found ? { id: String(r.data.operator_id), name: cleanOpName(r.data.operator_name), source: r.data.source, successes: Number(r.data.successes || 0) } : (netMem.get(wa + ':' + national) || null);
   return netMem.get(wa + ':' + national) || null;
 }
 async function netMemSet(wa, national, op, source = 'confirmed', cc = 'NG') {
@@ -1455,7 +1657,7 @@ async function applyNetMemory(wa, d, typedNetwork, source, mode = 'detect') {
   d.detected = { id: d.operatorId, name: d.operatorName };
   d.lastNet = hit;
   if (mode === 'detect' && source !== 'sandbox_fallback') return 'ask';
-  d.operatorId = hit.id; d.operatorName = hit.name; d.netRemembered = true; d.mismatch = null; d.guessed = false;
+  d.operatorId = hit.id; d.operatorName = cleanOpName(hit.name); d.netRemembered = true; d.mismatch = null; d.guessed = false;
   return 'applied';
 }
 function askPort(wa) {
@@ -1479,7 +1681,7 @@ async function askNetwork(wa) {
     await sendText(wa, `${text}\n\n${list.map((o, i) => `${i + 1}. ${o.short}`).join('\n')}`);
   }
 }
-async function setNetwork(wa, hit) {
+async function setNetwork(wa, hit, quiet = false) {
   const s = getSession(wa); const d = s.data;
   const det = d.detected || { id: d.operatorId, name: d.operatorName };
   const differs = String(hit.id) !== String(det.id) && netShort(det.name) !== hit.short;
@@ -1487,7 +1689,7 @@ async function setNetwork(wa, hit) {
   d.netOverride = differs ? { net: hit.short, found: netShort(det.name) } : null;
   await netMemSet(wa, d.national, { id: hit.id, name: hit.name }, 'chosen'); // the customer picked it, so it is the current truth
   if (differs) log('🔄 network override', mask(wa), `${netShort(det.name)} -> ${hit.short}`, d.detSource || '');
-  await sendText(wa, T(wa, 'net.set', { net: hit.short }));
+  if (!quiet) await sendText(wa, T(wa, 'net.set', { net: hit.short }));
   return d.amount ? airConfirm(wa) : askAmount(wa);
 }
 /** Add the "wrong network?" button (Telegram always; WhatsApp when a reply-button slot is free), otherwise a text hint. */
@@ -1511,6 +1713,33 @@ const FROZEN_TEXT = '🧊 *Purchases are frozen on this account.*\n\nReply *unfr
 // Server-enforced PIN step-up: a purchase from ₦20,000 up (or the foreign equivalent) comes back PIN_REQUIRED.
 // The bot parks a retry, asks for the PIN, and the PIN-verified token is used once for that retry.
 const stepupPending = new Map();
+// WRONG-NETWORK WARNING from the server (409 NETWORK_MISMATCH). The number may have been ported, so the customer chooses:
+// continue (we resend with confirm_network), change the number, or change the network. Returns true when it asked.
+// The confirmation only counts for the exact number and network it was given for.
+const netKey = (d) => `${d.national || d.full}:${d.operatorId}`;
+const netConfirmed = (d) => (d.netConfirmed && d.netConfirmed === netKey(d) ? true : undefined);
+async function needNetConfirm(wa, r, retry) {
+  if (!(r && r.status === 409 && r.data && r.data.code === 'NETWORK_MISMATCH')) return false;
+  const s = getSession(wa);
+  s.state = 'NET_CONFIRM';
+  s.data.netRetry = retry;
+  await sendButtons(wa, `⚠️ *Check the network*\n\n${r.data.error || 'This number looks like it belongs to a different network.'}\n\n0${s.data.national} · ${s.data.operatorName}\nNothing has been charged yet.`,
+    [{ id: 'MISMATCH_GO', title: 'Continue' }, { id: 'MISMATCH_NUMBER', title: 'Change number' }, { id: 'MISMATCH_NETWORK', title: 'Change network' }]);
+  return true;
+}
+async function netConfirmStep(wa, msg, lower) {
+  const s = getSession(wa);
+  const id = msg.id || ({ continue: 'MISMATCH_GO', 'change number': 'MISMATCH_NUMBER', 'change network': 'MISMATCH_NETWORK' })[lower];
+  if (id === 'MISMATCH_GO') {
+    const retry = s.data.netRetry;
+    s.data.netConfirmed = netKey(s.data); s.data.netRetry = null; s.data.dupOk = true; s.state = 'AIR_CONFIRM';
+    return retry();
+  }
+  if (id === 'MISMATCH_NUMBER') { reset(wa); return startIntent(wa, 'AIRTIME'); }
+  if (id === 'MISMATCH_NETWORK') { s.data.netRetry = null; s.state = 'AIR_CONFIRM'; return askNetwork(wa); }
+  return sendText(wa, 'Tap *Continue*, *Change number* or *Change network*, or reply *cancel*.');
+}
+
 function needStepUp(wa, r, retry) {
   if (!(r && r.data && r.data.code === 'PIN_REQUIRED')) return false;
   const s = getSession(wa);
@@ -1521,7 +1750,33 @@ function needStepUp(wa, r, retry) {
   return true;
 }
 // Reuses a freshly PIN-verified token (once), otherwise mints a normal PIN-less one.
+// ---- Agent attribution: which agent brought this chat. Attached to the customer's account the first time they authenticate. ----
+const chatAgent = new Map();   // wa -> { code, name, botId, done, tries, at }
+const AGENT_ON = !/^(0|false|no|off)$/i.test(env('AGENTS', 'true'));
+function noteChatAgent(wa, code, extra = {}) {
+  if (!AGENT_ON || !code) return;
+  const e = chatAgent.get(wa);
+  if (e && (e.done || e.code === code)) return;
+  chatAgent.set(wa, { code: String(code).toUpperCase(), done: false, tries: 0, at: Date.now(), ...extra });
+  if (chatAgent.size > 20000) chatAgent.delete(chatAgent.keys().next().value);
+}
+function agentAttachAfterAuth(wa, a) {
+  try {
+    const e = chatAgent.get(wa);
+    if (!e || e.done || e.busy || e.tries >= 5 || !a || a.status !== 200 || !a.data || !a.data.token) return;
+    e.busy = true; e.tries++;
+    asUser(a.data.token, 'POST', '/api/agents/attach', { code: e.code, source: isTg(wa) ? 'telegram' : 'whatsapp', bot_id: e.botId }).then((r) => {
+      e.busy = false;
+      if (r.status === 200 && r.data && r.data.success) e.done = true;   // ok / already / own / not_new / invalid: all final
+    }).catch(() => { e.busy = false; });
+  } catch (_) { /* never affects a payment */ }
+}
 async function authFor(wa) {
+  const a = await authForRaw(wa);
+  agentAttachAfterAuth(wa, a);
+  return a;
+}
+async function authForRaw(wa) {
   const s = getSession(wa);
   if (s.data && s.data._pt && Date.now() - (s.data._ptAt || 0) < 4 * 60000) {
     const token = s.data._pt; delete s.data._pt; delete s.data._ptAt;
@@ -1536,69 +1791,32 @@ async function pinAuth(wa, pin) {
   return r;
 }
 
+// Location-aware assistant: knows where the customer is, never offers a Nigerian-only service abroad,
+// and answers honestly (with live alternatives) for things Net365 does not have yet.
+// Net365 Connect (buyers and sellers). Optional: without the file the bot runs as before.
+let connect = { enabled: async () => false, handle: async () => false, notify: async () => false };
+try { connect = require('./net365_connect_bot')({ bot, sendText, sendButtons, sendMenu, getSession, isTg, graph, log }); }
+catch (e) { log('Net365 Connect chat not loaded:', e.message); }
+const ask = require('./net365_ask')({
+  bot, net365Get, sendText, sendButtons, isTg, getSession, reset, log, COUNTRIES, regionName, lpnCountry,
+  storeDir: LANG_STORE === 'memory' ? 'memory' : nodePath.dirname(LANG_STORE),
+  sendMenu, startIntent: (...a) => startIntent(...a), requireLinked, svcState, ngOperators, intlSetCountry,
+});
+
 async function startIntent(wa, intent, opts = {}) {
   const s = getSession(wa);
-  if (intent === 'CONTACT') return ctShow(wa);
-  if (intent === 'NAVSET' || intent === 'NAV_REC' || intent === 'NAV_LOCK' || intent === 'NAV_AUTO' || intent === 'NAV_RESET') {
-    reset(wa);
-    const act = intent === 'NAV_LOCK' ? 'lock' : intent === 'NAV_AUTO' ? 'auto' : intent === 'NAV_RESET' ? 'reset' : 'get';
-    const r = await bot('/api/bot/nav/prefs', { wa, action: act });
-    navCache.delete(wa);
-    if (r.status !== 200 || !r.data || !r.data.ok) return sendText(wa, '⚙️ Menu personalisation is not available right now. Your menu stays as it is.');
-    const d = r.data; const lang = getLang(wa);
-    const label = (id) => { const it = menuSets(lang).MAIN.find((x) => x.id === id); return it ? it.title : id; };
-    if (intent === 'NAV_REC') {
-      const recs = (d.recommended || []).slice(0, 3);
-      if (!recs.length) return sendButtons(wa, '💡 Nothing new to suggest right now. Use Net365 a little more and I will learn what helps you.', [{ id: 'NAVSET', title: 'Back' }, { id: 'MENU', title: 'Menu' }]);
-      const body = '*Suggested for you* 💡\n\n' + recs.map((x) => `${label(x.service)}: ${x.why}`).join('\n');
-      const btns = recs.map((x) => ({ id: x.service, title: clip(label(x.service), 20) }));
-      return isTg(wa) ? tgSend(wa, body, [...btns.map((b) => [{ text: b.title, callback_data: b.id }]), [{ text: 'Menu', callback_data: 'MENU' }]]) : sendButtons(wa, body, btns.slice(0, 3));
-    }
-    const note = intent === 'NAV_LOCK' ? '🔒 Your menu is locked. It will not move.\n\n' : intent === 'NAV_AUTO' ? '🔄 Auto menu is on. Net365 arranges your menu around how you use it.\n\n' : intent === 'NAV_RESET' ? '♻️ Menu reset to the default.\n\n' : '';
-    const pins = (d.pins || []).map(label).join(', ');
-    const body = `${note}*Your menu* ⚙️\n\nMode: *${d.mode === 'locked' ? 'Locked (it never moves)' : 'Auto (arranged for you)'}*\nPinned to the top: ${pins || '_none_'}`;
-    const lockBtn = d.mode === 'locked' ? { id: 'NAV_AUTO', title: '🔄 Auto menu' } : { id: 'NAV_LOCK', title: '🔒 Lock menu' };
-    if (isTg(wa)) return tgSend(wa, body, [[{ text: '📌 Pin a service', callback_data: 'NAV_PIN' }], [{ text: lockBtn.title, callback_data: lockBtn.id }, { text: '♻️ Reset', callback_data: 'NAV_RESET' }], [{ text: '💡 Suggested for you', callback_data: 'NAV_REC' }, { text: 'Menu', callback_data: 'MENU' }]]);
-    return sendButtons(wa, body + '\n\nReply *suggested* to see ideas for you.', [{ id: 'NAV_PIN', title: '📌 Pin a service' }, lockBtn, { id: 'NAV_RESET', title: '♻️ Reset menu' }]);
-  }
-  if (intent === 'NAV_PIN') {
-    const r = await bot('/api/bot/nav/prefs', { wa, action: 'get' });
-    if (r.status !== 200 || !r.data || !r.data.ok) return sendText(wa, '⚙️ Menu personalisation is not available right now.');
-    const lang = getLang(wa); const pins = r.data.pins || [];
-    const label = (id) => { const it = menuSets(lang).MAIN.find((x) => x.id === id); return it ? it.title : id; };
-    s.state = 'NAV_PIN'; s.data = { navList: NAV_POOL.slice() };
-    return sendText(wa, `*Pin a service* 📌\n\nPinned services stay at the top of your menu, always. You can pin up to 3.\n\n${NAV_POOL.map((id, i) => `${i + 1}. ${label(id)}${pins.includes(id) ? ' 📌' : ''}`).join('\n')}\n\nReply with a number to pin it (or unpin it), or *back*.`);
-  }
-  if (intent === 'SUPPORT') {
-    reset(wa);
-    const body = `*Talk to support* 💬\n\nTell us what went wrong and a real person will follow up here and by email. No calls needed.\n\n${V_WARN}`;
-    const go = isTg(wa)
-      ? tgSend(wa, body, [[{ text: 'Message support', callback_data: 'VOICE_REPORT' }], [{ text: 'My reports', callback_data: 'VOICE_TICKETS' }, { text: 'Menu', callback_data: 'MENU' }]])
-      : sendButtons(wa, body, [{ id: 'VOICE_REPORT', title: 'Message support' }, { id: 'VOICE_TICKETS', title: 'My reports' }, { id: 'MENU', title: 'Menu' }]);
-    return go;
-  }
-  if (intent === 'ASKNET') {
-    reset(wa);
-    const body = '*Ask Net365* 🤖\n\nGet a quick answer about your own spending and top-ups, or message a real person if something went wrong. No calls or emails needed.';
-    return isTg(wa)
-      ? tgSend(wa, body, [[{ text: '💬 Ask a question', callback_data: 'ASKQ' }], [{ text: '🧑‍💼 Talk to support', callback_data: 'SUPPORT' }], [{ text: 'My reports', callback_data: 'VOICE_TICKETS' }, { text: 'Menu', callback_data: 'MENU' }]])
-      : sendButtons(wa, body, [{ id: 'ASKQ', title: 'Ask a question' }, { id: 'SUPPORT', title: 'Talk to support' }, { id: 'MENU', title: 'Menu' }]);
-  }
-  if (intent === 'ASKQ') {
-    s.state = 'ASK_Q'; s.data = {};
-    return sendText(wa, '💬 *Ask Net365*\n\nType your question, for example:\n• How much did I spend on electricity last month?\n• Which number did I top up the most?\n• How much of my budget is left?\n\nNeed a person instead? Reply *support*.');
-  }
+  if (ask.NG_ONLY.has(intent) && !opts.askChecked && await ask.gate(wa, intent)) return;
   if (intent === 'HELP') {
     reset(wa);
     return sendText(wa,
       `${T(wa, 'help.title')}\n\n${card('Support', [['Email', SUPPORT_EMAIL], ['WhatsApp', SUPPORT_WHATSAPP], ['Web', NET365_PUBLIC_URL.replace(/^https?:\/\//, '')]])}\n` +
       `${T(wa, 'help.quickbuy')} *airtime 2000 mtn*, *recharge mtn 500*, *airtime 08012345678 500*, *airtime mum 500*.\n` +
-      `${T(wa, 'help.cmds')} *language*, *airtime*, *bills*, *gift cards*, *spending*, *schedules*, *reports*, *saved*, *business*, *pay CODE*, *card*, *again*, *status*, *offers*, *invite*, *link*, *menu*, *stop updates*.\n` +
+      `${T(wa, 'help.cmds')} *language*, *airtime*, *bills*, *spending*, *schedules*, *reports*, *saved*, *business*, *pay CODE*, *card*, *again*, *status*, *offers*, *invite*, *link*, *menu*, *stop updates*.\n` +
       `For a specific order, send: *status YOUR_REFERENCE*.\n\n` +
       T(wa, 'help.never')).then(async () => {
         try {
-          if (isTg(wa)) return await tgSend(wa, 'Something went wrong with an order, or want a person to look at it?', [[{ text: 'Talk to support', callback_data: 'VOICE_REPORT' }], [{ text: 'My reports', callback_data: 'VOICE_TICKETS' }, { text: 'Menu', callback_data: 'MENU' }]]);
-          return await sendButtons(wa, 'Something went wrong with an order, or want a person to look at it?', [{ id: 'VOICE_REPORT', title: 'Talk to support' }, { id: 'VOICE_TICKETS', title: 'My reports' }, { id: 'MENU', title: 'Menu' }]);
+          if (isTg(wa)) return await tgSend(wa, 'Something went wrong with an order, or want a person to look at it?', [[{ text: 'Report a problem', callback_data: 'VOICE_REPORT' }], [{ text: 'My reports', callback_data: 'VOICE_TICKETS' }, { text: 'Menu', callback_data: 'MENU' }]]);
+          return await sendButtons(wa, 'Something went wrong with an order, or want a person to look at it?', [{ id: 'VOICE_REPORT', title: 'Report a problem' }, { id: 'VOICE_TICKETS', title: 'My reports' }, { id: 'MENU', title: 'Menu' }]);
         } catch (_) { /* the help text already went out */ }
       });
   }
@@ -1625,10 +1843,10 @@ async function startIntent(wa, intent, opts = {}) {
     return sendButtons(wa, '*Link your account*\n\nHow would you like to sign in?\n_Sign in or create an account on a secure web page: your password never goes in this chat. Your PIN protects payments._',
       [{ id: 'LINK_WEB', title: 'Sign in / Sign up' }, ...(st.data && st.data.google ? [{ id: 'LINK_GOOGLE', title: 'Google' }] : []), { id: 'LINK_EMAILCODE', title: 'Email me a code' }]);
   }
-  if (!linked && guest && !['AIRTIME', 'RECENT', 'STATUS', 'INVITE', 'OFFERS', 'BIZ', 'PAYBIZ', 'MORE'].includes(intent)) {
-    const what = ['SCHEDULE', 'SPENDING', 'SPEND_BUDGET', 'REPORTS', 'HISTORY', 'INTL', 'BILLS', 'DATA', 'EDU', 'INSURANCE', 'UTILITY_ELECTRICITY', 'UTILITY_CABLE', 'GIFTCARD', 'GIFTCODE', 'TOKEN', 'SAVED', 'MYBIZ', 'CARD'].includes(intent) ? 'Bills, gift cards, airtime abroad, spending insights, schedules, history, saved numbers, saved cards and accepting payments need a free Net365 account (it protects your money).' : 'Guests can buy airtime right away.';
+  if (!linked && guest && !['AIRTIME', 'RECENT', 'STATUS', 'INVITE', 'OFFERS', 'BIZ', 'PAYBIZ', 'MORE', 'PROFILE'].includes(intent)) {
+    const what = ['SCHEDULE', 'SPENDING', 'SPEND_BUDGET', 'REPORTS', 'HISTORY', 'INTL', 'BILLS', 'DATA', 'EDU', 'INSURANCE', 'UTILITY_ELECTRICITY', 'UTILITY_CABLE', 'GIFTCARD', 'GIFTCODE', 'TOKEN', 'SAVED', 'MYBIZ', 'CARD', 'DEALER', 'DEALER_SALE', 'DEALER_APPLY', 'DEALER_EARN', 'DEALER_USE', 'DEALER_CUST', 'DEALER_DUE', 'DEALER_PUSHOFF', 'DEALER_PUSHON', 'DEALER_CUSTADD'].includes(intent) ? 'Bills, gift cards, airtime abroad, spending insights, schedules, history, saved numbers, saved cards and accepting payments need a free Net365 account (it protects your money).' : 'Guests can buy airtime right away.';
     s.state = 'IDLE';
-    return sendButtons(wa, `🔓 You are using Net365 as a *guest*. ${what} Link a free account to unlock bills, gift cards, history, rewards and higher limits.`,
+    return sendButtons(wa, `🔓 You are using Net365 as a *guest*. ${what} Link a free account to unlock bills, history, rewards and higher limits.`,
       [{ id: 'AIRTIME', title: clip(T(wa, 'm.airtime'), 20) }, { id: 'LINK', title: T(wa, 'ui.link') }]);
   }
   if (!linked && !guest && intent === 'OFFERS') { reset(wa); return sendText(wa, '📣 No offers right now. Check back soon, or reply *airtime* to top up.'); }
@@ -1690,10 +1908,12 @@ async function startIntent(wa, intent, opts = {}) {
       return sendText(wa, `🏪 *${d.business_name}*\nCode: *${d.code}* · ${d.status === 'active' ? '● Active' : d.status === 'pending' ? '◐ Awaiting approval' : '○ Suspended'}\nSettles to: ${d.bank_name || 'your bank'} ••${d.account_last4}\n\nToday: ${d.today_count} payment${d.today_count === 1 ? '' : 's'} · ${naira(d.today_total)}\nAll time: ${naira(d.all_total)}\n${recent ? `\nLatest:\n${recent}\n` : ''}\nShare this link with customers:\n${d.link}\nOr they can send: *pay ${d.code}*`);
     }
     case 'GIFTCARD': {
+      if (!GIFTCARDS_ON) return sendText(wa, '🚧 That service is not available. Reply *airtime* or *bills* to continue.');
       const r = await bot('/api/whatsapp/giftcards/search', { wa, q: '' });
       return showGiftcards(wa, r, '');
     }
     case 'GIFTCODE': {
+      if (!GIFTCARDS_ON) return sendText(wa, '🚧 That service is not available. Reply *airtime* or *bills* to continue.');
       const r = await bot('/api/whatsapp/giftcards/resend', { wa });
       reset(wa);
       if (r.status === 429) return sendText(wa, '⏳ Please wait a minute before asking for your code again.');
@@ -1724,7 +1944,7 @@ async function startIntent(wa, intent, opts = {}) {
         if (isTg(wa) && it.url && publicHttps(it.url)) await tgSend(wa, body, [[{ text: `${it.cta || 'Open'}`, url: it.url }]]);
         else await sendText(wa, it.url ? `${body}\n\n👉 ${it.url}` : body);
       }
-      return sendButtons(wa, '_Reply *stop ads* to turn promotions off._', [{ id: 'AIRTIME', title: 'Buy airtime' }, { id: 'MENU', title: 'Menu' }]);
+      return sendButtons(wa, '_Reply *mute ads* to pause promotions._', [{ id: 'AIRTIME', title: 'Buy airtime' }, { id: 'MENU', title: 'Menu' }]);
     }
     case 'WEBONLY': {
       reset(wa);
@@ -1772,7 +1992,7 @@ async function startIntent(wa, intent, opts = {}) {
         const gp = await bot('/api/whatsapp/geo/profile', { wa });
         if (gp.status === 200 && gp.data.consent === 'granted' && gp.data.disco_hint) geoHint = `_Based on the ${gp.data.source === 'CUSTOMER_SELECTED' ? 'place you chose' : 'location you shared'} (${gp.data.state}, approximate), you are probably served by ${gp.data.disco_hint.join(' or ')}. Check your meter or bill to be sure._\n\n`;
       }
-      return sendText(wa, `${geoHint}${T(wa, intent === 'UTILITY_ELECTRICITY' ? 'bill.pick_elec' : 'bill.pick_tv')}\n\n${lines}\n\n${T(wa, 'bill.reply')}`);
+      return sendText(wa, `${geoHint}${T(wa, intent === 'UTILITY_ELECTRICITY' ? 'bill.pick_elec' : 'bill.pick_tv')}\n\n${lines}\n\n${T(wa, 'bill.reply')}${intent === 'UTILITY_ELECTRICITY' && elecCardOn(wa) && !s.data.schedBill ? '\n\n⚡ _Faster: just send your meter number (add the amount if you like, e.g. 1234567890 5000) and I will find the company for you._' : ''}`);
     }
     case 'INTL':
       if (!INTL_ENABLED) { reset(wa); return sendText(wa, `🌍 Airtime abroad is not switched on yet. For now I can top up Nigerian numbers. Reply *airtime* to start.`); }
@@ -1782,22 +2002,64 @@ async function startIntent(wa, intent, opts = {}) {
     case 'REPORTS': return reportsStart(wa);
     case 'SPEND_BUDGET': return budgetAsk(wa);
     case 'MORE': reset(wa); return sendMore(wa);
-    case 'AIRTIME': {
-      s.state = 'AIR_PHONE'; s.data = {};
-      // Net365 already holds the customer's number: offer it first so nobody retypes it. Change it, or buy for someone else, in one tap.
-      const mine = await ctPhone(wa);
-      const abroad = INTL_ENABLED ? '\n\n🌍 *Foreign number?* Type it with the country code, like *+233 24 123 4567*.' : '';
-      if (mine) {
-        const body = `${T(wa, 'air.title')}\n${trail(1, 4, getLang(wa))}\n\n📱 Buy airtime for *${ctMaskPhone(mine)}*?\nTap *My number*, or send another number.${abroad}`;
-        if (isTg(wa)) return tgSend(wa, body, [[{ text: `📱 My number (${ctMaskPhone(mine)})`, callback_data: 'AIR_ME' }], [{ text: '👥 Another number', callback_data: 'AIR_OTHER' }, { text: '✏️ Change my number', callback_data: 'CT_SPHONE' }]]);
-        return sendButtons(wa, body, [{ id: 'AIR_ME', title: '📱 My number' }, { id: 'AIR_OTHER', title: '👥 Another number' }, { id: 'CT_SPHONE', title: '✏️ Change my number' }]);
+    case 'PROFILE': {
+      reset(wa);
+      const r = await bot('/api/whatsapp/profile', { wa });
+      // 404 only means "not linked" when the chat really is not linked. For a linked chat it means the profile
+      // service did not answer, which must not be reported to the customer as "not linked".
+      if (r.status === 404 && !linked && !guest) return sendButtons(wa, '👤 *My profile*\n\nThis chat is not linked to a Net365 account yet. Link it to see your details, level and points.', [{ id: 'LINK', title: 'Link account' }, { id: 'MENU', title: 'Menu' }]);
+      if (r.status !== 200 || !r.data.success) { log('⚠️ profile failed', mask(wa), r.status); return sendText(wa, '⚠️ I could not load your profile right now. Please try again shortly.'); }
+      const p = r.data;
+      const pay = p.last_payment ? ({ wallet: 'Net365 wallet', paystack: 'Paystack', opay: 'OPay', monnify: 'Monnify', flutterwave: 'Flutterwave', stripe: 'Stripe' }[p.last_payment] || p.last_payment) : '';
+      const rows = [['Name', p.name || (p.guest ? 'Guest' : '—')], ['Email', p.email_masked || '—'], ['Phone', p.phone ? p.phone + (p.phone_verified ? ' ✅' : '') : '—'],
+        ['Chat', p.channel === 'telegram' ? 'Telegram' : 'WhatsApp'], ...(p.joined ? [['Member since', p.joined]] : []),
+        ...(p.level ? [['Level', p.level]] : []), ...(p.points !== null && p.points !== undefined ? [['Points', String(p.points)]] : []),
+        ...(p.streak ? [['Streak', `${p.streak} 🔥`]] : []), ...(pay ? [['Last paid with', pay]] : [])];
+      // Dealer line: only for linked accounts, and never allowed to break the profile if the dealer service is down.
+      let dealerOk = false; let dealerNote = '';
+      if (linked && !p.guest) {
+        try {
+          const dm = await dlCall(wa, 'GET', '/api/dealer/me');
+          if (dm.status === 200 && dm.data.success && dm.data.is_dealer && dm.data.dealer) {
+            const dl = dm.data.dealer;
+            rows.push(['Dealer', `${dl.dealer_id} · ${dl.tier}${dl.status !== 'approved' ? ` (${dl.status})` : ''}`]);
+            if (dl.status === 'approved' && dl.balances) { rows.push(['Commission', naira(dl.balances.available)]); dealerOk = true; }
+          }
+        } catch (_) { /* profile still shows */ }
       }
-      if (isTg(wa)) {
-        const rows = [[{ text: '📲 Share my number (1 tap)', callback_data: 'CT_SHARE' }]];
-        return tgSend(wa, `${T(wa, 'air.title')}\n${trail(1, 4, getLang(wa))}\n\n${T(wa, 'air.whose')}\n${T(wa, 'air.send')}.${abroad}\n\n_Share your number once and I will remember it._`, rows);
-      }
-      return sendText(wa, `${T(wa, 'air.title')}\n${trail(1, 4, getLang(wa))}\n\n${T(wa, 'air.whose')}\n${T(wa, 'air.send')} ${T(wa, 'air.me')}${abroad}`);
+      return sendButtons(wa, `👤 *My profile*\n\n${card('Account', rows.filter((x) => x[1] !== undefined))}${p.frozen ? '\n🧊 This chat is frozen.' : ''}${p.guest ? '\nCreate a free account to unlock bills, saved numbers and rewards.' : ''}${dealerNote}`,
+        [{ id: 'HISTORY', title: '📜 History' }, dealerOk ? { id: 'DEALER', title: '🤝 Dealer' } : { id: 'SAVED', title: '💾 Saved' }, { id: 'MENU', title: 'Menu' }]);
     }
+    case 'DEALER': return dealerHome(wa);
+    case 'AROUND': return plHome(wa);
+    case 'DEALER_APPLY':
+      s.state = 'DL_NAME'; s.data = {};
+      return sendText(wa, '🤝 *Become a Net365 dealer*\n\nWhat is your *business or trading name*?\n_Example: Chi Recharge Hub_');
+    case 'DEALER_EARN': return dealerEarnings(wa);
+    case 'DEALER_USE': return dealerUseStart(wa);
+    case 'DEALER_SALE': return dealerSale(wa);
+    case 'DEALER_CUST': return dealerCustomers(wa);
+    case 'DEALER_DUE': return dealerReminders(wa);
+    case 'DEALER_PUSHOFF': case 'DEALER_PUSHON': {
+      const on = intent === 'DEALER_PUSHON';
+      const r = await dlCall(wa, 'POST', '/api/dealer/push-pref', { on });
+      if (r.status !== 200 || !r.data.success) return sendText(wa, '⚠️ Reminders are for approved dealers only.');
+      return sendButtons(wa, on ? '🔔 Daily reminders are *on*. I will message you each morning when customers are due.' : '🔕 Daily reminders are *off*. You can still tap *Due* any time.', [{ id: 'DEALER_DUE', title: '🔔 Who is due' }, { id: 'DEALER', title: 'Dealer' }]);
+    }
+    case 'DEALER_CUSTADD':
+      s.state = 'DL_CUST'; s.data = {};
+      return sendText(wa, '👥 *Add a customer*\n\nSend their name and phone number, like:\n*Mama Ngozi 08031112222*');
+    case 'AIRTIME':
+      s.state = 'AIR_PHONE'; s.data = {};
+      if (isTg(wa)) {
+        const mine = await myPhone(wa);
+        const rows = [];
+        if (mine) rows.push([{ text: `📱 My number ${mine}`, callback_data: 'AIR_ME' }, { text: '👤 Other number', callback_data: 'AIR_OTHER' }]);
+        if (INTL_VISIBLE) rows.push([{ text: T(wa, 'air.abroadbtn'), callback_data: 'INTL' }]);
+        if (!mine) rows.unshift([{ text: '👤 Other number', callback_data: 'AIR_OTHER' }]);
+        if (rows.length) return tgSend(wa, `${T(wa, 'air.title')}\n${trail(1, 4, getLang(wa))}\n\n${T(wa, 'air.whose')}\n${T(wa, 'air.send')}.`, rows);
+      }
+      return sendText(wa, `${T(wa, 'air.title')}\n${trail(1, 4, getLang(wa))}\n\n${T(wa, 'air.whose')}\n${T(wa, 'air.send')} ${isTg(wa) ? '' : T(wa, 'air.me')}${INTL_VISIBLE ? '\n\n' + T(wa, 'air.abroad') : INTL_ENABLED ? '\n\n' + T(wa, 'air.any') : ''}`);
     case 'RECENT': {
       const r = await bot('/api/whatsapp/recent', { wa });
       if (r.status !== 200) { reset(wa); return sendText(wa, '⚠️ I could not load your recent top-ups right now. Please try again shortly.'); }
@@ -1820,14 +2082,14 @@ async function startIntent(wa, intent, opts = {}) {
       return sendText(wa, `📦 *Your latest top-up*\n\n${card('Status', [['To', o.phone_masked || 'your number'], ['Ref', o.reference], ['Date', o.created_at]], ['AMOUNT', naira(o.amount)])}\n${st}`);
     }
     case 'INVITE': {
-      { const nv = await invHome(wa); if (nv !== false) return nv; }
       const r = await bot('/api/whatsapp/invite', { wa });
       reset(wa);
       if (r.status !== 200) return sendText(wa, '⚠️ I could not generate your invite link right now. Please try again shortly.');
       const d = r.data || {};
       if (d.guest) return sendButtons(wa, '🎁 *Invite friends*\nLink a free Net365 account to get your personal invite link and earn points when friends join.', [{ id: 'LINK', title: 'Link account' }, { id: 'MENU', title: 'Menu' }]);
       if (!d.available) return sendText(wa, '🎁 Your invite link is not ready yet. Please try again later.');
-      return sendText(wa, `🎁 *Invite friends to Net365*\n\n${card('Invite', [['Earn', 'Net365 points'], ['When', 'friends sign up + buy']])}\n👉 Your personal link:\n${d.url}\n${BOT_USERNAME && isTg(wa) ? `\nOr send them straight to the bot: https://t.me/${BOT_USERNAME}\n` : ''}`);
+      await sendText(wa, `🎁 *Invite friends to Net365*\n\n${card('Invite', [['Earn', 'Net365 points'], ['When', 'friends sign up + buy']])}\n👉 Your personal link:\n${d.url}\n${(BOT_USERNAME || (tgCtx.getStore() || {}).username) && isTg(wa) ? `\nOr send them straight to the bot: https://t.me/${(tgCtx.getStore() || {}).username || BOT_USERNAME}\n` : ''}`);
+      return inviteChannels(wa, d.url);
     }
     case 'BALANCE':
       s.state = 'PIN'; s.data = { next: 'BALANCE', tries: 0 };
@@ -1850,6 +2112,413 @@ async function startIntent(wa, intent, opts = {}) {
     default:
       return sendMenu(wa, T(wa, 'menu.ask'));
   }
+}
+
+// ---------------------------------------------------------------------------
+// DEALERS (sell to your own customers, earn commission that you can spend on Net365).
+// All money rules live in the Net365 API (/api/dealer/*): the bot only shows and asks.
+// Commission cannot be withdrawn as cash, and moving it to the wallet needs the customer's PIN.
+// ---------------------------------------------------------------------------
+async function dlCall(wa, method, path, body) {
+  const r = await withUser(wa, (tok) => asUser(tok, method, path, body));
+  return r || { status: 503, data: { success: false } };
+}
+const DL_CAT = { airtime: 'Airtime', data: 'Data', cable: 'Cable TV', electricity: 'Electricity', pins: 'WAEC / JAMB pins', other: 'Other' };
+const dlRate = (r) => (r && r.type === 'flat' ? naira(r.value) : `${r ? r.value : 0}%`);
+
+async function dealerHome(wa) {
+  reset(wa);
+  const m = await dlCall(wa, 'GET', '/api/dealer/me');
+  if (m.status !== 200 || !m.data.success) return sendText(wa, '⚠️ I could not load your dealer account right now. Please try again shortly.');
+  const d = m.data;
+  if (!d.is_dealer) {
+    if (d.programme_open === false) return sendText(wa, '🤝 Dealer sign-up is closed right now. Please check back soon.');
+    const lines = Object.keys(d.rates_preview || {}).map((k) => `• ${DL_CAT[k] || k}: ${dlRate(d.rates_preview[k])}`).join('\n');
+    return sendButtons(wa, `🤝 *Net365 Dealer*\n\nSell airtime, data, cable TV, electricity and exam pins to your own customers and earn commission on every delivered order.\n\n*Starting rates*\n${lines}\n\nYou pay for each order yourself. Commission is added to your account after delivery and can be spent on your next orders. It cannot be withdrawn as cash.`,
+      [{ id: 'DEALER_APPLY', title: 'Apply now' }, { id: 'MENU', title: 'Menu' }]);
+  }
+  const dl = d.dealer;
+  if (dl.status === 'pending') return sendText(wa, `⏳ *Application received*\n\n${dl.business_name}\n\nWe are reviewing it and will message you when it is approved.`);
+  if (dl.status === 'rejected') return sendButtons(wa, `🤝 Your last dealer application was not approved${dl.note ? `: ${dl.note}` : '.'}\nYou can apply again.`, [{ id: 'DEALER_APPLY', title: 'Apply again' }, { id: 'MENU', title: 'Menu' }]);
+  if (dl.status === 'suspended') return sendText(wa, `🔒 Your dealer account is suspended${dl.note ? `: ${dl.note}` : '.'} Please contact ${SUPPORT_EMAIL}.`);
+  const pf = await dlCall(wa, 'GET', '/api/dealer/performance');
+  const P = (pf.status === 200 && pf.data.periods) || {};
+  const b = dl.balances || {};
+  const per = (k, label) => (P[k] ? [[label, `${P[k].orders} orders · ${nairaShort(P[k].sales)} · earned ${nairaShort(P[k].commission)}`]] : []);
+  const rates = Object.keys(dl.rates || {}).map((k) => [DL_CAT[k] || k, dlRate(dl.rates[k])]);
+  return sendButtons(wa,
+    `🤝 *${dl.business_name}*\n${dl.dealer_id} · ${dl.tier}\n\n${card('Commission', [['Available', naira(b.available)], ['Pending', naira(b.pending)], ['Earned so far', naira(b.lifetime_earned)], ['Already used', naira(b.spent)]])}\n${P.today ? card('Performance', [...per('today', 'Today'), ...per('week', '7 days'), ...per('month', '30 days')]) + '\n' : ''}${card('Your rates', rates)}\n_Commission is added after an order is delivered and can be spent on Net365. Share your code *${dl.dealer_id}* to recruit dealers._`,
+    [{ id: 'DEALER_SALE', title: '⚡ New sale' }, { id: 'DEALER_CUST', title: '👥 Customers' }, { id: 'DEALER_EARN', title: '📈 Earnings' }]);
+}
+
+async function dealerEarnings(wa) {
+  reset(wa);
+  const r = await dlCall(wa, 'GET', '/api/dealer/ledger?limit=10');
+  if (r.status === 403) return sendButtons(wa, '🤝 Your dealer account is not active yet.', [{ id: 'DEALER', title: 'Dealer' }, { id: 'MENU', title: 'Menu' }]);
+  if (r.status !== 200 || !r.data.success) return sendText(wa, '⚠️ I could not load your earnings right now. Please try again shortly.');
+  const list = r.data.entries || [];
+  if (!list.length) return sendButtons(wa, '📈 *Earnings*\n\nNothing yet. Commission appears here after an order is delivered.', [{ id: 'DEALER', title: 'Dealer' }, { id: 'MENU', title: 'Menu' }]);
+  const lines = list.map((e) => {
+    const what = e.kind === 'commission' ? `${DL_CAT[e.category] || 'Sale'}` : e.kind === 'use' ? 'Moved to wallet' : e.kind === 'referral' ? 'Referral bonus' : 'Adjustment';
+    const tag = e.state === 'pending' ? ' ◐ pending' : e.state === 'reversed' ? ' ○ reversed (refund)' : '';
+    return `${e.amount < 0 ? '−' : '+'}${nairaShort(Math.abs(e.amount))} · ${what}${tag}\n    ${String(e.created_at || '').slice(0, 16)}${e.base_amount ? ` · on ${nairaShort(e.base_amount)}` : ''}`;
+  }).join('\n');
+  return sendButtons(wa, `📈 *Your latest earnings*\n\n${lines}`, [{ id: 'DEALER_USE', title: '💳 Use commission' }, { id: 'DEALER', title: 'Dealer' }, { id: 'MENU', title: 'Menu' }]);
+}
+
+async function dealerUseStart(wa) {
+  const s = getSession(wa);
+  const m = await dlCall(wa, 'GET', '/api/dealer/me');
+  if (m.status !== 200 || !m.data.success || !m.data.is_dealer || m.data.dealer.status !== 'approved') { reset(wa); return sendButtons(wa, '🤝 Your dealer account is not active yet.', [{ id: 'DEALER', title: 'Dealer' }, { id: 'MENU', title: 'Menu' }]); }
+  const avail = Number((m.data.dealer.balances || {}).available || 0);
+  const min = Number(m.data.min_use || 100);
+  const pend = Number((m.data.dealer.balances || {}).pending || 0); const hold = Number(m.data.hold_hours || 0);
+  if (avail < min) { reset(wa); return sendButtons(wa, `💳 You have ${naira(avail)} available to use right now.${pend > 0 ? `\n\n⏳ *${naira(pend)} is pending.* New commission becomes usable about ${hold || 'a few'} hour${hold === 1 ? '' : 's'} after the order is delivered, in case it is refunded.` : ''}\n\nThe smallest amount you can use is ${naira(min)}.`, [{ id: 'DEALER', title: 'Dealer' }, { id: 'MENU', title: 'Menu' }]); }
+  s.state = 'DL_USE'; s.data = { dlAvail: avail, dlMin: min };
+  return sendButtons(wa, `💳 *Use commission*\n\nAvailable: *${naira(avail)}*\nHow much do you want to add to your Net365 wallet? Send an amount like *1500*, or tap *All*.\n_You then pay your next order from your wallet. Commission cannot be withdrawn as cash._`,
+    [{ id: 'DL_ALL', title: 'All' }, { id: 'CANCEL', title: 'Cancel' }]);
+}
+
+// Dealers see what they will earn before they pay. Non-dealers are remembered for 10 minutes so ordinary customers cost no extra calls.
+const dlFlag = new Map();
+async function dlCommissionNote(wa, category, amount) {
+  try {
+    const f = dlFlag.get(wa);
+    if (f && f.no && Date.now() - f.t < 600000) return;
+    if (!amount || amount <= 0) return;
+    const r = await dlCall(wa, 'GET', `/api/dealer/rate-preview?category=${encodeURIComponent(category)}&amount=${Math.round(amount)}`);
+    if (r.status !== 200 || !r.data || !r.data.success) { dlFlag.set(wa, { no: true, t: Date.now() }); return; }
+    dlFlag.set(wa, { no: false, t: Date.now() });
+    if (r.data.commission > 0) await sendText(wa, `💼 *Your commission on this order: ${naira(r.data.commission)}*${r.data.rate ? ` (${r.data.rate})` : ''}\n_Added after it is delivered._`);
+  } catch (e) { /* never block an order for this */ }
+}
+
+const dg10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+
+// One-tap actions for a customer: a Repeat of the last delivered order first, then one entry per saved account.
+function dlActions(c, lo) {
+  const acts = [];
+  let best = null;
+  (c.accounts || []).forEach((a) => { const l = lo[dg10(a.target)]; if (l && (!best || String(l.when) > String(best.l.when))) best = { a, l }; });
+  if (best) {
+    const svc = { airtime: 'airtime', data: 'data', cable: 'tv', electricity: 'electricity', pins: 'jamb' }[best.l.category] || (best.a.kind === 'phone' ? 'airtime' : best.a.kind);
+    acts.push({ svc, a: best.a, amt: best.l.amount, ref: best.l.ref || '', label: `🔁 Repeat ${naira(best.l.amount)}`, long: `🔁 *Repeat* ${DL_CAT[best.l.category] || ''} ${naira(best.l.amount)} · ${best.a.target}` });
+  }
+  (c.accounts || []).forEach((a) => {
+    if (a.kind === 'phone') { acts.push({ svc: 'airtime', a, label: '📱 Airtime', long: `📱 Airtime · ${a.target}` }); acts.push({ svc: 'data', a, label: '📶 Data', long: `📶 Data · ${a.target}` }); }
+    else if (a.kind === 'electricity') acts.push({ svc: 'electricity', a, label: '💡 Electricity', long: `💡 Electricity · ${a.target}` });
+    else if (a.kind === 'tv') acts.push({ svc: 'tv', a, label: '📺 Cable TV', long: `📺 Cable TV · ${a.target}` });
+    else if (a.kind === 'jamb') acts.push({ svc: 'jamb', a, label: '🎓 JAMB', long: `🎓 JAMB profile · ${a.target}` });
+  });
+  return acts;
+}
+
+// Hand a saved account to the normal buying flow, with the number already in, so the dealer only confirms and pays.
+// One-card electricity checkout: detect the company from the meter, verify it, then show a single review card with one Pay button.
+// Returns false (and changes nothing) when anything is unclear, so the caller falls back to the normal step-by-step flow.
+async function quickElectricity(wa, meter, amt) {
+  try {
+    if (!/^[A-Za-z0-9]{6,20}$/.test(meter)) return false;
+    const a = await authFor(wa);
+    if (a.status !== 200 || !a.data.token) return false;
+    let found = null, mtype = 'prepaid', ev = null;
+    try {
+      for (const mt of ['prepaid', 'postpaid']) {
+        const dr = await asUser(a.data.token, 'POST', '/api/electricity/detect', { meter, meter_type: mt });
+        const m = dr.status === 200 && dr.data && dr.data.success ? (dr.data.matches || []) : [];
+        if (m.length === 1) { found = m[0]; mtype = mt; break; }
+        if (m.length > 1) return false;
+      }
+      if (!found) return false;
+      ev = await asUser(a.data.token, 'POST', '/api/electricity/verify', { key: found.key, meter, meter_type: mtype });
+    } finally { revoke(a.data.token); }
+    if (!ev || ev.status !== 200 || !ev.data.success) return false;
+    reset(wa); const s = getSession(wa);
+    s.data = { utilityKind: 'UTILITY_ELECTRICITY', elecHub: true, discoKey: String(found.key), billerName: found.name, meterType: mtype,
+      subscriberAccount: meter, customerName: ev.data.name || found.customer || '',
+      minAmount: Number(ev.data.min_amount || 500), maxAmount: Number(ev.data.max_amount || 200000), quick: true };
+    const me = await myContact(wa);
+    if (me.phone) { s.data.contactPhone = me.phone; s.data.phoneConfirmed = true; }
+    const la = Number(amt) || 0;
+    if (elecCardOn(wa)) { s.data.ecVerified = ecSig(s.data); s.data.quick = false; s.data.lastAmount = la; if (la >= s.data.minAmount && la <= s.data.maxAmount) s.data.utilityAmount = la; await elecCard(wa); return true; }
+    if (la >= s.data.minAmount && la <= s.data.maxAmount) { await quickCard(wa, la); return true; }
+    s.state = 'UTILITY_AMOUNT';
+    await sendText(wa, `✅ *${s.data.customerName || 'Meter verified'}* · ${s.data.billerName} · ${meter} (${mtype})\n\nHow much? Send the amount (${naira(s.data.minAmount)}–${naira(s.data.maxAmount)}).`);
+    return true;
+  } catch (e) { return false; }
+}
+
+// The single confirmation card: everything in one place, one button to pay with the usual method.
+async function quickCard(wa, amount) {
+  const s = getSession(wa); const d = s.data;
+  d.utilityAmount = amount; d.utilityFee = feeFor(amount, wa);
+  d.utilityTotal = Math.round((amount + d.utilityFee) * 100) / 100;
+  s.state = 'UTILITY_CONFIRM';
+  let note = '';
+  try {
+    const f = dlFlag.get(wa);
+    if (!(f && f.no && Date.now() - f.t < 600000)) {
+      const r = await dlCall(wa, 'GET', `/api/dealer/rate-preview?category=electricity&amount=${Math.round(amount)}`);
+      if (r.status === 200 && r.data && r.data.success) { dlFlag.set(wa, { no: false, t: Date.now() }); if (r.data.commission > 0) note = `\n💼 Your commission: *${naira(r.data.commission)}*${r.data.rate ? ` (${r.data.rate})` : ''}`; }
+      else dlFlag.set(wa, { no: true, t: Date.now() });
+    }
+  } catch (e) { /* never block */ }
+  const gws = await gatewayChoices(wa);
+  const k = gws.list[0] || 'paystack';
+  const payId = k === 'paystack' ? 'UTILITY_PAY' : k === 'opay' ? 'UTILITY_PAY_OPAY' : k === 'flutterwave' ? 'UTILITY_PAY_FLW' : 'UTILITY_PAY_MONNIFY';
+  const where = d.contactPhone ? `\n📱 Receipt and token → ${d.contactPhone}` : '';
+  const text = `⚡ *Review and pay*\n\n${card('Electricity', [['Company', d.billerName], ['Meter', `${d.subscriberAccount} (${d.meterType})`], ['Customer', d.customerName], ['Bill', naira(amount)], ['Fee', naira(d.utilityFee)]], ['TOTAL', naira(d.utilityTotal)])}${note}${where}`;
+  return sendButtons(wa, text, [{ id: payId, title: clip(`✅ Pay ${naira(d.utilityTotal)}`, 20) }, { id: 'UQ_OTHER', title: 'Other method' }, { id: 'CANCEL', title: 'Cancel' }]);
+}
+
+async function dlLaunch(wa, act) {
+  const t = String(act.a.target || '').replace(/\s+/g, '');
+  if (act.svc === 'airtime') {
+    reset(wa); const s = getSession(wa); s.state = 'AIR_PHONE'; s.data = act.amt ? { preAmount: act.amt } : {};
+    return handleMessage(wa, { kind: 'text', text: t });
+  }
+  if (act.svc === 'electricity') {
+    if (await quickElectricity(wa, t, act.amt)) return;
+    await startIntent(wa, 'UTILITY_ELECTRICITY');
+    const s2 = getSession(wa);
+    if (s2.state === 'UTILITY_BILLER') { s2.data.pendingAccount = t; if (act.amt) s2.data.lastAmount = act.amt; }
+    return;
+  }
+  const service = act.svc === 'data' ? 'data' : (act.svc === 'tv' ? 'tv' : 'education');
+  const prod = act.svc === 'jamb' ? 'jamb' : String(act.a.product || '').toLowerCase();
+  const known = (SVC_PRODUCTS[service] || []).find((x) => prod && prod.indexOf(x[0]) >= 0);
+  if (known) {
+    reset(wa); const s = getSession(wa);
+    const kind = service === 'data' ? 'phone' : (known[0] === 'jamb' ? 'profile' : (known[0] === 'showmax' ? 'phone' : 'smartcard'));
+    s.data = { svc: { service, product: known[0], kind } }; s.state = 'SVC_ACCOUNT';
+    return handleMessage(wa, { kind: 'text', text: t });
+  }
+  await svcStart(wa, service);
+  const s3 = getSession(wa);
+  if (s3.data && s3.data.svc) s3.data.svc.pre = t;
+}
+
+async function dealerCustomers(wa) {
+  reset(wa);
+  const [r, lr, rm] = await Promise.all([dlCall(wa, 'GET', '/api/dealer/customers'), dlCall(wa, 'GET', '/api/dealer/last-orders'), dlCall(wa, 'GET', '/api/dealer/reminders')]);
+  const dueN = (rm.status === 200 && rm.data && rm.data.count) || 0;
+  if (r.status === 403) return sendButtons(wa, '🤝 Your dealer account is not active yet.', [{ id: 'DEALER', title: 'Dealer' }, { id: 'MENU', title: 'Menu' }]);
+  if (r.status !== 200 || !r.data.success) return sendText(wa, '⚠️ I could not load your customers right now. Please try again shortly.');
+  const lo = (lr.status === 200 && lr.data && lr.data.last) || {};
+  const list = (r.data.customers || []).slice(0, 40);
+  const s = getSession(wa); s.state = 'DL_CUSTPICK'; s.data = { custs: list, lo };
+  const ctl = [{ id: 'DEALER_CUSTADD', title: '➕ Add customer' }, { id: 'DEALER', title: 'Dealer' }, { id: 'MENU', title: 'Menu' }];
+  if (!list.length) return sendButtons(wa, '👥 *My customers*\n\nNo saved customers yet. Tap *Add customer*.', ctl);
+  const lines = list.slice(0, 15).map((c, i) => {
+    const accs = (c.accounts || []).length;
+    return `${i + 1}. *${c.name}* · ${accs} account${accs === 1 ? '' : 's'}`;
+  }).join('\n');
+  const body = `👥 *My customers*\n\n${lines}${list.length > 15 ? `\n…and ${list.length - 15} more (type a name)` : ''}\n${dueN ? `\n🔔 *${dueN} customer${dueN === 1 ? ' is' : 's are'} due for a top-up.* Reply *due* to see them.\n` : ''}\nTap a customer, or reply with their number or name to top them up.`;
+  if (isTg(wa)) {
+    const rows = []; const sh = list.slice(0, 14);
+    for (let i = 0; i < sh.length; i += 2) rows.push(sh.slice(i, i + 2).map((c, k) => ({ text: String(c.name).slice(0, 24), callback_data: 'DC_' + (i + k) })));
+    if (dueN) rows.unshift([{ text: `🔔 Due for top-up (${dueN})`, callback_data: 'DL_DUE' }]);
+    rows.push([{ text: '➕ Add customer', callback_data: 'DEALER_CUSTADD' }, { text: 'Dealer', callback_data: 'DEALER' }]);
+    return tgSend(wa, body, rows);
+  }
+  return sendButtons(wa, body, ctl);
+}
+
+// ---- Invite a friend by WhatsApp / SMS / Telegram / X / Facebook / Instagram / email -------------------------------
+const INV_CH = [
+  { k: 'whatsapp', label: '💬 WhatsApp number', ask: 'Send their *WhatsApp number*, for example 08031234567.' },
+  { k: 'sms', label: '✉️ SMS from my phone', ask: 'Send their *phone number*, for example 08031234567.' },
+  { k: 'server_sms', label: '📲 SMS sent by Net365', ask: 'Send their *phone number*, for example 08031234567. Net365 will text them for you.' },
+  { k: 'server_wa', label: '🟢 WhatsApp sent by Net365', ask: 'Send their *WhatsApp number*, for example 08031234567. Net365 will message them for you.' },
+  { k: 'telegram', label: '✈️ Telegram @username', ask: 'Send their *Telegram @username*.' },
+  { k: 'x', label: '🐦 X / Twitter @handle', ask: 'Send their *X (Twitter) @handle*.' },
+  { k: 'facebook', label: '📘 Facebook username', ask: 'Send their *Facebook username*.' },
+  { k: 'instagram', label: '📷 Instagram @handle', ask: 'Send their *Instagram @handle*.' },
+  { k: 'email', label: '📧 Email address', ask: 'Send their *email address*. I will email the invitation for you.' },
+  { k: 'wa_group', label: '👥 WhatsApp group', direct: true },
+  { k: 'tg_group', label: '👥 Telegram group', direct: true },
+  { k: 'fb_post', label: '📘 Facebook post', direct: true },
+  { k: 'x_post', label: '🐦 X post', direct: true },
+  { k: 'linkedin', label: '💼 LinkedIn', direct: true },
+  { k: 'threads', label: '🧵 Threads', direct: true },
+  { k: 'tiktok', label: '🎵 TikTok', direct: true },
+  { k: 'qr', label: '🔳 QR code page', direct: true },
+  { k: 'flyer', label: '🖨 Printable flyer', direct: true },
+];
+async function inviteChannels(wa, url) {
+  const ir = await dlCall(wa, 'GET', '/api/referral/invite-info');
+  const flags = (ir.status === 200 && ir.data && ir.data.channels) || {};
+  const list = INV_CH.filter((c) => flags[c.k] !== false && (!/^server_/.test(c.k) || flags[c.k] === true));
+  const s = getSession(wa); s.state = 'INV_CH'; s.data = { invUrl: url, invPage: (ir.status === 200 && ir.data && ir.data.page) || '', invList: list };
+  if (!list.length) { reset(wa); return sendText(wa, '📨 Direct invites are switched off right now. Share your personal link above instead.'); }
+  const body = `📨 *Invite someone, or share to many*\n\n${list.map((c, i) => `${i + 1}. ${c.label}`).join('\n')}\n\nTap an option or reply with its number.`;
+  if (isTg(wa)) {
+    const rows = []; for (let i = 0; i < list.length; i += 2) rows.push(list.slice(i, i + 2).map((c, k) => ({ text: c.label, callback_data: 'IV_' + (i + k) })));
+    rows.push([{ text: 'Menu', callback_data: 'MENU' }]);
+    return tgSend(wa, body, rows);
+  }
+  return sendButtons(wa, body, [{ id: 'IV_0', title: clip(list[0].label, 20) }, ...(list.length > 1 ? [{ id: 'IV_1', title: clip(list[1].label, 20) }] : []), { id: 'MENU', title: 'Menu' }]);
+}
+const invIntl = (n) => { const d = String(n || '').replace(/\D/g, ''); return d.startsWith('234') ? d : (d.startsWith('0') ? '234' + d.slice(1) : d); };
+const invHandle = (h) => String(h || '').trim().replace(/^@/, '').replace(/^https?:\/\/[^/]+\//, '').replace(/[^A-Za-z0-9_.\-]/g, '');
+async function inviteDirect(wa, k, url, pageUrl) {
+  const msg = `Join me on Net365: airtime, data, electricity, cable TV and exam pins in seconds. Sign up with my link: ${url}`;
+  const enc = encodeURIComponent(msg);
+  // The invite page lives on the app server, so its address comes from the server, not from the referral link (which may point at the marketing site).
+  const page = pageUrl || url.replace('/?ref=', '/invite/');
+  const L = {
+    wa_group: `👥 Tap, then choose a WhatsApp group or chat:\nhttps://wa.me/?text=${enc}`,
+    tg_group: `👥 Tap, then choose a Telegram group or chat:\nhttps://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent('Join me on Net365: airtime, data, bills and exam pins in seconds.')}`,
+    fb_post: `📘 Tap to post on Facebook:\nhttps://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}&quote=${enc}`,
+    x_post: `🐦 Tap to post on X:\nhttps://twitter.com/intent/tweet?text=${enc}`,
+    linkedin: `💼 Tap to share on LinkedIn:\nhttps://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(url)}`,
+    threads: `🧵 Tap to post on Threads:\nhttps://www.threads.net/intent/post?text=${enc}`,
+    tiktok: `🎵 Copy this and paste it in your TikTok bio, comment or message:\n\n${msg}`,
+    qr: `🔳 Your invite card with QR code. Show it in person or share it:\n${page}`,
+    flyer: `🖨 Your printable flyer (opens the print or save-as-PDF screen):\n${page}?print=1`,
+  };
+  dlCall(wa, 'POST', '/api/referral/invite-log', { channel: k, target: '' }).catch(() => {});
+  reset(wa);
+  return sendButtons(wa, `${L[k]}\n\n_You earn when people sign up with your link and buy._`, [{ id: 'INVITE', title: '📨 More ways' }, { id: 'MENU', title: 'Menu' }]);
+}
+
+async function inviteSend(wa, k, raw, url) {
+  const msg = `Join me on Net365: airtime, data, electricity, cable TV and exam pins in seconds. Sign up with my link: ${url}`;
+  const enc = encodeURIComponent(msg);
+  let reply = '';
+  if (k === 'email') {
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(raw)) return sendText(wa, '❌ That email does not look right. Send it again, or reply *menu*.');
+    const r = await dlCall(wa, 'POST', '/api/referral/invite-email', { email: raw.toLowerCase() });
+    if (r.status !== 200 || !r.data.success) return sendText(wa, `⚠️ ${(r.data && r.data.error) || 'I could not send that email right now.'}`);
+    reply = `✅ Invitation emailed to *${raw}*.`;
+  } else if (k === 'server_sms' || k === 'server_wa') {
+    const r = await dlCall(wa, 'POST', k === 'server_sms' ? '/api/referral/invite-sms' : '/api/referral/invite-wa', { phone: raw });
+    if (r.status !== 200 || !r.data.success) return sendText(wa, `⚠️ ${(r.data && r.data.error) || 'I could not send that right now.'}`);
+    reply = `✅ Invitation sent to *${raw}*.`;
+  } else if (k === 'whatsapp') {
+    const n = invIntl(raw); if (n.length < 11) return sendText(wa, '❌ That number looks too short. Send it again, or reply *menu*.');
+    reply = `💬 Tap to open WhatsApp with your message ready:\nhttps://wa.me/${n}?text=${enc}`;
+  } else if (k === 'sms') {
+    const n = invIntl(raw); if (n.length < 11) return sendText(wa, '❌ That number looks too short. Send it again, or reply *menu*.');
+    reply = `✉️ Send this by SMS to *+${n}*:\n\n${msg}\n\n_Tip: copy the text above and paste it into your messages app._`;
+  } else if (k === 'telegram') {
+    const h = invHandle(raw); if (!h) return sendText(wa, '❌ Send their Telegram @username, or reply *menu*.');
+    reply = `✈️ Open their chat: https://t.me/${h}\nThen paste this message:\n\n${msg}\n\nOr pick any contact to forward it to: https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent('Join me on Net365: airtime, data, bills and exam pins in seconds.')}`;
+  } else if (k === 'x') {
+    const h = invHandle(raw); if (!h) return sendText(wa, '❌ Send their X @handle, or reply *menu*.');
+    reply = `🐦 Tap to post it to them on X:\nhttps://twitter.com/intent/tweet?text=${encodeURIComponent('@' + h + ' ' + msg)}`;
+  } else if (k === 'facebook') {
+    const h = invHandle(raw); if (!h) return sendText(wa, '❌ Send their Facebook username, or reply *menu*.');
+    reply = `📘 Open Messenger: https://m.me/${h}\nThen paste this message:\n\n${msg}`;
+  } else if (k === 'instagram') {
+    const h = invHandle(raw); if (!h) return sendText(wa, '❌ Send their Instagram @handle, or reply *menu*.');
+    reply = `📷 Open the chat: https://ig.me/m/${h}\nThen paste this message:\n\n${msg}`;
+  }
+  if (k !== 'email' && !/^server_/.test(k)) dlCall(wa, 'POST', '/api/referral/invite-log', { channel: k, target: raw }).catch(() => {});
+  reset(wa);
+  return sendButtons(wa, `${reply}\n\n_The invitation comes from you, so they know who it is. You earn when they sign up with your link and buy._`, [{ id: 'INVITE', title: '📨 Invite another' }, { id: 'MENU', title: 'Menu' }]);
+}
+
+// ⚡ New sale: sell to anyone without saving them. Services first, then numbers served recently that are not in the customer book.
+async function dealerSale(wa) {
+  const r = await dlCall(wa, 'GET', '/api/dealer/recent-targets');
+  if (r.status === 403) return sendButtons(wa, '🤝 Your dealer account is not active yet.', [{ id: 'DEALER', title: 'Dealer' }, { id: 'MENU', title: 'Menu' }]);
+  const recent = (r.status === 200 && r.data && r.data.items) || [];
+  const svcs = [
+    { intent: 'AIRTIME', label: '📱 Airtime' }, { intent: 'DATA', label: '📶 Data' }, { intent: 'UTILITY_ELECTRICITY', label: '💡 Electricity' },
+    { intent: 'UTILITY_CABLE', label: '📺 Cable TV' }, { intent: 'EDU', label: '🎓 WAEC / JAMB' },
+  ];
+  const reps = recent.slice(0, 5).map((x) => {
+    const svc = { airtime: 'airtime', data: 'data', cable: 'tv', electricity: 'electricity' }[x.category] || 'airtime';
+    const phoneLike = x.category === 'airtime' || x.category === 'data';
+    const num = phoneLike ? ('0' + String(x.target).replace(/\D/g, '').slice(-10)) : String(x.target);
+    return { svc, a: { kind: phoneLike ? 'phone' : (svc === 'electricity' ? 'electricity' : 'tv'), target: num, product: x.product || '' }, amt: x.amount, label: `🔁 ${num} · ${naira(x.amount)}` };
+  });
+  const s = getSession(wa); s.state = 'DL_SALE'; s.data = { svcs, reps };
+  const lines = svcs.map((x, i) => `${i + 1}. ${x.label}`).join('\n');
+  const rl = reps.length ? `\n\n*Recent numbers (not saved)*\n${reps.map((x, i) => `${svcs.length + i + 1}. ${x.label}`).join('\n')}` : '';
+  const body = `⚡ *New sale*\n\nSell to anyone. Nothing is saved.\n\n${lines}${rl}\n\nTap an option or reply with its number.`;
+  if (isTg(wa)) {
+    const rows = []; for (let i = 0; i < svcs.length; i += 2) rows.push(svcs.slice(i, i + 2).map((x, k) => ({ text: x.label, callback_data: 'DS_' + (i + k) })));
+    reps.forEach((x, i) => rows.push([{ text: x.label.slice(0, 40), callback_data: 'DS_' + (svcs.length + i) }]));
+    rows.push([{ text: '‹ Dealer', callback_data: 'DEALER' }]);
+    return tgSend(wa, body, rows);
+  }
+  return sendButtons(wa, body, [{ id: 'DS_0', title: '📱 Airtime' }, { id: 'DS_1', title: '📶 Data' }, { id: 'DEALER', title: 'Dealer' }]);
+}
+
+// Every morning (DEALER_PUSH_HOUR, Lagos time, default 8) tell each dealer how many customers are due. The server sends each dealer at most once a day.
+async function dealerPushRun() {
+  try {
+    const r = await bot('/api/dealer/reminder-digest', {});
+    if (r.status !== 200 || !r.data || !r.data.success) return;
+    for (const it of (r.data.items || [])) {
+      const names = [...new Set(it.names || [])].join(', ');
+      const text = `🔔 *Good morning!* ${it.count} customer${it.count === 1 ? ' is' : 's are'} due for a top-up${names ? ` (${names}${it.count > 3 ? ' and more' : ''})` : ''}.\nUsual orders add up to about *${naira(it.value)}*.`;
+      try { await sendButtons(it.wa, text, [{ id: 'DEALER_DUE', title: '🔔 See who is due' }, { id: 'DEALER_PUSHOFF', title: 'Stop reminders' }]); } catch (e) { /* one failed chat must not stop the rest */ }
+      await new Promise((ok) => setTimeout(ok, 400));
+    }
+  } catch (e) { log('dealer push failed', String(e && e.message || e)); }
+}
+const DEALER_PUSH_HOUR = Number(process.env.DEALER_PUSH_HOUR || 8);
+if (process.env.DEALER_PUSH !== 'off') setInterval(() => {
+  const h = Number(new Date().toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Africa/Lagos' }));
+  if (h === DEALER_PUSH_HOUR) dealerPushRun();
+}, 20 * 60 * 1000).unref();
+
+async function dealerReminders(wa) {
+  const r = await dlCall(wa, 'GET', '/api/dealer/reminders');
+  if (r.status !== 200 || !r.data.success) return sendText(wa, '⚠️ I could not load your reminders right now. Please try again shortly.');
+  const items = r.data.items || [];
+  if (!items.length) { reset(wa); return sendButtons(wa, '🔔 *Reminders*\n\nNobody is due right now. I work this out from how often each customer buys.', [{ id: 'DEALER_CUST', title: '👥 Customers' }, { id: 'DEALER', title: 'Dealer' }, { id: 'MENU', title: 'Menu' }]); }
+  const s = getSession(wa); s.state = 'DL_REMPICK'; s.data = { rem: items };
+  const tag = { overdue: '🔴 overdue', due: '🟠 due now', soon: '🟡 due soon' };
+  const lines = items.slice(0, 12).map((x, i) => `${i + 1}. *${x.name}* · ${DL_CAT[x.category] || x.category} ${naira(x.amount)}\n    ${x.account.target} · ${tag[x.state]} (${x.days_since}d, usually every ${x.usual_every_days}d)`).join('\n');
+  const body = `🔔 *Due for a top-up*\n\n${lines}\n\nReply with a number to top that customer up in one step.`;
+  if (isTg(wa)) { const rows = items.slice(0, 10).map((x, i) => [{ text: `${i + 1}. ${String(x.name).slice(0, 18)} · ${naira(x.amount)}`, callback_data: 'DR_' + i }]); rows.push([{ text: '‹ Customers', callback_data: 'DEALER_CUST' }]); return tgSend(wa, body, rows); }
+  return sendButtons(wa, body, [{ id: 'DEALER_CUST', title: '👥 Customers' }, { id: 'MENU', title: 'Menu' }]);
+}
+
+async function dlReopen(wa, cid) {
+  const lr = await dlCall(wa, 'GET', '/api/dealer/customers');
+  const fresh = ((lr.data && lr.data.customers) || []).find((x) => x.id === cid);
+  const s = getSession(wa); const keep = s.data || {};
+  if (!fresh) return dealerCustomers(wa);
+  s.data = { custs: keep.custs || [], lo: keep.lo || {} };
+  return dealerCustomerCard(wa, fresh);
+}
+
+// A branded receipt image for the dealer's last delivered order, ready to forward to the customer.
+async function dlReceipt(wa, ref) {
+  if (!ref) return sendText(wa, '🧾 There is no delivered order to make a receipt for yet.');
+  let img = null;
+  try {
+    img = await withUser(wa, async (tok) => {
+      const r = await net365.request({ method: 'POST', url: '/api/dealer/receipt', data: { reference: ref }, headers: { Authorization: `Bearer ${tok}` }, responseType: 'arraybuffer', timeout: 20000, validateStatus: () => true });
+      return r.status === 200 && /image\/png/.test(String(r.headers['content-type'] || '')) ? Buffer.from(r.data) : null;
+    });
+  } catch (e) { img = null; }
+  if (!img) return sendText(wa, '⚠️ I could not make the receipt right now. Please try again shortly.');
+  if (!isTg(wa)) return sendText(wa, '🧾 Receipt images are on Telegram and in the Net365 app for now.');
+  try { await tgUploadPhoto(tgId(wa), img, 'receipt.png', '🧾 Forward this receipt to your customer.', null); } catch (e) { return sendText(wa, '⚠️ I could not send the receipt image. Please try again.'); }
+}
+
+async function dealerCustomerCard(wa, c) {
+  const s = getSession(wa);
+  const acts = dlActions(c, (s.data && s.data.lo) || {});
+  s.state = 'DL_CUSTACT'; s.data = { ...s.data, cur: c, acts };
+  const lines = acts.length ? acts.map((x, i) => `${i + 1}. ${x.long}`).join('\n') : 'No accounts saved yet. Tap *Add account*.';
+  const body = `👤 *${c.name}*\n\n${lines}\n\nTap an option or reply with its number. The number is already filled in.\nWAEC pins: open *Education* from the menu.`;
+  if (isTg(wa)) {
+    const rows = []; acts.forEach((x, i) => rows.push([{ text: x.label, callback_data: 'DA_' + i }]));
+    rows.push([{ text: '➕ Add account', callback_data: 'DL_ACCADD' }, { text: '✏️ Edit / delete', callback_data: 'DL_EDIT' }]);
+    if (acts[0] && acts[0].ref) rows.push([{ text: '🧾 Send receipt of last order', callback_data: 'DL_RCPT' }]);
+    rows.push([{ text: '‹ Customers', callback_data: 'DEALER_CUST' }]);
+    return tgSend(wa, body, rows);
+  }
+  const btns = acts.slice(0, 1).map((x, i) => ({ id: 'DA_' + i, title: clip(x.label, 20) }));
+  btns.push({ id: 'DL_ACCADD', title: '➕ Add account' }, { id: 'DL_EDIT', title: '✏️ Edit / delete' });
+  return sendButtons(wa, body + '\n\nReply *back* for your customer list.', btns);
 }
 
 async function handlePin(wa, text) {
@@ -1893,18 +2562,18 @@ async function handlePin(wa, text) {
       const rw = r.data.summary.rewards || {};
       return sendText(wa, `💰 *Your Net365 wallet*\n\n${lines.join('\n') || '• ₦0.00'}\n\n⭐ ${rw.level || 'Bronze'} · ${rw.points || 0} points\n\nReply *menu* for more.`);
     }
-    if (next === 'HISTORY') {
-      const r = await asUser(token, 'GET', '/api/user/transactions?limit=5');
+    if (next === 'DEALER_USE') {
+      const r = await asUser(token, 'POST', '/api/dealer/use-commission', s.data.dlAll ? { all: true } : { amount: s.data.dlAmt });
       reset(wa);
-      const list = r.data.transactions || [];
-      if (!list.length) return sendText(wa, '🧾 No transactions yet. Reply *airtime* to make your first recharge!');
-      const lines = list.map((t) => {
-        const sym = t.currency === 'NGN' || !t.currency ? '₦' : `${t.currency} `;
-        const when = String(t.created_at || '').slice(0, 10);
-        const state = ['fulfilled', 'completed', 'success'].includes(t.status) ? '●' : ['pending', 'processing', 'paid'].includes(t.status) ? '◐' : '○';
-        return `${state} ${(t.description || t.tx_type || 'Transaction').toString().slice(0, 38)}\n    ${sym}${Number(t.amount).toLocaleString()} · ${when}`;
-      });
-      return sendText(wa, `*Recent transactions*\n_● successful   ◐ pending   ○ not completed_\n\n${lines.join('\n\n')}\n\nReply *menu* for more.`);
+      if (r.status === 200 && r.data.success) return sendButtons(wa, `✅ *${naira(r.data.moved)}* added to your Net365 wallet.\n\nCommission left: ${naira((r.data.balances || {}).available)}\nChoose *Wallet* when you pay for your next order.`, [{ id: 'AIRTIME', title: 'Buy airtime' }, { id: 'DEALER', title: 'Dealer' }, { id: 'MENU', title: 'Menu' }]);
+      return sendText(wa, `⚠️ ${r.data && r.data.error ? r.data.error : 'I could not move your commission. Nothing was taken.'}`);
+    }
+    if (next === 'HISTORY') {
+      const r = await asUser(token, 'GET', '/api/user/transactions?limit=60');
+      reset(wa);
+      const list = (r.data && r.data.transactions) || [];
+      const card2 = ask.historyCard(list);
+      return sendButtons(wa, card2.text, [{ id: 'SPENDING', title: 'Spending' }, { id: 'ASK_QUESTION', title: 'Ask Net365' }, { id: 'MENU', title: 'Menu' }]);
     }
     if (next === 'UTILITY_PAY') {
       const d = s.data;
@@ -1931,9 +2600,12 @@ async function handlePin(wa, text) {
       else if (d.billerId) { body = { type: 'utility', biller_id: d.billerId, subscriber_account: d.subscriberAccount, amount: d.utilityAmount, biller_name: d.billerName }; resume = ['UTILITY_CONFIRM', 'UTILITY_PAY']; }
       else { body = { type: 'topup', amount: d.amount, operator_id: d.operatorId, phone: d.national, operator_name: d.operatorName }; resume = ['AIR_CONFIRM', 'PAY_LINK']; }
       body.source = isTg(wa) ? 'telegram' : 'whatsapp';
+      if (body.type === 'topup') body.confirm_network = netConfirmed(d);
       const r = await asUser(token, 'POST', '/api/saved/pay', body);
+      if (body.type === 'topup' && await needNetConfirm(wa, r, () => askSavedCardPin(wa))) return;
       if (r.status === 200 && r.data.success) {
         reset(wa);
+        queueVisit(wa, 'payment_initiated'); queueVisit(wa, 'payment_completed', { event_id: `paid:${r.data.reference}` });
         return sendText(wa, `✅ *Paid ${naira(r.data.amount)}* with your saved card.\n\nI'm delivering it now. Your confirmation arrives here in a moment.\n🧾 Ref: ${r.data.reference}`);
       }
       if (r.status === 202) {
@@ -1949,7 +2621,9 @@ async function handlePin(wa, text) {
       const r = await asUser(token, 'POST', '/api/payment/init', {
         type: 'topup', provider: 'wallet', currency: 'NGN', country_code: 'NG',
         amount: d.total, service_amount: d.amount, operator_id: d.operatorId, phone: d.national,
+        confirm_network: netConfirmed(d),
       });
+      if (await needNetConfirm(wa, r, () => { s.state = 'PIN'; s.data.next = 'AIR_WALLET'; s.data.tries = 0; return sendText(wa, `🔐 Enter your PIN again to pay ${naira(d.total)} from your wallet.`); })) return;
       reset(wa);
       const x = r.data;
       if (r.status === 200 && x.success) {
@@ -1974,7 +2648,7 @@ async function handlePin(wa, text) {
 // needs the last 4 digits typed back, and is capped until one top-up to that number has succeeded.
 // ---------------------------------------------------------------------------
 const INTL_FIRST_MAX_MULT = Number(env('INTL_FIRST_MAX_MULT', 20)); // first top-up to a new number: currency minimum x this
-let DIAL_SORTED = [...COUNTRIES].sort((a, b) => b.dial.length - a.dial.length);
+const DIAL_SORTED = [...COUNTRIES].sort((a, b) => b.dial.length - a.dial.length);
 function classifyNumber(raw) {
   let t = String(raw || '').replace(/[\s().-]/g, '');
   if (/^00\d{8,15}$/.test(t)) t = '+' + t.slice(2);
@@ -2033,36 +2707,19 @@ async function requireLinked(wa) {
   return false;
 }
 
-const CTRY_PAGE = 10;
-function intlAskCountry(wa, page = -1) {
+function intlAskCountry(wa) {
   const s = getSession(wa);
   const keep = s.data && s.data.rawNumber;
   s.state = 'INTL_COUNTRY'; s.data = keep ? { rawNumber: keep } : {};
-  const sorted = [...COUNTRIES].sort((x, y) => x.name.localeCompare(y.name));
-  const pages = Math.max(1, Math.ceil(sorted.length / CTRY_PAGE));
-  if (page < 0) { // first screen: favourites, with a button for the full list
-    const text = `🌍 *Send airtime abroad*\n\nWhich country is the number in? Tap one, or type the country name.\nTip: you can also just type the number with its country code, like *+233 24 123 4567*.\n\n_You pay in that country's currency by card. Reply *cancel* to stop._`;
-    const top = COUNTRIES.filter((c) => !c.extra).slice(0, 8).map((c) => ({ id: 'ICTRY_' + c.cc, title: `${c.flag} ${c.name}` }));
-    if (isTg(wa)) return tgSend(wa, text, [...tgRows(top, 2), [{ text: `🌍 All ${sorted.length} countries`, callback_data: 'ICTRY_PAGE_0' }]]);
-    return sendButtons(wa, `${text}\n\n${top.map((c) => c.title).join('\n')}`, [{ id: 'ICTRY_PAGE_0', title: `🌍 All ${sorted.length} countries` }, { id: 'MENU', title: 'Menu' }]);
-  }
-  const pg = Math.min(Math.max(0, page), pages - 1);
-  const slice = sorted.slice(pg * CTRY_PAGE, pg * CTRY_PAGE + CTRY_PAGE);
-  s.data.ctryPage = pg; s.data.ctryList = slice.map((c) => c.cc);
-  const body = `🌍 *All countries* (${pg + 1}/${pages})\n\nTap a country or type its name.`;
-  if (isTg(wa)) {
-    const nav = [];
-    if (pg > 0) nav.push({ text: '◀ Back', callback_data: `ICTRY_PAGE_${pg - 1}` });
-    if (pg < pages - 1) nav.push({ text: 'More ▶', callback_data: `ICTRY_PAGE_${pg + 1}` });
-    return tgSend(wa, body, [...tgRows(slice.map((c) => ({ id: 'ICTRY_' + c.cc, title: `${c.flag} ${c.name}` })), 2), ...(nav.length ? [nav] : [])]);
-  }
-  return sendText(wa, `${body}\n\n${slice.map((c, i) => `${i + 1}. ${c.flag} ${c.name}`).join('\n')}\n\nReply with a number or the country name${pg < pages - 1 ? ', *more* for the next page' : ''}${pg > 0 ? ', *back* for the previous' : ''}.`);
+  const text = `🌍 *Send airtime abroad*\n\nWhich country is the number in? Tap one or type the country name.\n\n_You pay in that country's currency by card. Reply *cancel* to stop._`;
+  const top = COUNTRIES.slice(0, 8).map((c) => ({ id: 'ICTRY_' + c.cc, title: `${c.flag} ${c.name}` }));
+  if (isTg(wa)) return tgSend(wa, text, tgRows(top, 2));
+  return sendText(wa, `${text}\n\n${COUNTRIES.slice(0, 8).map((c) => `${c.flag} ${c.name}`).join('\n')}`);
 }
 
 /** Look up the currency Net365 must charge for this country. Returns null (and tells the user) if unavailable. */
 async function intlSetCountry(wa, country, afterText) {
   const s = getSession(wa);
-  if (await viOwns(country.cc)) return viStart(wa, country); // this country is served by VTpass: naira + Paystack, not Stripe
   const keep = s.data && s.data.rawNumber;
   let r;
   try { r = await net365.get('/api/payment/preferences', { params: { country: country.cc }, timeout: 15000 }); }
@@ -2227,93 +2884,11 @@ async function payIntl(wa) {
       reset(wa);
       return sendPayLink(wa, okText, url);
     }
-    { const pg = await profileGate(wa, r); if (pg === 'retry') return payIntl(wa); if (pg) return; }
     reset(wa);
     if (r.data.code === 'ACCOUNT_REQUIRED') return sendButtons(wa, '🔓 Airtime abroad needs a free Net365 account. Link one to continue.', [{ id: 'LINK', title: 'Link account' }, { id: 'MENU', title: 'Menu' }]);
     if (r.data.code === 'RATES_UNAVAILABLE') return sendText(wa, '⏳ Foreign exchange rates are updating, so I cannot price this safely right now. You have not been charged. Please try again in a few minutes.');
     return sendText(wa, `❌ ${explainApiError(r, 'I could not create the payment link.')}\n\nYou have not been charged.`);
   } finally { revoke(a.data.token); }
-}
-
-// ---------------------------------------------------------------------------
-// OVERSEAS BUNDLES SERVED BY VTPASS. An admin switches a country to VTpass; it is then paid in naira by Paystack (never Stripe)
-// and a country is served by exactly one processor, so this and the Reloadly flow above never both handle the same country.
-// Prices and products come from the server (VTpass's own list); the server re-checks everything at checkout.
-// ---------------------------------------------------------------------------
-async function viOwns(cc) {
-  try { const r = await net365Get('/api/intl/route', { country: cc }); return !!(r.status === 200 && r.data && r.data.success && r.data.vtpass); } catch (_) { return false; }
-}
-const viLines = (items, label, from = 0) => items.map((it, i) => `${from + i + 1}. ${label(it)}`).join('\n');
-function viAsk(wa, text, items, from = 0, more = false) {
-  if (!isTg(wa)) return sendText(wa, text);
-  const rows = items.map((it, i) => ({ id: 'NUM_' + (from + i + 1), title: String(from + i + 1) }));
-  if (more) rows.push({ id: 'VI_MORE', title: 'More ▸' });
-  return tgSend(wa, text, tgRows(rows, 4));
-}
-async function viStart(wa, country) {
-  const s = getSession(wa); const keep = s.data && s.data.rawNumber;
-  const r = await net365Get('/api/intl/vtpass/catalog', { country: country.cc });
-  const types = (r.data && r.data.product_types) || [];
-  if (r.status !== 200 || !types.length) { reset(wa); return sendText(wa, `😕 Top-ups to ${country.flag} ${country.name} are not available right now. Please try again shortly, or reply *airtime* for a Nigerian top-up.`); }
-  s.data = { vi: { country, cc: country.cc, cur: (r.data && r.data.currency) || '', types } };
-  s.state = 'VI_PHONE';
-  if (keep) return viPhone(wa, keep);
-  return sendText(wa, `${country.flag} *${country.name}*\n\nSend the phone number to top up (with or without the leading 0, e.g. +${country.dial} …).\n\n_You pay in naira by card or bank transfer. Reply *cancel* to stop._`);
-}
-async function viPhone(wa, raw) {
-  const s = getSession(wa); const v = s.data.vi;
-  const national = intlNational(v.country, raw);
-  if (!national) return sendText(wa, `❌ That does not look like a valid ${v.country.name} number. Send it again, or reply *cancel*.`);
-  v.national = national; v.full = v.country.dial + national;
-  if (v.types.length === 1) { v.type = v.types[0]; return viAskOperators(wa); }
-  s.state = 'VI_TYPE';
-  return viAsk(wa, `📦 What would you like to send to *${fmtIntl(v.country, national)}*?\n\n${viLines(v.types, (t) => t.name)}\n\nReply with a number.`, v.types);
-}
-async function viAskOperators(wa) {
-  const s = getSession(wa); const v = s.data.vi;
-  const r = await net365Get('/api/intl/vtpass/catalog', { country: v.cc, product_type_id: v.type.id });
-  const ops = (r.data && r.data.operators) || [];
-  if (r.status !== 200 || !ops.length) { reset(wa); return sendText(wa, `😕 I could not load the networks for ${v.country.name} right now. Please try again shortly.`); }
-  v.ops = ops.slice(0, 20);
-  if (v.ops.length === 1) { v.op = v.ops[0]; return viAskVariations(wa, 0); }
-  s.state = 'VI_OP';
-  return viAsk(wa, `📶 Which network?\n\n${viLines(v.ops, (o) => o.name)}\n\nReply with a number.`, v.ops);
-}
-async function viAskVariations(wa, page = 0) {
-  const s = getSession(wa); const v = s.data.vi;
-  if (!v.vars) {
-    const r = await net365Get('/api/intl/vtpass/catalog', { country: v.cc, product_type_id: v.type.id, operator_id: v.op.id });
-    v.vars = (r.data && r.data.variations) || [];
-    if (r.status !== 200 || !v.vars.length) { reset(wa); return sendText(wa, `😕 There are no ${v.type.name} options for ${v.op.name} right now. Please try again shortly.`); }
-  }
-  const per = 8; const from = page * per; const slice = v.vars.slice(from, from + per); const more = v.vars.length > from + per;
-  v.page = page; s.state = 'VI_VAR';
-  const label = (x) => x.fixed ? `${String(x.name).slice(0, 48)} — ${naira(x.price_ngn)}` : `${String(x.name).slice(0, 48)} — you choose the amount`;
-  return viAsk(wa, `🛒 *${v.op.name}* · ${fmtIntl(v.country, v.national)}\n\n${viLines(slice, label, from)}\n\n${more ? 'Reply with a number, or *more* for more options.' : 'Reply with a number.'}`, slice, from, more);
-}
-async function viPick(wa, x) {
-  const s = getSession(wa); const v = s.data.vi;
-  v.pick = x;
-  if (x.fixed) { v.local = null; v.price = x.price_ngn; return viConfirm(wa); }
-  s.state = 'VI_AMOUNT';
-  return sendText(wa, `💬 How much should I send${v.cur ? ' (in *' + v.cur + '*)' : ''}? Reply with the amount, like *10*.`);
-}
-function viConfirm(wa) {
-  const s = getSession(wa); const v = s.data.vi;
-  const fee = feeFor(v.price); v.fee = fee; v.total = Math.round((v.price + fee) * 100) / 100;
-  const rows = [['Country', `${v.country.flag} ${v.country.name}`], ['To', fmtIntl(v.country, v.national)], ['Network', v.op.name], ['Product', String(v.pick.name).slice(0, 30)]];
-  if (v.local) rows.push(['Amount', `${v.cur} ${v.local}`]);
-  rows.push(['Price', naira(v.price)], ['Fee', fee ? naira(fee) : 'none']);
-  s.state = 'VI_CONFIRM';
-  return sendButtons(wa, `🌍 *Ready to send?*\n\n${card('Order', rows, ['TOTAL', naira(v.total)])}\nDouble-check the number: overseas top-ups cannot be reversed. Pay by card or bank transfer.\n_If the price moves before you pay, I will tell you._`,
-    [{ id: 'VI_PAY', title: 'Pay now' }, { id: 'ICOUNTRY', title: 'Change country' }, { id: 'CANCEL', title: 'Cancel' }]);
-}
-async function viPay(wa) {
-  const v = getSession(wa).data.vi;
-  return startPayment(wa, '/api/intl/vtpass/checkout', {
-    country: v.cc, operator_id: v.op.id, product_type_id: v.type.id, variation_code: v.pick.code, phone: v.full,
-    local_amount: v.local || undefined, source: isTg(wa) ? 'telegram' : 'whatsapp', return_url: `${NET365_PUBLIC_URL}/payment/success`,
-  }, `🚀 *Final step: pay and it's delivered!*\n\n${card('Pay', [['To', '+' + v.full], ['Product', String(v.pick.name).slice(0, 30)]], ['PAY', naira(v.total)])}\nBy card or bank transfer. It lands the moment payment succeeds, and I'll message you right here.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -2469,7 +3044,8 @@ async function askAdvisor(wa, question) {
   const r = await bot('/api/whatsapp/ask', { wa, question: String(question).slice(0, 500) });
   reset(wa);
   if (r.status === 403) return sendButtons(wa, '🔓 I can answer questions about your spending once you link a free Net365 account.', [{ id: 'LINK', title: 'Link account' }, { id: 'MENU', title: 'Menu' }]);
-  if (r.status !== 200 || !r.data.success) return sendText(wa, T(wa, 'sp.q.fail'));
+  if (r.status !== 200 || !r.data.success) { await ask.note(wa, question, 'unanswered', 'Spending question could not be answered'); return sendText(wa, T(wa, 'sp.q.fail')); }
+  await ask.note(wa, question, 'answered', 'Answered from the customer’s own spending');
   return sendButtons(wa, `💬 ${r.data.answer}\n\n${T(wa, 'sp.q.foot')}`, [{ id: 'SPENDING', title: T(wa, 'qk.spend') }, { id: 'MENU', title: T(wa, 'ui.menu') }]);
 }
 
@@ -2550,17 +3126,23 @@ async function handleRating(wa, score) {
 async function payByLink(wa) {
   const s = getSession(wa);
   const d = s.data;
+  const via = d.payVia === 'opay' && OPAY_ON ? 'opay' : d.payVia === 'monnify' && MONNIFY_ON ? 'monnify' : d.payVia === 'flutterwave' && FLW_ON ? 'flutterwave' : 'paystack';
   if (await dupAsk(wa, d.national, d.amount, '0' + d.national, naira(d.amount), 'payByLink')) return;
+  let payCh = '';
+  if (via === 'paystack') { payCh = await payChannelFor(wa, () => payByLink(wa)); if (payCh === null) return; }
   const a = await authFor(wa);
   if (a.status !== 200 || !a.data.token) { reset(wa); return sendText(wa, authFailText(a)); }
   try {
     const r = await asUser(a.data.token, 'POST', '/api/payment/init', {
-      type: 'topup', provider: 'paystack', currency: 'NGN', country_code: 'NG',
+      pay_channel: payCh || undefined,
+      type: 'topup', provider: via, currency: 'NGN', country_code: 'NG',
       amount: d.total, service_amount: d.amount, operator_id: d.operatorId, phone: d.national,
       return_url: `${NET365_PUBLIC_URL}/payment/success`,
-      source: isTg(wa) ? 'telegram' : 'whatsapp', operator_name: d.operatorName, save_card: !!d.saveCard,
+      source: isTg(wa) ? 'telegram' : 'whatsapp', operator_name: d.operatorName, save_card: via === 'paystack' && !!d.saveCard,
+      confirm_network: netConfirmed(d),
     });
     if (needStepUp(wa, r, () => payByLink(wa))) return;
+    if (await needNetConfirm(wa, r, () => { d.payVia = via; return payByLink(wa); })) return;
     const url = r.data.authorization_url || r.data.checkout_url;
     if (r.data.success && url) {
       dupRecord(wa, d.national, d.amount);
@@ -2568,7 +3150,6 @@ async function payByLink(wa) {
       const msgText = `${T(wa, 'air.final_title')}\n${trail(4, 4, getLang(wa))}\n\n${card(T(wa, 'l.pay_card'), [[T(wa, 'l.to'), '0' + d.national], [T(wa, 'l.airtime'), naira(d.amount)]], [T(wa, 'l.pay'), naira(d.total)])}\n${T(wa, 'air.final2')}`;
       return sendPayLink(wa, msgText, url);
     }
-    { const pg = await profileGate(wa, r); if (pg === 'retry') return payByLink(wa); if (pg) return; }
     if (r.data.code === 'EMAIL_NEEDED') { s.state = 'GUEST_EMAIL'; return sendText(wa, '📧 Where should we email your receipt?'); }
     reset(wa);
     return sendText(wa, `❌ ${explainApiError(r, 'I could not create the payment link.')}`);
@@ -2636,7 +3217,50 @@ async function useSaved(wa, id) {
     s.data = { national: d.national, operatorId: d.operator_id, operatorName: d.operator_name || 'Network' };
     await applyNetMemory(wa, s.data, undefined, undefined, 'stored');
     if (pre && pre >= AIRTIME_MIN && pre <= AIRTIME_MAX) { s.data.amount = pre; return airConfirm(wa); }
+    const la = Math.round(Number(d.last_amount) || 0);
+    if (la >= AIRTIME_MIN && la <= AIRTIME_MAX) {       // one tap: pay the same as last time, or choose another amount
+      s.state = 'AIR_AMOUNT';
+      return sendButtons(wa, `⭐ *${d.label}*\n0${s.data.national} · ${s.data.operatorName}\n\nPay the same as last time?`, [{ id: 'AMT_' + la, title: clip(`Pay ${naira(la)} again`, 20) }, { id: 'AMT_OTHER', title: 'Other amount' }, { id: 'CANCEL', title: 'Cancel' }]);
+    }
     return askAmount(wa);
+  }
+  if (d.kind === 'data') {      // saved data number: straight to the plan list for that network
+    const ph = svcPhone('0' + String(d.national || '').replace(/^0/, ''));
+    if (!ph || !d.product) { reset(wa); return sendText(wa, '⚠️ I could not use that saved number. Open *Data bundles* and choose it again.'); }
+    s.data = { svc: { service: 'data', product: d.product, kind: 'phone', phone: ph, account: ph, myPhone: ph } };
+    await sendText(wa, `⭐ *${d.label}*\n${svcLabel('data', d.product)} · ${ph.slice(0, 4)}••••${ph.slice(-3)}`);
+    return svcShowPlans(wa);
+  }
+  if (d.kind === 'tv') {        // saved smartcard: verify it, then offer renew / change bouquet
+    // The provider is worked out from whatever was stored (product, biller name or label), so a saved card always maps to a real TV product.
+    const hay = [d.product, d.biller_name, d.label].map((x) => String(x || '')).join(' ');
+    const tvKey = /dstv|dsty|\bdt?\s?sv\b/i.test(hay) ? 'dstv' : /gotv|go\s?tv/i.test(hay) ? 'gotv' : /star\s?times/i.test(hay) ? 'startimes' : /showmax/i.test(hay) ? 'showmax' : '';
+    const acct = String(d.account || '').replace(/\s+/g, '');
+    if (!tvKey || tvKey === 'showmax') {
+      reset(wa);
+      return sendText(wa, `⭐ *${d.label}*\n\nI could not tell which TV company this card belongs to. Open *Cable TV*, choose the company and send the number once. I will remember it.`);
+    }
+    s.data = { svc: { service: 'tv', product: tvKey, kind: 'smartcard' } }; s.state = 'SVC_ACCOUNT';
+    if (!/^\d{6,16}$/.test(acct)) {
+      s.data.svc.fillSavedId = id;                 // this saved card has no number yet: take it once, verify it, and keep it
+      return sendText(wa, `⭐ *${d.label}* · ${svcLabel('tv', tvKey)}\n\nThis saved card has no smartcard / IUC number yet. Send the number once (6 to 16 digits) and I will remember it, or *cancel*.`);
+    }
+    await sendText(wa, `⭐ *${d.label}*\n${svcLabel('tv', tvKey)} · smartcard ${maskAcct(acct)}`);
+    return handleMessage(wa, { kind: 'text', text: acct });
+  }
+  if (d.kind === 'electricity' && d.product && d.account) {
+    // One tap: the saved company, meter type and meter number go straight to verification. The customer only confirms.
+    s.data = { billerId: String(d.product), billerName: d.biller_name || d.label, elecHub: true, discoKey: String(d.product), minAmount: 500, maxAmount: 200000, lastAmount: Number(d.last_amount) || 0 };
+    if (d.meter_type === 'prepaid' || d.meter_type === 'postpaid') {
+      s.data.meterType = d.meter_type; s.state = 'UTILITY_ACCOUNT';
+      return handleMessage(wa, { kind: 'text', text: String(d.account) });
+    }
+    s.data.pendingAccount = String(d.account); s.state = 'UTILITY_METERTYPE';
+    return sendButtons(wa, `⚡ *${s.data.billerName}*\n\nIs this meter prepaid or postpaid? I will remember your answer.`, [{ id: 'MT_prepaid', title: 'Prepaid' }, { id: 'MT_postpaid', title: 'Postpaid' }]);
+  }
+  if (d.kind === 'electricity' || d.kind === 'education') {
+    reset(wa);
+    return sendText(wa, `⭐ *${d.label}*\n\nOpen *${d.kind === 'electricity' ? 'Electricity' : 'Exams & education'}* from the menu and choose it again. (This saved item has no provider stored yet. Your next purchase will save it fully.)`);
   }
   await sendText(wa, T(wa, 'bill.checking'));
   const lim = await billerLimits(d.biller_id);
@@ -2674,24 +3298,12 @@ async function payMerchant(wa) {
   }, `🚀 *Final step!*\n\n${card('Pay', [['To', d.mName], ['Extra fee', 'none']], ['PAY', naira(d.mAmount)])}\nYou'll get a confirmation here the moment it goes through.`, 'MP');
 }
 
-// Net365 only moves money for accounts with a VERIFIED mobile number. Instead of leaving the customer stuck on an error, fix it in the chat.
-// Returns false (not this error), 'retry' (a WhatsApp chat's own number was just adopted: run the payment once more) or true (handled).
-const profRetryAt = new Map();
-async function profileGate(wa, r) {
-  if (!r || !r.data || r.data.error_code !== 'PROFILE_INCOMPLETE') return false;
-  if (!isTg(wa) && Date.now() - (profRetryAt.get(wa) || 0) > 60000) {
-    profRetryAt.set(wa, Date.now()); if (profRetryAt.size > 5000) profRetryAt.clear();
-    await bot('/api/bot/contact/get', { wa }); ctCache.delete(wa);
-    return 'retry';
-  }
-  reset(wa);
-  const pu = r.data.complete_profile_url || `${NET365_PUBLIC_URL}/complete-profile`;
-  const why = '📲 *One quick step*\n\nTo protect your money, Net365 needs your mobile number *verified* before a payment. You have not been charged.\n\n';
-  if (isTg(wa)) await tgSend(wa, why + 'Tap the button and share your own number. It takes one tap, and you will not be asked again. Then start your purchase again.', [[{ text: '📲 Verify my number (1 tap)', callback_data: 'CT_SHARE' }], [{ text: 'Menu', callback_data: 'MENU' }]]);
-  else await sendButtons(wa, why + `Verify it once here: ${pu}\nThen come back and try again.`, [{ id: 'MENU', title: 'Menu' }]);
-  return true;
-}
 async function startPayment(wa, path, payload, okText, resume, hooks = {}) {
+  if ((!payload.provider || payload.provider === 'paystack') && (!payload.gateway || payload.gateway === 'paystack')) {
+    const payCh = await payChannelFor(wa, () => startPayment(wa, path, payload, okText, resume, hooks));
+    if (payCh === null) return;
+    if (payCh) payload = { ...payload, pay_channel: payCh };
+  }
   const a = await authFor(wa);
   if (a.status !== 200 || !a.data.token) { reset(wa); return sendText(wa, authFailText(a)); }
   try {
@@ -2708,19 +3320,42 @@ async function startPayment(wa, path, payload, okText, resume, hooks = {}) {
     if (r.data.success && url) {
       return sendPayLink(wa, okText, url);
     }
-    { const pg = await profileGate(wa, r); if (pg === 'retry') return startPayment(wa, path, payload, okText, resume, hooks); if (pg) return; }
     if (r.data.code === 'FROZEN') return sendText(wa, FROZEN_TEXT);
     if (r.data.code === 'ACCOUNT_REQUIRED') return sendButtons(wa, '🔓 This needs a free Net365 account. Link one to continue.', [{ id: 'LINK', title: 'Link account' }, { id: 'MENU', title: 'Menu' }]);
     return sendText(wa, `❌ ${explainApiError(r, 'I could not create the payment link.')}\n\nYou have not been charged.`);
   } finally { revoke(a.data.token); }
 }
 
+/** Buttons for the electricity / bill review: saved card (if any), then every gateway that is switched on, then Cancel. */
+async function utilityPayOptions(wa) {
+  const s = getSession(wa);
+  const base = await payOptions(wa, 'UTILITY_PAY');
+  if (!s.data.elecHub) return base;                       // older biller flow stays Paystack-only
+  const gws = await gatewayChoices(wa);
+  if (gws.list.length === 1 && gws.list[0] === 'paystack') return base;
+  const saved = base.filter((b) => b.id === 'PAY_SAVED');
+  const cancel = base.filter((b) => b.id === 'CANCEL');
+  const gw = gws.list.map((k) => ({ id: k === 'paystack' ? 'UTILITY_PAY' : k === 'opay' ? 'UTILITY_PAY_OPAY' : k === 'flutterwave' ? 'UTILITY_PAY_FLW' : 'UTILITY_PAY_MONNIFY', title: clip(GW_TITLE[k] + (k === gws.last ? ' ★' : ''), 20) }));
+  const room = isTg(wa) ? 8 : 3 - cancel.length;          // WhatsApp allows 3 buttons in all
+  const ordered = isTg(wa) ? [...saved, ...gw] : [...gw, ...saved];   // WhatsApp has 3 buttons: gateways first so OPay/Monnify are never hidden
+  return ordered.slice(0, room).concat(cancel);
+}
+
 async function payUtility(wa) {
   const d = getSession(wa).data;
+  if (d.elecHub && !d.contactPhone && !d.phoneConfirmed) {
+    const me = await myContact(wa);
+    const known = me.phone;
+    if (known) {
+      d.knownPhone = known; getSession(wa).state = 'UTILITY_PHONE_CONFIRM';
+      return sendButtons(wa, `📱 *Receipt and token alerts*\n\nSend them to *${known}*${me.emailMasked ? ` and ${me.emailMasked}` : ''}?`, [{ id: 'UPH_YES', title: 'Yes, use this' }, { id: 'UPH_CHANGE', title: 'Change number' }, { id: 'CANCEL', title: 'Cancel' }]);
+    }
+  }
   if (d.elecHub) {
     return startPayment(wa, '/api/electricity/checkout', {
       key: d.discoKey, meter: d.subscriberAccount, meter_type: d.meterType || 'prepaid', amount: d.utilityAmount,
-      phone: d.contactPhone || (await ctPhone(wa)) || (isTg(wa) ? undefined : String(wa).replace(/\D/g, '')),
+      gateway: d.payVia === 'opay' && OPAY_ON ? 'opay' : d.payVia === 'monnify' && MONNIFY_ON ? 'monnify' : d.payVia === 'flutterwave' && FLW_ON ? 'flutterwave' : undefined,
+      phone: d.contactPhone || d.knownPhone || (isTg(wa) ? undefined : String(wa).replace(/\D/g, '')),
       return_url: `${NET365_PUBLIC_URL}/payment/success`, source: isTg(wa) ? 'telegram' : 'whatsapp', save_card: !!d.saveCard,
     }, `🚀 *Final step!*\n\n${card('Pay', [['Bill', d.billerName]], ['PAY', naira(d.utilityTotal)])}\nBy card or bank transfer. It goes through right after, and I'll message you here with your token and receipt.`, undefined, {
       // No usable phone on the account: ask for it here, so the number is never mistaken for an airtime request.
@@ -2801,7 +3436,7 @@ function localizeCommand(lower, state) {
 // This only REWRITES the sentence into the one-line command the bot already understands; nothing is paid without a tap on Pay now.
 const REL_GROUPS = [['mum', 'mom', 'mother', 'mama', 'mummy', 'ma', 'mommy'], ['dad', 'father', 'papa', 'daddy', 'pa'], ['sister', 'sis'], ['brother', 'bro'], ['wife', 'wifey'], ['husband', 'hubby'], ['uncle'], ['aunty', 'auntie', 'aunt'], ['son'], ['daughter'], ['friend']];
 const relGroup = (w) => REL_GROUPS.find((g) => g.includes(w)) || null;
-const NL_STOP = new Set(['me', 'my', 'mine', 'myself', 'the', 'a', 'an', 'mtn', 'airtel', 'glo', '9mobile', 't2', 'etisalat', 'naira', 'ngn', 'please', 'pls', 'now', 'today', 'again', 'phone', 'number', 'line', 'sim', 'airtime', 'credit', 'with', 'of', 'worth', 'for', 'to', 'on', 'and', 'i', 'want', 'need', 'would', 'like', 'could', 'can', 'you', 'help', 'recharge', 'top', 'up', 'topup', 'buy', 'send', 'load', 'some']);
+const NL_STOP = new Set(['me', 'my', 'mine', 'myself', 'the', 'a', 'an', 'mtn', 'airtel', 'glo', '9mobile', 'etisalat', 't2', 't2mobile', 'naira', 'ngn', 'please', 'pls', 'now', 'today', 'again', 'phone', 'number', 'line', 'sim', 'airtime', 'credit', 'with', 'of', 'worth', 'for', 'to', 'on', 'and', 'i', 'want', 'need', 'would', 'like', 'could', 'can', 'you', 'help', 'recharge', 'top', 'up', 'topup', 'buy', 'send', 'load', 'some']);
 function nlAirtime(text) {
   const t = String(text || '').trim();
   if (!t || t.length > 160 || t.split(/\s+/).length > 22) return null;
@@ -2812,7 +3447,7 @@ function nlAirtime(text) {
   const am = /(?:₦|ngn\s*|n\s?(?=\d))\s*(\d[\d,]*(?:\.\d+)?)(k)?|\b(\d[\d,]*(?:\.\d+)?)(k)?\s*(?:naira|ngn)\b|\b(\d[\d,]{0,6}(?:\.\d+)?)(k)?\b/.exec(rest);
   let amount = null;
   if (am) { const num = am[1] || am[3] || am[5]; const k = am[2] || am[4] || am[6]; const v = parseFloat(num.replace(/,/g, '')) * (k ? 1000 : 1); if (Number.isFinite(v) && v > 0) amount = v; }
-  const net = (/\b(mtn|airtel|glo|9mobile|t2|etisalat)\b/.exec(low) || [null, null])[1];
+  const net = (/\b(mtn|airtel|glo|9mobile|etisalat|t2mobile|t2)\b/.exec(low) || [null, null])[1];
   let name = null, self = false;
   const nm = /\b(?:for|to)\s+(?:my\s+|our\s+|the\s+)?([a-z][a-z'.-]*(?:\s+[a-z][a-z'.-]*){0,2})/.exec(rest) || /\bmy\s+([a-z][a-z'.-]*(?:\s+[a-z][a-z'.-]*){0,1})/.exec(rest);
   if (nm) {
@@ -2833,7 +3468,7 @@ function nlAirtime(text) {
 
 // One-line airtime commands: "airtime 2000 mtn", "recharge MTN 500", "airtime 08012345678 500", "airtime 1k for me".
 // Words can come in any order. The parser only PREPARES the order; payment still needs a tap on Pay now.
-const NETWORK_WORDS = [['MTN', /^mtn$/], ['Airtel', /^airtel$/], ['Glo', /^glo$/], ['T2', /^(9mobile|etisalat|t2|t2mobile)$/]];
+const NETWORK_WORDS = [['MTN', /^mtn$/], ['Airtel', /^airtel$/], ['Glo', /^glo$/], ['9mobile', /^(9mobile|etisalat|t2|t2mobile|t2 mobile)$/]];
 const normName = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
 function parseAirtimeCommand(text, selfWa) {
   const m = /^(send airtime|send(?=\s+\d)|airtime|recharge|top ?up|buy airtime|load)\b[\s:,-]*(.*)$/i.exec(String(text || '').trim());
@@ -2884,17 +3519,390 @@ async function findSaved(wa, name) {
   return { linked: true, items, matches };
 }
 
+// ---------------------------------------------------------------------------
+// TELEGRAM ORDER CARD (airtime). One message holds the whole order. The customer can change the amount, network or
+// number and pick how to pay without a stream of new messages. Everything it does is routed through the same steps
+// as before (setNetwork, airConfirm, the AIR_CONFIRM payment choices), so PIN checks, network warnings and
+// duplicate guards still apply. Buttons carry a version and the message id: an old card does nothing.
+// ---------------------------------------------------------------------------
+async function ocPut(wa, text, rows, tail) {
+  const s = getSession(wa);
+  const chat_id = tgId(wa);
+  const base = { chat_id, disable_web_page_preview: true, reply_markup: { inline_keyboard: rows } };
+  const body = beautify(text).slice(0, 4000);
+  const mid = s.data.cardMsgId;
+  if (mid) {
+    try { await tgCall('editMessageText', { ...base, message_id: mid, text: tgHtml(body), parse_mode: 'HTML' }); return true; }
+    catch (e) {
+      if (/not modified/i.test(e.message)) return true;
+      if (!(e.status === 400 && /parse|entit/i.test(e.message))) log('⚠️ order card edit failed, sending a new one', mask(chat_id), e.message);
+    }
+  }
+  try {
+    let m;
+    try { m = await tgCall('sendMessage', { ...base, text: tgHtml(body), parse_mode: 'HTML' }); }
+    catch (e) { if (e.status === 400 && /parse|entit/i.test(e.message)) m = await tgCall('sendMessage', { ...base, text: body }); else throw e; }
+    s.data.cardMsgId = m.message_id;
+    return true;
+  } catch (e) { log('❌ order card send failed', mask(chat_id), e.message); return false; }
+}
+
+async function orderCard(wa, { warn = '', view } = {}) {
+  const s = getSession(wa); const d = s.data;
+  if (view) d.cardView = view; else if (!d.cardView) d.cardView = 'main';
+  d.cardV = (d.cardV || 0) + 1;
+  const v = d.cardV; const id = (act) => `OC:${v}:${act}`.slice(0, 60);
+  let text; let rows;
+  if (d.cardView === 'net') {
+    const list = await ngOperators();
+    text = `${T(wa, 'net.pick')}\n0${d.national}`;
+    rows = [...tgRows(list.map((o) => ({ id: id('N:' + o.id), title: (String(o.id) === String(d.operatorId) ? '✓ ' : '') + o.short })), 2), [{ text: '↩️ Back', callback_data: id('BACK') }]];
+  } else if (d.cardView === 'amt') {
+    text = `💰 *Choose an amount*\n0${d.national} · ${d.operatorName}\n\n${T(wa, 'air.pick', { min: naira(AIRTIME_MIN), max: naira(AIRTIME_MAX) })}`;
+    rows = [...tgRows(QUICK_AMOUNTS.map((n) => ({ id: id('A:' + n), title: (n === d.amount ? '✓ ' : '') + '₦' + n.toLocaleString() })), 3), [{ text: '✏️ Other amount', callback_data: id('AO') }], [{ text: '↩️ Back', callback_data: id('BACK') }]];
+  } else if (d.cardView === 'ask') {
+    text = d.cardAwait === 'number'
+      ? `📱 *Change the number*\n\nSend the new number in this chat, like *08012345678*.`
+      : `✏️ *Other amount*\n\nSend the amount in this chat, between ${naira(AIRTIME_MIN)} and ${naira(AIRTIME_MAX)}.`;
+    rows = [[{ text: '↩️ Back', callback_data: id('BACK') }]];
+  } else {
+    const gws = await gatewayChoices(wa);
+    const pay = [];
+    if (WALLET_ENABLED) pay.push({ id: 'PAY_WALLET', title: 'Net365 wallet' });
+    for (const k of gws.list) pay.push({ id: k === 'paystack' ? 'PAY_LINK' : k === 'opay' ? 'PAY_OPAY' : k === 'flutterwave' ? 'PAY_FLW' : 'PAY_MONNIFY', title: gws.list.length > 1 || k !== 'paystack' ? GW_TITLE[k] + (k === gws.last ? ' ★' : '') : 'Card / transfer' });
+    d.payVia = undefined;
+    text = `${T(wa, 'air.ready')}\n${trail(3, 4, getLang(wa))}\n\n${warn}${card(T(wa, 'l.order'), [[T(wa, 'l.to'), '0' + d.national], [T(wa, 'l.network'), d.operatorName], [T(wa, 'l.airtime'), naira(d.amount)], [T(wa, 'l.fee'), naira(d.fee)]], [T(wa, 'l.total'), naira(d.total)])}\n${WALLET_ENABLED ? 'Change anything below, or choose how to pay.' : 'Change anything below, or tap a payment option.'}`;
+    rows = [
+      [{ text: '💰 Amount', callback_data: id('VAMT') }, { text: '🔄 Network', callback_data: id('VNET') }, { text: '📱 Number', callback_data: id('NUM') }],
+      ...tgRows(pay.map((b) => ({ id: id(b.id), title: b.title })), 2),
+      [{ text: '❌ Cancel', callback_data: 'CANCEL' }],
+    ];
+  }
+  return ocPut(wa, text, rows);
+}
+
+/** Lock the card once the customer chooses to pay: the details can no longer be changed from it. */
+async function ocLock(wa, note) {
+  const s = getSession(wa); const mid = s.data.cardMsgId;
+  if (!mid) return;
+  s.data.cardMsgId = null; s.data.cardV = (s.data.cardV || 0) + 1;
+  tgCall('editMessageReplyMarkup', { chat_id: tgId(wa), message_id: mid, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+  if (note) tgCall('sendChatAction', { chat_id: tgId(wa), action: 'typing' }).catch(() => {});
+}
+
+/** Every tap on a card button comes here. Returns true when it handled the tap. */
+async function orderCardTap(wa, msg) {
+  const m = /^OC:(\d+):(.+)$/.exec(msg.id || '');
+  if (!m) return false;
+  const s = getSession(wa); const d = s.data;
+  const live = d.cardMsgId && Number(m[1]) === d.cardV && (!msg.mid || String(msg.mid) === String(d.cardMsgId)) && ['AIR_CONFIRM', 'AIR_PHONE'].includes(s.state);
+  if (!live) {
+    // An old card (or one whose order is finished). It does nothing.
+    if (s.state === 'AIR_CONFIRM' && d.national && d.amount) return (await orderCard(wa, {}), true);
+    await sendText(wa, 'That order card is out of date. Reply *airtime* to start again.');
+    return true;
+  }
+  const act = m[2];
+  if (act === 'BACK') { d.cardAwait = null; s.state = 'AIR_CONFIRM'; d.cardView = 'main'; await orderCard(wa, {}); return true; }
+  if (act === 'VNET') { s.state = 'AIR_CONFIRM'; await orderCard(wa, { view: 'net' }); return true; }
+  if (act === 'VAMT') { s.state = 'AIR_CONFIRM'; await orderCard(wa, { view: 'amt' }); return true; }
+  if (act === 'AO') { d.cardAwait = 'amount'; s.state = 'AIR_CONFIRM'; await orderCard(wa, { view: 'ask' }); return true; }
+  if (act === 'NUM') { d.cardAwait = 'number'; s.state = 'AIR_CONFIRM'; await orderCard(wa, { view: 'ask' }); return true; }
+  const n = /^N:(.+)$/.exec(act);
+  if (n) {
+    const list = await ngOperators(); const hit = list.find((o) => String(o.id) === n[1]);
+    if (!hit) { await orderCard(wa, { view: 'net' }); return true; }
+    d.cardView = 'main'; s.state = 'AIR_CONFIRM';
+    await setNetwork(wa, hit, true); return true;
+  }
+  const a = /^A:(\d+)$/.exec(act);
+  if (a) {
+    const amount = Number(a[1]);
+    if (amount < AIRTIME_MIN || amount > AIRTIME_MAX) { await orderCard(wa, { view: 'amt' }); return true; }
+    d.amount = amount; d.cardView = 'main'; s.state = 'AIR_CONFIRM';
+    await airConfirm(wa); return true;
+  }
+  if (/^PAY_(WALLET|LINK|OPAY|MONNIFY|FLW)$/.test(act)) {
+    s.state = 'AIR_CONFIRM'; d.cardView = 'main';
+    await ocLock(wa, true);          // details are fixed from here; a change means a fresh card and a fresh reference
+    await handleMessage(wa, { kind: 'reply', id: act, text: '' });
+    return true;
+  }
+  return true;
+}
+
+/** Text typed while the card is waiting for a new number or amount. Returns true when it was used. */
+async function orderCardText(wa, msg, raw) {
+  const s = getSession(wa); const d = s.data;
+  if (!d.cardMsgId || !d.cardAwait || msg.kind !== 'text') return false;
+  if (/^(cancel|stop|exit|quit|menu)$/i.test(raw)) { d.cardAwait = null; return false; }
+  if (d.cardAwait === 'amount') {
+    const amount = parseAmount(raw);
+    if (!amount || amount < AIRTIME_MIN || amount > AIRTIME_MAX) { await sendText(wa, T(wa, 'air.range', { min: naira(AIRTIME_MIN), max: naira(AIRTIME_MAX) })); return true; }
+    d.amount = amount; d.cardAwait = null; d.cardView = 'main'; s.state = 'AIR_CONFIRM';
+    await airConfirm(wa); return true;
+  }
+  if (d.cardAwait === 'number') {
+    const keep = { ...d, preAmount: d.amount, cardAwait: null };   // old details stay until the new number is accepted, so Back still works
+    s.state = 'AIR_PHONE'; s.data = keep;
+    await handleMessage(wa, msg);       // the normal number steps; they end by drawing the card again
+    return true;
+  }
+  return false;
+}
+
+
+// ---------------------------------------------------------------------------
+// TELEGRAM ELECTRICITY CARD. The whole electricity purchase lives in ONE message: company, prepaid/postpaid, meter
+// (with the customer's name shown once it is verified), amount, how to pay and where the receipt goes. Everything is
+// pre-filled from what is already known; the customer changes only what they want to, then taps Pay. It reuses the same
+// verify and checkout calls as the step-by-step flow (payUtility), so provider routing, fees and safeguards are
+// unchanged. On with TG_ORDER_CARD=true (same switch as the airtime card). Buttons carry a version: old cards do nothing.
+// ---------------------------------------------------------------------------
+const elecCardOn = (wa) => isTg(wa) && TG_ORDER_CARD;
+let _discoCache = { t: 0, list: [] };
+async function ecDiscos() {
+  if (_discoCache.list.length && Date.now() - _discoCache.t < 10 * 60 * 1000) return _discoCache.list;
+  try {
+    const er = await net365Get('/api/electricity/providers', { country: 'NG' });
+    const list = ((er.data && er.data.discos) || []).filter((x) => x.key && x.name).map((x) => ({ key: String(x.key), name: String(x.name) }));
+    if (list.length) _discoCache = { t: Date.now(), list };
+  } catch (e) { /* keep the old list */ }
+  return _discoCache.list;
+}
+const ecSig = (d) => `${d.discoKey}|${d.subscriberAccount}|${d.meterType || 'prepaid'}`;
+const ecShort = (n) => String(n || '').replace(/\s*(Electricity|Distribution|Electric|PLC|Company)\b/gi, '').trim().slice(0, 22) || String(n || '');
+/** "1234567890" or "1234567890 5000" or "1234567890 5k" -> { meter, amount } */
+function ecParse(raw) {
+  const m = /^(\d{6,20})(?:\s+([\d,]+(?:\.\d+)?\s?k?))?$/i.exec(String(raw || '').trim());
+  if (!m) return null;
+  return { meter: m[1], amount: m[2] ? parseAmount(m[2]) : 0 };
+}
+/** Check the meter. Returns true (verified), false (not verified, reason in d.ecErr) or null (session ended). */
+async function ecVerify(wa, again) {
+  const s = getSession(wa); const d = s.data;
+  d.ecErr = ''; d.ecVerified = '';
+  if (!d.subscriberAccount || !d.discoKey) return false;
+  tgCall('sendChatAction', { chat_id: tgId(wa), action: 'typing' }).catch(() => {});
+  const a = await authFor(wa);
+  if (a.status !== 200 || !a.data.token) { reset(wa); await sendText(wa, authFailText(a)); return null; }
+  let ev;
+  try { ev = await asUser(a.data.token, 'POST', '/api/electricity/verify', { key: d.discoKey, meter: d.subscriberAccount, meter_type: d.meterType || 'prepaid' }); }
+  finally { revoke(a.data.token); }
+  const sg = ev.data && ev.data.suggested;
+  if (ev.status === 422 && ev.data && ev.data.code === 'WRONG_DISCO' && sg && !again) {
+    d.discoKey = String(sg.key); d.billerId = String(sg.key); d.billerName = sg.name;
+    d.ecNote = `ℹ️ That meter belongs to *${sg.name}*, so I switched the company for you.`;
+    return ecVerify(wa, true);
+  }
+  if (ev.status === 200 && ev.data.success) {
+    d.customerName = ev.data.name || '';
+    d.minAmount = Number(ev.data.min_amount || 500); d.maxAmount = Number(ev.data.max_amount || 200000);
+    d.ecVerified = ecSig(d);
+    if (d.utilityAmount && (d.utilityAmount < d.minAmount || d.utilityAmount > d.maxAmount)) { d.ecErr = `The amount must be between ${naira(d.minAmount)} and ${naira(d.maxAmount)}.`; d.utilityAmount = 0; }
+    return true;
+  }
+  d.customerName = '';
+  d.ecErr = (ev.data && (ev.data.error || ev.data.message)) || 'I could not verify that meter right now.';
+  return false;
+}
+async function ecPayDefaults(wa) {
+  const d = getSession(wa).data;
+  const gws = await gatewayChoices(wa);
+  if (!d.payVia || !gws.list.includes(d.payVia)) d.payVia = gws.last && gws.list.includes(gws.last) ? gws.last : gws.list[0];
+  if (!d.contactPhone) { const me = await myContact(wa); d.knownPhone = me.phone || ''; d.knownEmail = me.emailMasked || ''; d.contactPhone = me.phone || ''; }
+  return gws;
+}
+async function elecCard(wa, { view } = {}) {
+  const s = getSession(wa); const d = s.data;
+  s.state = 'UTILITY_CARD';
+  d.ecView = view || 'main';
+  d.ecV = (d.ecV || 0) + 1;
+  const v = d.ecV; const id = (act) => `EC:${v}:${act}`.slice(0, 60);
+  const back = [{ text: '↩️ Back', callback_data: id('BACK') }];
+  let text; let rows;
+  if (d.ecView === 'co') {
+    const all = await ecDiscos();
+    const list = (d.ecCand && d.ecCand.length ? all.filter((x) => d.ecCand.includes(x.key)) : all);
+    text = '🏢 *Choose your electricity company*';
+    rows = [...tgRows(list.map((x) => ({ id: id('C:' + x.key), title: (x.key === d.discoKey ? '✓ ' : '') + ecShort(x.name) })), 2), back];
+  } else if (d.ecView === 'pay') {
+    const gws = await ecPayDefaults(wa);
+    text = '💳 *Pay with*';
+    rows = [...tgRows(gws.list.map((k) => ({ id: id('P:' + k), title: (k === d.payVia ? '✓ ' : '') + GW_TITLE[k] + (k === gws.last ? ' ★' : '') })), 2), back];
+  } else if (d.ecView === 'rcpt') {
+    await ecPayDefaults(wa);
+    text = `📱 *Send the receipt and token alert to*\n${d.contactPhone || 'no number yet'}${d.knownEmail ? `\nand ${d.knownEmail}` : ''}`;
+    rows = [[{ text: '✏️ Use a different number', callback_data: id('RN') }], back];
+  } else if (d.ecView === 'ask') {
+    text = d.ecAwait === 'meter' ? '🔢 *Meter number*\n\nSend the meter number in this chat. You can add the amount too, like *1234567890 5000*.'
+      : d.ecAwait === 'phone' ? '📱 *Receipt number*\n\nSend the number that should get the receipt, like *08012345678*.'
+        : `✏️ *Other amount*\n\nSend the amount in this chat, between ${naira(d.minAmount || 500)} and ${naira(d.maxAmount || 200000)}.`;
+    rows = [back];
+  } else {
+    const gws = await ecPayDefaults(wa);
+    const verified = d.ecVerified && d.ecVerified === ecSig(d);
+    const min = d.minAmount || 500; const max = d.maxAmount || 200000;
+    const amt = Number(d.utilityAmount) || 0;
+    const fee = amt ? feeFor(amt, wa) : 0; const total = amt ? Math.round((amt + fee) * 100) / 100 : 0;
+    const miss = [];
+    if (!d.subscriberAccount) miss.push('your meter number'); else if (!verified) miss.push('a verified meter');
+    if (!amt) miss.push('an amount');
+    if (!d.contactPhone) miss.push('a receipt number');
+    const ready = !miss.length;
+    const lines = [
+      ['Company', d.billerName],
+      ['Meter', d.subscriberAccount ? `${d.subscriberAccount} (${d.meterType || 'prepaid'})` : `— (${d.meterType || 'prepaid'})`],
+      ['Customer', verified ? (d.customerName || 'Verified ✓') : (d.subscriberAccount ? 'not verified' : '—')],
+      ['Bill', amt ? naira(amt) : '—'], ['Fee', amt ? naira(fee) : '—'],
+      ['Pay with', GW_TITLE[d.payVia] || '—'], ['Receipt', d.contactPhone || '—'],
+    ];
+    let comm = '';
+    if (amt) { try { const f = dlFlag.get(wa); if (!(f && f.no && Date.now() - f.t < 600000)) { const r = await dlCall(wa, 'GET', `/api/dealer/rate-preview?category=electricity&amount=${Math.round(amt)}`); if (r.status === 200 && r.data && r.data.success) { dlFlag.set(wa, { no: false, t: Date.now() }); if (r.data.commission > 0) comm = `💼 *Your commission: ${naira(r.data.commission)}*${r.data.rate ? ` (${r.data.rate})` : ''}\n\n`; } else dlFlag.set(wa, { no: true, t: Date.now() }); } } catch (e) { /* never block */ } }
+    const note = (d.ecNote ? `${d.ecNote}\n\n` : '') + (d.ecErr ? `⚠️ ${d.ecErr}\n\n` : '') + comm;
+    d.ecNote = '';
+    text = `⚡ *Electricity*\n\n${note}${card('Electricity', lines, ['TOTAL', amt ? naira(total) : '—'])}\n${ready ? 'Check the customer name and meter, change anything you need, then tap Pay.' : `Still needed: ${miss.join(', ')}.`}`;
+    const chips = [...new Set([Number(d.lastAmount) || 0, 1000, 2000, 5000, 10000].filter((n) => n >= min && n <= max))].slice(0, 4);
+    rows = [
+      [{ text: '🏢 Company', callback_data: id('VCO') }, { text: `🔁 ${d.meterType === 'postpaid' ? 'Postpaid' : 'Prepaid'}`, callback_data: id('MT') }, { text: '🔢 Meter', callback_data: id('MN') }],
+      chips.map((n) => ({ text: (n === amt ? '✓ ' : '') + '₦' + (n >= 1000 && n % 1000 === 0 ? n / 1000 + 'k' : n.toLocaleString()), callback_data: id('A:' + n) })).concat([{ text: '✏️ Other', callback_data: id('AO') }]),
+      [{ text: '💳 Pay with', callback_data: id('VPAY') }, { text: '📱 Receipt', callback_data: id('VRC') }],
+      ...(ready ? [[{ text: `✅ Pay ${naira(total)}`, callback_data: id('PAY') }]] : []),
+      [{ text: '❌ Cancel', callback_data: 'CANCEL' }],
+    ];
+  }
+  return ocPut(wa, text, rows);
+}
+/** Start the card for a company the customer picked, or one worked out from the meter number. */
+async function ecOpen(wa, { meter, amount, ask } = {}) {
+  const s = getSession(wa); const d = s.data;
+  d.elecHub = true; d.meterType = d.meterType || 'prepaid'; d.ecAwait = null; d.cardMsgId = null;
+  if (meter) d.subscriberAccount = meter;
+  if (amount) d.utilityAmount = amount;
+  if (d.subscriberAccount) { const r = await ecVerify(wa); if (r === null) return; }
+  if (!d.subscriberAccount && ask !== false) { d.ecAwait = 'meter'; return elecCard(wa, { view: 'ask' }); }
+  return elecCard(wa);
+}
+async function ecPay(wa) {
+  const s = getSession(wa); const d = s.data;
+  if (d.ecVerified !== ecSig(d)) { const r = await ecVerify(wa); if (r === null) return; if (!r) return elecCard(wa); }
+  const amt = Number(d.utilityAmount) || 0;
+  if (!amt || amt < d.minAmount || amt > d.maxAmount) { d.ecErr = `Enter an amount between ${naira(d.minAmount)} and ${naira(d.maxAmount)}.`; return elecCard(wa); }
+  if (!d.contactPhone) return elecCard(wa);
+  d.utilityFee = feeFor(amt, wa); d.utilityTotal = Math.round((amt + d.utilityFee) * 100) / 100;
+  d.phoneConfirmed = true; s.state = 'UTILITY_CONFIRM';
+  await ocLock(wa, true);
+  return payUtility(wa);
+}
+async function elecCardTap(wa, msg) {
+  const m = /^EC:(\d+):(.+)$/.exec(msg.id || '');
+  if (!m) return false;
+  const s = getSession(wa); const d = s.data;
+  const live = d.cardMsgId && Number(m[1]) === d.ecV && (!msg.mid || String(msg.mid) === String(d.cardMsgId)) && s.state === 'UTILITY_CARD';
+  if (!live) {
+    if (s.state === 'UTILITY_CARD' && d.cardMsgId) { await elecCard(wa); return true; }
+    await sendText(wa, 'That electricity card is out of date. Reply *electricity* to start again.');
+    return true;
+  }
+  const act = m[2];
+  if (act === 'BACK') { d.ecAwait = null; await elecCard(wa); return true; }
+  if (act === 'VCO') { await elecCard(wa, { view: 'co' }); return true; }
+  if (act === 'VPAY') { await elecCard(wa, { view: 'pay' }); return true; }
+  if (act === 'VRC') { await elecCard(wa, { view: 'rcpt' }); return true; }
+  if (act === 'MN') { d.ecAwait = 'meter'; await elecCard(wa, { view: 'ask' }); return true; }
+  if (act === 'AO') { d.ecAwait = 'amount'; await elecCard(wa, { view: 'ask' }); return true; }
+  if (act === 'RN') { d.ecAwait = 'phone'; await elecCard(wa, { view: 'ask' }); return true; }
+  if (act === 'MT') {
+    d.meterType = d.meterType === 'postpaid' ? 'prepaid' : 'postpaid';
+    if (d.subscriberAccount) { const r = await ecVerify(wa); if (r === null) return true; }
+    await elecCard(wa); return true;
+  }
+  let x;
+  if ((x = /^C:(.+)$/.exec(act))) {
+    const hit = (await ecDiscos()).find((o) => o.key === x[1]);
+    if (!hit) { await elecCard(wa, { view: 'co' }); return true; }
+    d.discoKey = hit.key; d.billerId = hit.key; d.billerName = hit.name; d.ecCand = null; d.ecVerified = '';
+    if (d.subscriberAccount) { const r = await ecVerify(wa); if (r === null) return true; }
+    await elecCard(wa); return true;
+  }
+  if ((x = /^A:(\d+)$/.exec(act))) {
+    const n = Number(x[1]);
+    if (n < (d.minAmount || 500) || n > (d.maxAmount || 200000)) { await elecCard(wa); return true; }
+    d.utilityAmount = n; d.ecErr = ''; await elecCard(wa); return true;
+  }
+  if ((x = /^P:(.+)$/.exec(act))) { d.payVia = x[1]; await elecCard(wa); return true; }
+  if (act === 'PAY') { await ecPay(wa); return true; }
+  return true;
+}
+/** Text sent while the electricity card is open: the meter (optionally with an amount), an amount, or a receipt number. */
+async function elecCardText(wa, msg, raw) {
+  const s = getSession(wa); const d = s.data;
+  if (!d.cardMsgId || msg.kind !== 'text') return false;
+  if (/^(cancel|stop|exit|quit|menu|back)$/i.test(raw)) { d.ecAwait = null; return false; }
+  const aw = d.ecAwait;
+  const pm = ecParse(raw);
+  if (aw === 'phone') {
+    const ph = raw.replace(/[\s-]/g, '');
+    if (!/^(\+?234|0)[789]\d{9}$/.test(ph)) { await sendText(wa, '❌ That does not look like a Nigerian phone number. Send it like *08012345678*.'); return true; }
+    d.contactPhone = ph; d.ecAwait = null; await elecCard(wa); return true;
+  }
+  if (aw === 'amount' || (!aw && !pm && /^[\d,.]+\s?k?$/i.test(raw))) {
+    const amount = parseAmount(raw);
+    if (!amount || amount < (d.minAmount || 500) || amount > (d.maxAmount || 200000)) { await sendText(wa, `❌ Enter an amount between ${naira(d.minAmount || 500)} and ${naira(d.maxAmount || 200000)}.`); return true; }
+    d.utilityAmount = amount; d.ecAwait = null; d.ecErr = ''; await elecCard(wa); return true;
+  }
+  if (aw === 'meter' || pm) {
+    const mm = pm || (/^[A-Za-z0-9-]{6,20}$/.test(raw.replace(/\s+/g, '')) ? { meter: raw.replace(/[\s-]/g, ''), amount: 0 } : null);
+    if (!mm) { await sendText(wa, '❌ That meter number does not look valid. Send it again, like *1234567890*.'); return true; }
+    d.ecAwait = null; d.subscriberAccount = mm.meter; if (mm.amount) d.utilityAmount = mm.amount;
+    const r = await ecVerify(wa); if (r === null) return true;
+    await elecCard(wa); return true;
+  }
+  return false;
+}
+/** Meter number typed straight after "electricity": work out the company from it, then open the card. Returns true when used. */
+async function ecFromMeter(wa, raw) {
+  const pm = ecParse(raw);
+  if (!pm) return false;
+  const s = getSession(wa); const d = s.data;
+  tgCall('sendChatAction', { chat_id: tgId(wa), action: 'typing' }).catch(() => {});
+  const a = await authFor(wa);
+  if (a.status !== 200 || !a.data.token) { reset(wa); await sendText(wa, authFailText(a)); return true; }
+  let hit = null;
+  try {
+    for (const mt of ['prepaid', 'postpaid']) {
+      const r = await asUser(a.data.token, 'POST', '/api/electricity/detect', { meter: pm.meter, meter_type: mt });
+      const ms = (r.status === 200 && r.data && r.data.matches) || [];
+      if (ms.length) { hit = { mt, ms }; break; }
+    }
+  } finally { revoke(a.data.token); }
+  if (!hit) { await sendText(wa, "I couldn't tell the company from that meter number. Reply with the company's number from the list above, or *cancel*."); return true; }
+  d.meterType = hit.mt;
+  if (hit.ms.length === 1) { d.discoKey = String(hit.ms[0].key); d.billerId = d.discoKey; d.billerName = hit.ms[0].name; d.ecNote = `ℹ️ Company found from your meter number: *${hit.ms[0].name}*.`; }
+  else { d.discoKey = String(hit.ms[0].key); d.billerId = d.discoKey; d.billerName = hit.ms[0].name; d.ecCand = hit.ms.map((x) => String(x.key)); d.ecNote = '⚠️ This meter number matches more than one company. Check the company below, or tap Company to change it.'; }
+  s.state = 'UTILITY_CARD';
+  await ecOpen(wa, { meter: pm.meter, amount: pm.amount });
+  return true;
+}
+
 async function airConfirm(wa) {
   const s = getSession(wa);
   const amount = s.data.amount;
-  s.data.fee = feeFor(amount); s.data.total = Math.round((amount + s.data.fee) * 100) / 100;
+  s.data.fee = feeFor(amount, wa); s.data.total = Math.round((amount + s.data.fee) * 100) / 100;
   s.state = 'AIR_CONFIRM';
+  await dlCommissionNote(wa, 'airtime', amount);
   const warn = (s.data.netOverride ? `${T(wa, 'net.override', s.data.netOverride)}\n\n` : '')
     + (s.data.mismatch ? `${T(wa, 'air.mismatch', { asked: s.data.mismatch, found: s.data.operatorName })}\n\n` : '')
     + (s.data.netRemembered ? `${T(wa, 'net.remembered')}\n\n` : '');
-  const base = WALLET_ENABLED
-    ? [{ id: 'PAY_WALLET', title: 'Net365 wallet' }, { id: 'PAY_LINK', title: 'Card / transfer' }, { id: 'CANCEL', title: 'Cancel' }]
-    : await payOptions(wa, 'PAY_LINK');
+  if (isTg(wa) && TG_ORDER_CARD) return orderCard(wa, { warn });
+  const gws = await gatewayChoices(wa);
+  const gwBtn = (k) => ({ id: k === 'paystack' ? 'PAY_LINK' : k === 'opay' ? 'PAY_OPAY' : k === 'flutterwave' ? 'PAY_FLW' : 'PAY_MONNIFY', title: gws.list.length > 1 || k !== 'paystack' ? GW_TITLE[k] + (k === gws.last ? ' ★' : '') : 'Card / transfer' });
+  const base = [];
+  if (WALLET_ENABLED) base.push({ id: 'PAY_WALLET', title: 'Net365 wallet' });
+  const roomFor = isTg(wa) ? 6 : 2;   // WhatsApp allows 3 buttons in all; keep one for Cancel
+  for (const k of gws.list) if (base.length < roomFor + (WALLET_ENABLED ? 0 : 1) || isTg(wa)) base.push(gwBtn(k));
+  base.push({ id: 'CANCEL', title: 'Cancel' });
+  s.data.payVia = undefined;
   const nb = withNetBtn(wa, base);
   return sendButtons(wa,
     `${T(wa, 'air.ready')}\n${trail(3, 4, getLang(wa))}\n\n${warn}${card(T(wa, 'l.order'), [[T(wa, 'l.to'), '0' + s.data.national], [T(wa, 'l.network'), s.data.operatorName], [T(wa, 'l.airtime'), naira(amount)], [T(wa, 'l.fee'), naira(s.data.fee)]], [T(wa, 'l.total'), naira(s.data.total)])}\n${WALLET_ENABLED ? 'How would you like to pay?' : T(wa, 'air.paytxt')}${nb.hint}`,
@@ -2949,15 +3957,124 @@ async function handleTermsReply(wa, id) {
   return handleMessage(wa, again);
 }
 
+// ---- Verified phone number: Telegram "Share my number", WhatsApp reverse code (no SMS provider needed) ----
+async function verifyPhonePrompt(wa) {
+  reset(wa);
+  const st = await bot('/api/whatsapp/status', { wa }); // for a linked WhatsApp chat this also adopts the chat's own number
+  if (st.status === 200 && !st.data.linked) {
+    return sendButtons(wa, '🔗 Link your Net365 account first, then I can verify your phone number.', [{ id: 'LINK', title: 'Link account' }, { id: 'MENU', title: 'Menu' }]);
+  }
+  const c = await bot('/api/whatsapp/contact', { wa });
+  if (c.status === 200 && c.data && c.data.verified && c.data.source !== 'legacy') {
+    return sendButtons(wa, `✅ Your number *${c.data.phone}* is verified. You are all set.`, [{ id: 'MENU', title: 'Menu' }]);
+  }
+  if (isTg(wa)) {
+    return tgCall('sendMessage', { chat_id: tgId(wa), text: '📱 Tap the button to share your phone number. Telegram has already verified it, so there is no code to type. Only share your own number.',
+      reply_markup: { keyboard: [[{ text: '📱 Share my number', request_contact: true }], [{ text: 'Cancel' }]], resize_keyboard: true, one_time_keyboard: true } }).catch(() => {});
+  }
+  return sendText(wa, '📱 Open the Net365 app, go to *Complete profile*, and tap *Verify with WhatsApp*. It sends a short code here and your number is confirmed.');
+}
+
+const tgClaims = new Map(); // wa -> { code, at }: the web page started a verification and sent the customer here
+async function tgClaimPrompt(wa, code) {
+  if (!isTg(wa)) return sendText(wa, 'That link is for Telegram.');
+  reset(wa);
+  tgClaims.set(wa, { code, at: Date.now() });
+  return tgCall('sendMessage', { chat_id: tgId(wa), text: '📱 Almost done. Tap the button to share your phone number. Telegram has already verified it, so there is no code to type. Only share your own number.',
+    reply_markup: { keyboard: [[{ text: '📱 Share my number', request_contact: true }], [{ text: 'Cancel' }]], resize_keyboard: true, one_time_keyboard: true } }).catch(() => {});
+}
+
+async function handleSharedContact(wa, msg) {
+  // A contact picked from the address book while the bot is asking for a number to top up: use it as the number.
+  const st = getSession(wa);
+  if (msg.picked && !msg.own && ['AIR_PHONE', 'SVC_ACCOUNT', 'SVC_PHONE'].includes(st.state)) {
+    const digits = String(msg.phone || '').replace(/[^\d+]/g, '');
+    if (digits) { await sendText(wa, `📇 Using the contact number *${digits}*`); return handleMessage(wa, { kind: 'text', text: digits }); }
+  }
+  if (!isTg(wa)) return;
+  const back = (text) => tgCall('sendMessage', { chat_id: tgId(wa), text, reply_markup: tgMainKeyboard(getLang(wa)) }).catch(() => sendText(wa, text));
+  if (!msg.own) return back('⚠️ Please use the *Share my number* button so I can confirm the number is yours. Forwarded contacts cannot be used.');
+  const pend = tgClaims.get(wa);
+  const useClaim = !!(pend && Date.now() - pend.at < 20 * 60 * 1000);
+  const r = useClaim ? await bot('/api/whatsapp/identity/telegram_claim', { wa, phone: msg.phone, code: pend.code })
+                     : await bot('/api/whatsapp/identity/telegram_contact', { wa, phone: msg.phone });
+  if (r.status === 200 && r.data && r.data.success && useClaim) { tgClaims.delete(wa); contactCache.delete(wa); return back(`✅ Verified. ${r.data.masked || 'Your number'} is now linked to your Net365 account. Go back to the app and tap Continue.`); }
+  if (useClaim && r.status === 400 && r.data && (r.data.error === 'expired' || r.data.error === 'invalid_code')) { tgClaims.delete(wa); return back('⏱ That link has expired. Go back to the app and tap *Verify with Telegram* again.'); }
+  if (r.status === 200 && r.data && r.data.success) return back(`✅ Verified. ${r.data.masked || 'Your number'} is now linked to your Net365 account.`);
+  if (r.status === 403) return back('🔗 Link your Net365 account first (reply *link*), then share your number again.');
+  if (r.status === 409) return back('⚠️ That number is already registered with another Net365 account. Sign in to that account, or contact ' + SUPPORT_EMAIL + '.');
+  return back('⚠️ I could not verify that number. Please try again, or contact ' + SUPPORT_EMAIL + '.');
+}
+
+async function handleClaimCode(wa, raw) {
+  reset(wa);
+  if (isTg(wa)) { await sendText(wa, 'That code is for WhatsApp. On Telegram it is even easier: no code needed.'); return verifyPhonePrompt(wa); }
+  const code = (/\bN365-[A-HJ-NP-Z2-9]{6}\b/i.exec(raw) || [''])[0].toUpperCase();
+  const r = await bot('/api/whatsapp/identity/claim', { wa, code });
+  if (r.status === 200 && r.data && r.data.success) return sendText(wa, `✅ *Verified.* ${r.data.masked || 'Your number'} is now linked to your Net365 account. Go back to the app and tap Continue.`);
+  const e = r.data && r.data.error;
+  if (e === 'phone_in_use') return sendText(wa, '⚠️ This number is already registered with another Net365 account. Sign in to that account, or contact ' + SUPPORT_EMAIL + '.');
+  if (e === 'expired') return sendText(wa, '⏱ That code has expired. Go back to the app and tap *Verify with WhatsApp* for a new one.');
+  if (e === 'rate_limited') return sendText(wa, '⚠️ Too many attempts. Please wait a while and try again.');
+  return sendText(wa, '⚠️ I could not match that code. Open the app and tap *Verify with WhatsApp* to get a fresh one.');
+}
+
 async function handleMessage(wa, msg) {
+  inboundSeq.set(wa, (inboundSeq.get(wa) || 0) + 1);
   const s = getSession(wa);
   const numBtn = /^NUM_(\d{1,2})$/.exec(msg.id || '');
   let raw = numBtn ? numBtn[1] : (msg.text || '').trim();
   let lower = raw.toLowerCase();
 
+  // Tracked links (website, receipts, posters): "start airtime_receipt" on Telegram, "Buy airtime (via receipt)" on WhatsApp.
+  { const tl = msg.kind === 'text' ? (/^start\s+(airtime|data|tv|electricity)_([a-z0-9]{2,20})$/i.exec(raw) || /^buy\s+(airtime|data|tv|electricity)\s+\(via\s+([a-z0-9]{2,20})\)$/i.exec(raw)) : null;
+    if (tl) {
+      const service = tl[1].toLowerCase();
+      bot('/api/reach/arrived', { wa, source: tl[2].toLowerCase(), service }).catch(() => {});
+      s.state = 'IDLE'; s.data = {};
+      msg = { kind: 'text', text: 'go:' + { airtime: 'AIRTIME', data: 'DATA', tv: 'UTILITY_CABLE', electricity: 'UTILITY_ELECTRICITY' }[service] };
+      raw = msg.text; lower = raw.toLowerCase();
+    } }
+
+  // A tap on an offer button (CMPT_<log id>_<what it opens>): count the tap, then carry on as if the customer tapped the real button.
+  { const ct = msg.kind === 'reply' ? /^CMPT_(\d+)_([A-Z_]+)$/.exec(msg.id || '') : null;
+    if (ct) { bot('/api/whatsapp/campaign/tap', { wa, log_id: Number(ct[1]) }).catch(() => {}); msg = { ...msg, id: ct[2] }; } }
+
+  // Momentum (payment-success) buttons: stop any rotation, record the tap, then run the normal action.
+  if (msg.kind === 'reply' && /^MM_/.test(msg.id || '')) { if (await termsOk(wa, msg)) { const done = await handleMomentumTap(wa, msg.id); if (done !== false) return done; } }
+  // Any other message from this chat also means they are engaged: stop rotating.
+  momentumStop(wa);
+
+  // Agent link: t.me/<bot>?start=agent_CODE or a WhatsApp message "agent CODE". Remember the agent, then carry on as a normal start.
+  if (AGENT_ON && msg.kind === 'text') {
+    const am = /^(?:start\s+agent_|agent[\s_-]+)([A-Za-z0-9]{4,12})$/i.exec(raw);
+    if (am) {
+      let nm = '';
+      try { const pr = await net365Get(`/api/agents/public/${am[1].toUpperCase()}`); if (pr.status === 200 && pr.data && pr.data.success) { noteChatAgent(wa, am[1], { botId: (tgCtx.getStore() || {}).botId }); nm = pr.data.display_name || ''; } } catch (_) { /* unknown code: carry on */ }
+      if (nm) { try { await sendText(wa, `You are shopping with *${nm}*, an independent Net365 agent. Payments are handled by Net365.`); } catch (_) {} }
+      msg = { ...msg, text: isTg(wa) ? 'start' : 'menu' }; raw = msg.text; lower = raw;
+    }
+  }
+  // Phone verification runs before the Terms gate: it only proves who owns a number and moves no money.
+  if (msg.kind === 'contact' && !(msg.own && s.state === 'CONNECT')) return handleSharedContact(wa, msg);
+  { const sc = msg.kind === 'text' ? /^start\s+vf_(N365-[A-HJ-NP-Z2-9]{6})$/i.exec(raw) : null; if (sc) return tgClaimPrompt(wa, sc[1].toUpperCase()); }
+  if (msg.kind === 'text' && /\bN365-[A-HJ-NP-Z2-9]{6}\b/i.test(raw)) return handleClaimCode(wa, raw);
+  if (msg.id === 'VERIFY_PHONE' || (msg.kind === 'text' && s.state === 'IDLE' && /^(verify|confirm|add|share)\s+(my\s+)?(phone|mobile|number)(\s+number)?$/i.test(raw))) return verifyPhonePrompt(wa);
+
   // Terms of Service gate: nothing else runs until this chat has accepted the current Terms.
   if (msg.kind === 'reply' && (msg.id === 'TERMS_ACCEPT' || msg.id === 'TERMS_DECLINE')) return handleTermsReply(wa, msg.id);
   if (!(await termsOk(wa, msg))) return promptTerms(wa);
+  if (await connect.handle(wa, msg)) return;
+  { const go = msg.kind === 'text' ? /^go:(AIRTIME|DATA|UTILITY_CABLE|UTILITY_ELECTRICITY)$/.exec(raw) : null; if (go) return startIntent(wa, go[1]); }
+
+  // Telegram order card: a tap on one of its buttons, or the number / amount it asked for.
+  if (msg.kind === 'reply' && /^OC:/.test(msg.id || '')) { if (await orderCardTap(wa, msg)) return; }
+  if (msg.kind === 'text' && s.data && s.data.cardAwait && s.state === 'AIR_CONFIRM') { if (await orderCardText(wa, msg, raw)) return; }
+  if (msg.kind === 'reply' && /^EC:/.test(msg.id || '')) { if (await elecCardTap(wa, msg)) return; }
+  if (msg.kind === 'reply' && /^PCH:/.test(msg.id || '')) return payChTap(wa, msg);
+  if (msg.kind === 'reply' && /^PL:/.test(msg.id || '')) return plTap(wa, msg);
+  if (msg.kind === 'reply' && (msg.id === 'AROUND' || msg.id === 'AROUND_AGAIN')) return msg.id === 'AROUND' ? plHome(wa) : (s.data.pl = null, plAsk(wa));
+  if (msg.kind === 'text' && s.state === 'UTILITY_CARD') { if (await elecCardText(wa, msg, raw)) return; }
 
   // Free-text VOICE steps are shielded like PIN steps: what the customer types is their message, never a command.
   if (/^(VOICE_CAT|VOICE_TEXT|VOICE_REPLY|VOICE_APP|VOICE_APP_NOTE|VOICE_VOTE|VOICE_IDEA|NPS)$/.test(s.state) && msg.kind === 'text' && !/^(cancel|menu|stop)$/i.test(raw)) return handleVoiceState(wa, raw, lower);
@@ -2981,23 +4098,18 @@ async function handleMessage(wa, msg) {
     if (loc) { raw = loc; lower = loc.toLowerCase(); }
   }
 
-  // Receipt contact: Change-contact buttons, and "change my number/email" while on a confirm screen
-  if (msg.kind === 'reply' && /^CT_/.test(msg.id || '')) return ctButton(wa, msg.id);
-  // Invites: buttons, a shared contact, "join CODE", "add contact Chi 0801...", "invite Chi 0801...", "my invites"
-  if (msg.kind === 'reply' && /^INV_/.test(msg.id || '')) return invButton(wa, msg.id);
-  if (msg.kind === 'contact' && s.state === 'VF_CONTACT') return vfContact(wa, msg);
-  if (msg.kind === 'contact' && s.state === 'CT_SHARE') return ctShared(wa, msg);
-  if (msg.kind === 'text') { const vm = /^verify\s+(N365-[A-Za-z0-9]{6})$/i.exec(raw); if (vm) { reset(wa); return vfWhatsApp(wa, vm[1].toUpperCase()); } }
-  if (msg.kind === 'contact' && msg.phone) return invSave(wa, msg.name || '', msg.phone);
-  if (msg.kind === 'text' && s.state === 'IDLE') {
-    const jn = /^(?:join|ref|referral)\s+([A-Za-z0-9-]{4,24})$/i.exec(raw);
-    if (jn) return refClaim(wa, jn[1]);
-    if (/^(my invites|invited|who (did i|have i) invited)$/i.test(raw)) return invList(wa);
-    const ac = /^(?:(?:add|save)\s+contact|invite)\s+(.+)$/i.exec(raw);
-    const ap = ac && invParse(ac[1]);
-    if (ap) return invSave(wa, ap.name, ap.phone);
+  // Net365 Pages + Business Cards commands (events, fundraisers, flash sales, business card). Only these words are sent to the API;
+  // anything it does not recognise comes back handled:false and the normal bot carries on.
+  if (msg.kind === 'text' && s.state === 'IDLE' && PAGES_CMD_RE.test(lower)) {
+    try {
+      const pr = await bot('/api/bot/cmd', { text: raw, wa, channel: isTg(wa) ? 'telegram' : 'whatsapp' });
+      if (pr.status === 200 && pr.data && pr.data.handled) {
+        if (pr.data.image) await sendImageUrl(wa, pr.data.image, pr.data.reply);
+        else await sendText(wa, pr.data.reply);
+        return;
+      }
+    } catch (e) { log('pages command failed', e.message); }
   }
-  if (msg.kind === 'text' && ctFlow(s) && /^(change|edit|update) (my )?(receipt )?(contact|number|phone|email)( details)?$/i.test(raw)) return ctChange(wa);
 
   // Global commands win over any state (this fixes the old "buy anywhere restarts everything" bug)
   const explicitStatus = /^(?:status|track|order)\s+([A-Za-z0-9_-]{4,100})$/i.exec(raw);
@@ -3017,8 +4129,16 @@ async function handleMessage(wa, msg) {
   }
   const pcm = /^(?:start\s+pay_|pay\s+(?!business$|merchant$|bills?$|biz$))([A-Za-z0-9]{4,12})$/i.exec(raw);
   if (pcm) { reset(wa); return startPayCode(wa, pcm[1]); }
+  const rcp = /^(?:(stop|pause|start|resume) )?receipts?(?: (on|off))?$/.exec(lower);
+  if (rcp && msg.kind === 'text') {   // receipts for purchases made on the website / mobile app / API, sent to this chat
+    const on = rcp[1] ? /^(start|resume)$/.test(rcp[1]) : rcp[2] ? rcp[2] === 'on' : undefined;
+    const rr = await bot('/api/whatsapp/receipts', on === undefined ? { wa } : { wa, on });
+    if (rr.status !== 200 || !rr.data.linked) return sendText(wa, 'Link this chat to your Net365 account first (send *link*), then receipts for your website and app purchases arrive here.');
+    return sendText(wa, rr.data.on ? '🧾 Receipts for your website, mobile and API purchases arrive in this chat. Send *stop receipts* to turn them off.' : '🔕 Receipts for website and mobile purchases are off. Send *start receipts* to turn them on. Purchases made in this chat still send receipts here.');
+  }
   if (msg.id === 'MENU' || MENU_WORDS.test(lower)) {
     reset(wa);
+    if (msg.kind === 'text' && menuSentRecently(wa, 10000)) return;   // a second "hi"/"/start" seconds after the menu: do not repeat it
     let intro = T(wa, 'welcome');
     if (!welcomeSeen.has(wa)) { // first visit: the full, feature-aware welcome
       const st = await bot('/api/whatsapp/status', { wa });
@@ -3077,20 +4197,73 @@ async function handleMessage(wa, msg) {
   }
   if (msg.kind === 'reply' && (msg.id === 'PLAY' || /^QZ_/.test(msg.id))) return handleQuiz(wa, msg.id);
   if (/^(play|quiz|game)$/.test(lower)) return handleQuiz(wa, 'PLAY');
-  if (/^(stop|no) ?(ads|updates|promos|promotions|messages)$|^unsubscribe$/.test(lower)) {
-    await bot('/api/whatsapp/ads', { wa, opt_out: true });
-    return sendText(wa, '🔕 Done. I will stop sending updates and promotions. Reply *start updates* any time to bring them back.');
+  // "Not for me" on an advert: the menu, then exactly the one thing the customer picked (saved on their account, all channels).
+  const adx = msg.kind === 'reply' ? /^AD([NHBCLRPU]):?(.*)$/.exec(String(msg.id || '')) : null;
+  if (adx) {
+    const [, op, arg] = adx;
+    if (op === 'N') {
+      const rowsN = [[{ text: 'Hide this advert only', callback_data: `ADH:${arg}` }], [{ text: 'Hide this business', callback_data: `ADB:${arg}` }],
+        [{ text: 'Hide this kind of advert', callback_data: `ADC:${arg}` }], [{ text: 'Show me fewer like this', callback_data: `ADL:${arg}` }],
+        [{ text: 'Report this advert', callback_data: `ADR:${arg}` }], [{ text: 'Pause all adverts for 7 days', callback_data: 'ADP:7' }]];
+      return isTg(wa) ? tgSend(wa, '🙈 *Not for me*\n\nWhat would you like to do? Each choice only does what it says. You can change everything later in *Ad preferences* on Net365 Ads.', rowsN)
+                      : sendText(wa, 'Reply *mute ads* to pause adverts, or change your choices on Net365 Ads > Ad preferences.');
+    }
+    const action = { H: 'hide', B: 'mute_advertiser', C: 'mute_category', L: 'less', R: 'report', P: 'pause_all', U: 'undo' }[op];
+    const r = await bot('/api/whatsapp/adpref', { wa, action, ref: arg || undefined, days: op === 'P' ? Number(arg) || 7 : undefined, reason: op === 'R' ? 'Reported from Telegram' : undefined });
+    const text = (r.data && r.data.message) || (r.status === 404 ? 'I could not find your Net365 account for this chat.' : 'Sorry, I could not save that. Please try again.');
+    const extra = [];
+    if (r.data && r.data.suggest) extra.push([{ text: 'Yes, hide this business', callback_data: `ADB:${r.data.suggest.ref}` }]);
+    if (r.data && r.data.success && r.data.undo) extra.push([{ text: '↩️ Undo', callback_data: 'ADU:' }]);
+    if (isTg(wa)) return tgSend(wa, text + (r.data && r.data.suggest ? `\n\n${r.data.suggest.text}` : ''), extra.length ? extra : undefined);
+    return sendText(wa, text);
   }
-  if (/^start (ads|updates|promos)$/.test(lower)) {
-    await bot('/api/whatsapp/ads', { wa, opt_out: false });
+  if (/^ads? (settings|preferences|choices)$/.test(lower)) {
+    const lnk = NET365_PUBLIC_URL && publicHttps(NET365_PUBLIC_URL) ? `${NET365_PUBLIC_URL}/ads#prefs` : null;
+    return sendText(wa, `🎛️ *Ad preferences*\n\nChoose which kinds of adverts you see, which businesses you block and where you get adverts. ${lnk ? `Open: ${lnk}\n\n` : ''}Quick options: *mute ads* (pause for a time), *stop ads* (stop here) or *start ads*.`);
+  }
+  const muteAsk = () => sendButtons(wa, '🔕 *Mute adverts*\n\nFor how long? A timed mute switches adverts back on by itself. Reply *stop ads* to mute until you send *start ads*.', [{ id: 'ADMUTE_1', title: '1 day' }, { id: 'ADMUTE_7', title: '7 days' }, { id: 'ADMUTE_30', title: '30 days' }]);
+  const muteFor = async (days) => {
+    const r = await bot('/api/whatsapp/ads', { wa, opt_out: true, days });
+    if (r.status !== 200 || !r.data.success) return sendText(wa, '⚠️ I could not save that just now. Please try again in a moment.');
+    const back = r.data.until ? new Date(r.data.until.replace(' ', 'T') + 'Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Africa/Lagos' }) : null;
+    return sendText(wa, back ? `🔕 Done. No adverts for ${days} day${days === 1 ? '' : 's'}. They come back by themselves on ${back}. Reply *start ads* any time to bring them back sooner.` : '🔕 Done. I will not send adverts. Reply *start ads* any time to bring them back.');
+  };
+  const mq = /^(?:mute|pause|snooze|silence) (?:the |my )?(?:ads|adverts|promos|promotions|updates)(?: for)?(?: (.+))?$/.exec(lower);
+  if (mq) {
+    const t = (mq[1] || '').trim();
+    const num = /^(\d{1,3})\s*(d|days?|w|weeks?|m|months?)?$/.exec(t);
+    if (num) { const k = Number(num[1]), u = (num[2] || 'd')[0]; return muteFor(Math.max(1, Math.min(365, u === 'w' ? k * 7 : u === 'm' ? k * 30 : k))); }
+    if (/^(a |1 |one )?day$/.test(t)) return muteFor(1);
+    if (/^(a |1 |one )?week$/.test(t)) return muteFor(7);
+    if (/^(a |1 |one )?month$/.test(t)) return muteFor(30);
+    return muteAsk();
+  }
+  let mb;
+  if (msg.kind === 'reply' && (mb = /^ADMUTE_(\d+)$/.exec(String(msg.id || '')))) return muteFor(Number(mb[1]));
+  if (/^(stop|no) ?(ads|updates|promos|promotions|messages)$|^unsubscribe$/.test(lower)) {
+    const r = await bot('/api/whatsapp/ads', { wa, opt_out: true, days: 0 });
+    if (r.status !== 200) return sendText(wa, '⚠️ I could not save that just now. Please try again in a moment.');
+    return sendText(wa, '🔕 Done. I will stop sending updates and promotions. Reply *start ads* any time to bring them back, or *mute ads* to pause them for a set time next time.');
+  }
+  if (/^(start|unmute|resume) (ads|adverts|updates|promos)$/.test(lower)) {
+    const r = await bot('/api/whatsapp/ads', { wa, opt_out: false });
+    if (r.status !== 200) return sendText(wa, '⚠️ I could not save that just now. Please try again in a moment.');
     return sendText(wa, '🔔 Updates and promotions are back on.');
   }
 
-  if (msg.kind === 'text' && /^(contact|my contact) (check|debug)$/.test(lower)) return ctCheck(wa);
-
+  // Ask Net365: location-aware answers, "not yet" answers with alternatives, and the country question
+  // "Ask Net365" opens a hub (question / support / report / ideas / rate). "Ask a question" runs the original Ask flow unchanged.
+  if (msg.kind === 'reply' && msg.id === 'ASK_PROMPT') { reset(wa); return sendAskHub(wa); }
+  if (msg.kind === 'reply' && msg.id === 'ASK_QUESTION') return ask.onReply(wa, 'ASK_PROMPT');
+  if (msg.kind === 'reply' && ask.owns(msg.id)) return ask.onReply(wa, msg.id);
+  if (msg.kind === 'text' && s.state === 'ASK_COUNTRY') return ask.countryStep(wa, raw);
+  if (msg.kind === 'text' && s.state === 'ASK_NET365') {
+    if (/\b(did i|have i|i (spent|spend|paid)|my (spend|spending|budget|transactions|history|top ?ups))\b/i.test(raw)) return askAdvisor(wa, raw);
+    if (!/^(cancel|menu|stop)$/i.test(raw) && await ask.handle(wa, raw, lower, { force: true })) return;
+  }
+  if (msg.kind === 'text' && s.state === 'IDLE' && !ASK_RE.test(lower)) { if (await ask.handle(wa, raw, lower)) return; }
   if (msg.kind === 'text' && s.state === 'IDLE' && ASK_RE.test(lower)) {
-    const q = raw.replace(/^ask\s*(net365)?\s*/i, '').trim();
-    if (!q && /^ask\s*net365\s*$/i.test(raw)) return startIntent(wa, 'ASKNET');
+    const q = raw.replace(/^ask\s*/i, '').trim();
     if (q.length < 3) { s.state = 'ASK_Q'; return sendText(wa, '💬 What would you like to know? For example:\n• How much did I spend on electricity last month?\n• Which number did I top up the most?\n• How much of my budget is left?'); }
     return askAdvisor(wa, q);
   }
@@ -3148,8 +4321,7 @@ async function handleMessage(wa, msg) {
 
   // Menu / button choices from IDLE (or when the user taps a menu row mid-flow)
   const picked = msg.kind === 'reply' ? msg.id : (s.state === 'IDLE' ? intentFrom(lower) : null);
-  if (picked && ['CONTACT', 'AIRTIME', 'INTL', 'BALANCE', 'FUND', 'HISTORY', 'LINK', 'UNLINK', 'UNFREEZE', 'VOICE', 'VOICE_IDEAS', 'VOICE_TICKETS', 'HELP', 'RECENT', 'STATUS', 'INVITE', 'BILLS', 'GIFTCARD', 'GIFTCODE', 'TOKEN', 'OFFERS', 'DATA', 'EDU', 'INSURANCE', 'WEBONLY', 'UTILITY_ELECTRICITY', 'UTILITY_CABLE', 'SAVED', 'BIZ', 'PAYBIZ', 'MYBIZ', 'CARD', 'SCHEDULE', 'SPENDING', 'SPEND_BUDGET', 'REPORTS', 'MORE', 'SUPPORT', 'ASKNET', 'ASKQ', 'NAVSET', 'NAV_PIN', 'NAV_LOCK', 'NAV_AUTO', 'NAV_RESET', 'NAV_REC'].includes(picked)) {
-    navLog(wa, picked, msg.kind === 'reply' ? 'tap' : 'search');
+  if (picked && ['AIRTIME', 'INTL', 'BALANCE', 'FUND', 'HISTORY', 'LINK', 'UNLINK', 'UNFREEZE', 'VOICE', 'VOICE_IDEAS', 'VOICE_TICKETS', 'HELP', 'RECENT', 'STATUS', 'INVITE', 'BILLS', 'GIFTCARD', 'GIFTCODE', 'TOKEN', 'OFFERS', 'DATA', 'EDU', 'INSURANCE', 'WEBONLY', 'UTILITY_ELECTRICITY', 'UTILITY_CABLE', 'SAVED', 'BIZ', 'PAYBIZ', 'MYBIZ', 'CARD', 'SCHEDULE', 'SPENDING', 'SPEND_BUDGET', 'REPORTS', 'MORE', 'PROFILE', 'DEALER', 'DEALER_SALE', 'DEALER_APPLY', 'DEALER_EARN', 'DEALER_USE', 'DEALER_CUST', 'DEALER_DUE', 'DEALER_PUSHOFF', 'DEALER_PUSHON', 'DEALER_CUSTADD'].includes(picked)) {
     return startIntent(wa, picked);
   }
   if (s.state === 'IDLE' && /^unlink\b/.test(lower)) return startIntent(wa, 'UNLINK');
@@ -3166,6 +4338,8 @@ async function handleMessage(wa, msg) {
     reset(wa);
     return sendText(wa, note ? T(wa, 'rate.noted', { ref }) : T(wa, 'rate.thanks'));
   }
+  if (s.state === 'NET_CONFIRM') return netConfirmStep(wa, msg, lower);
+  if (msg.kind === 'reply' && /^MISMATCH_/.test(msg.id)) return sendText(wa, 'That button has expired. Reply *menu* to start again.');
   if (msg.kind === 'reply' && msg.id === 'DUP_NO') { reset(wa); return sendText(wa, T(wa, 'dup.cancelled')); }
   if (msg.kind === 'reply' && msg.id === 'DUP_YES') {
     const fn = s.data && s.data.dupFn;
@@ -3184,6 +4358,11 @@ async function handleMessage(wa, msg) {
   switch (s.state) {
     // ---------------- utility bills ----------------
     case 'UTILITY_BILLER': {
+      // Typing a meter number here skips the company list: detect it, verify it and show the single review card.
+      if (elecCardOn(wa) && !s.data.schedBill && (s.data.billers || [])[0] && s.data.billers[0].elecHub && msg.kind === 'text' && ecParse(raw) && !/^\d{1,3}$/.test(raw)) { if (await ecFromMeter(wa, raw)) return; }
+      if (/^[A-Za-z0-9]{8,20}$/.test(raw.replace(/[\s-]/g, '')) && !(Number.isInteger(Number(raw)) && Number(raw) < 100) && s.data.elecHub !== false && s.data.utilityKind === 'UTILITY_ELECTRICITY') {
+        if (await quickElectricity(wa, raw.replace(/[\s-]/g, ''), 0)) return;
+      }
       const n = Number(raw);
       if (!Number.isInteger(n) || n < 1 || n > (s.data.billers || []).length) return sendText(wa, '❌ Reply with one of the biller numbers shown above, or *cancel*.');
       const b = s.data.billers[n - 1];
@@ -3194,62 +4373,35 @@ async function handleMessage(wa, msg) {
       s.data.maxAmount = Number(b.maxAmount || b.max || 500000);
       if (b.elecHub) {
         s.data.elecHub = true; s.data.discoKey = String(b.id); s.data.minAmount = 500; s.data.maxAmount = 200000;
+        if (elecCardOn(wa) && !s.data.schedBill) return ecOpen(wa);
         s.state = 'UTILITY_METERTYPE';
         return sendButtons(wa, `⚡ *${s.data.billerName}*\n\nIs your meter prepaid or postpaid?`, [{ id: 'MT_prepaid', title: 'Prepaid' }, { id: 'MT_postpaid', title: 'Postpaid' }]);
       }
       s.state = 'UTILITY_ACCOUNT';
       return sendText(wa, T(wa, 'bill.selected', { name: s.data.billerName }));
     }
-    case 'VF_CONTACT': {
-      if (/^(cancel|menu|stop)$/i.test(raw)) { reset(wa); return sendText(wa, 'Okay, cancelled. You can start again from the website any time.'); }
-      return vfRemind(wa);
+    case 'UTILITY_PHONE_CONFIRM': {
+      if (msg.id === 'UPH_YES' || /^(yes|y|ok|use)$/i.test(raw)) { s.data.contactPhone = s.data.knownPhone; s.data.phoneConfirmed = true; s.state = 'UTILITY_CONFIRM'; return payUtility(wa); }
+      if (msg.id === 'UPH_CHANGE' || /^(change|no|n)$/i.test(raw)) { s.data.phoneConfirmed = true; s.state = 'UTILITY_PHONE'; return sendText(wa, '📱 Which number should get the receipt? Send it like *08012345678*, or reply *cancel*.'); }
+      return sendButtons(wa, 'Use this number for your receipt?', [{ id: 'UPH_YES', title: 'Yes, use this' }, { id: 'UPH_CHANGE', title: 'Change number' }]);
     }
-    case 'INV_ADD': {
-      if (/^(back|cancel)$/i.test(raw)) { reset(wa); return invHome(wa); }
-      const p = invParse(raw);
-      if (!p) return sendText(wa, '❌ Send a name and number, like *Chi 08012345678*, or reply *back*.');
-      return invSave(wa, p.name, p.phone);
-    }
-    case 'CT_PHONE': {
-      if (/^back$/i.test(raw)) return ctReturn(wa);
-      const ph = svcPhone(raw.replace(/\s+/g, ''));
-      if (!ph) return sendText(wa, '❌ Send a Nigerian number like *08012345678*, or reply *back*.');
-      return ctTyped(wa, 'phone', ph);
-    }
-    case 'CT_EMAIL': {
-      if (/^back$/i.test(raw)) return ctReturn(wa);
-      if (!EMAIL_RE.test(raw) || raw.length > 160) return sendText(wa, '❌ That does not look like an email address. Send it again, or reply *back*.');
-      return ctTyped(wa, 'email', raw.trim());
-    }
-    case 'NAV_PIN': {
-      if (/^(back|done)$/i.test(raw)) return startIntent(wa, 'NAVSET');
-      const n = /^\d{1,2}$/.test(raw) ? Number(raw) : 0; const list = (s.data && s.data.navList) || NAV_POOL;
-      if (n < 1 || n > list.length) return sendText(wa, `Reply a number from 1 to ${list.length}, or *back*.`);
-      const cur = await bot('/api/bot/nav/prefs', { wa, action: 'get' });
-      const pinned = ((cur.data && cur.data.pins) || []).includes(list[n - 1]);
-      const r = await bot('/api/bot/nav/prefs', { wa, action: pinned ? 'unpin' : 'pin', service: list[n - 1] });
-      navCache.delete(wa);
-      if (r.status === 400 && r.data && r.data.error === 'too_many_pins') return sendText(wa, 'You can pin up to 3 services. Reply with a pinned number to unpin it first, or *back*.');
-      return startIntent(wa, 'NAVSET');
-    }
-    case 'CT_SHARE': return vfRemind(wa);
-    case 'CT_PICK': case 'CT_KEEP': return sendText(wa, 'Tap one of the buttons above, or reply *back*.');
     case 'UTILITY_PHONE': {
       const ph = raw.replace(/[\s-]/g, '');
       if (!/^(\+?234|0)[789]\d{9}$/.test(ph)) return sendText(wa, '❌ That does not look like a Nigerian phone number. Send it like *08012345678*, or reply *cancel*.');
-      s.data.contactPhone = ph; s.state = 'UTILITY_CONFIRM'; await ctAutoSave(wa, 'phone', svcPhone(ph) || ph);
+      s.data.contactPhone = ph; s.state = 'UTILITY_CONFIRM';
       return payUtility(wa);
     }
     case 'UTILITY_METERTYPE': {
       const mt = msg.id === 'MT_postpaid' || /^(2|post(paid)?)$/i.test(raw) ? 'postpaid' : (msg.id === 'MT_prepaid' || /^(1|pre(paid)?)$/i.test(raw) ? 'prepaid' : '');
       if (!mt) return sendButtons(wa, 'Please choose your meter type.', [{ id: 'MT_prepaid', title: 'Prepaid' }, { id: 'MT_postpaid', title: 'Postpaid' }]);
       s.data.meterType = mt; s.state = 'UTILITY_ACCOUNT';
+      if (s.data.pendingAccount) { const acc = s.data.pendingAccount; delete s.data.pendingAccount; return handleMessage(wa, { kind: 'text', text: acc }); }
       return sendText(wa, `Send your *${mt}* meter number.`);
     }
     case 'UTILITY_ACCOUNT': {
       const account = raw.replace(/\s+/g, '');
       if (!/^[A-Za-z0-9-]{5,30}$/.test(account)) return sendText(wa, '❌ That account number does not look valid. Please check and send it again.');
-      await sendText(wa, T(wa, 'bill.checking'));
+      if (!(s.data.elecHub && elecCardOn(wa) && !s.data.schedBill)) await sendText(wa, T(wa, 'bill.checking'));
       if (s.data.elecHub) {
         const a = await authFor(wa);
         if (a.status !== 200 || !a.data.token) { reset(wa); return sendText(wa, authFailText(a)); }
@@ -3260,8 +4412,12 @@ async function handleMessage(wa, msg) {
         s.data.subscriberAccount = account;
         s.data.customerName = ev.data.name || '';
         s.data.minAmount = Number(ev.data.min_amount || 500); s.data.maxAmount = Number(ev.data.max_amount || 200000);
+        if (elecCardOn(wa) && !s.data.schedBill) { s.data.ecVerified = ecSig(s.data); const la0 = Number(s.data.lastAmount) || 0; if (la0 >= s.data.minAmount && la0 <= s.data.maxAmount) s.data.utilityAmount = la0; return elecCard(wa); }
         s.state = 'UTILITY_AMOUNT';
-        return sendText(wa, `${T(wa, 'bill.verified')}\n${s.data.customerName ? `${T(wa, 'l.customer')}: ${s.data.customerName}\n` : ''}${T(wa, 'l.account')}: ${account}\n${T(wa, 'l.provider')}: ${s.data.billerName}\n\n${T(wa, 'bill.enter', { min: naira(s.data.minAmount), max: naira(s.data.maxAmount) })}`);
+        const verifiedText = `${T(wa, 'bill.verified')}\n${s.data.customerName ? `${T(wa, 'l.customer')}: ${s.data.customerName}\n` : ''}${T(wa, 'l.account')}: ${account}\n${T(wa, 'l.provider')}: ${s.data.billerName}\n\n${T(wa, 'bill.enter', { min: naira(s.data.minAmount), max: naira(s.data.maxAmount) })}`;
+        const la = Number(s.data.lastAmount) || 0;
+        if (la >= s.data.minAmount && la <= s.data.maxAmount) return sendButtons(wa, `${verifiedText}\n\nOr tap to pay the same as last time.`, [{ id: `AMT_${Math.round(la)}`, title: `Pay ${naira(la)}`.slice(0, 20) }, { id: 'CANCEL', title: 'Cancel' }]);
+        return sendText(wa, verifiedText);
       }
       const v = await net365.post('/api/utilities/validate', { biller_id: s.data.billerId, subscriber_account: account }, { timeout: 20000, validateStatus: () => true });
       const vd = v.data || {};
@@ -3272,24 +4428,32 @@ async function handleMessage(wa, msg) {
       return sendText(wa, `${T(wa, 'bill.verified')}\n${s.data.customerName ? `${T(wa, 'l.customer')}: ${s.data.customerName}\n` : ''}${T(wa, 'l.account')}: ${account}\n${T(wa, 'l.provider')}: ${s.data.billerName}\n\n${T(wa, 'bill.enter', { min: naira(s.data.minAmount), max: naira(s.data.maxAmount) })}`);
     }
     case 'UTILITY_AMOUNT': {
-      const amount = parseAmount(raw);
+      const qa = /^AMT_(\d+)$/.exec(msg.id || '');
+      const amount = qa ? Number(qa[1]) : parseAmount(raw);
       if (!amount || amount < s.data.minAmount || amount > s.data.maxAmount) return sendText(wa, `❌ Enter an amount between ${naira(s.data.minAmount)} and ${naira(s.data.maxAmount)}.`);
       if (s.data.schedBill) {
         s.data.amount = amount; s.state = 'SCH_FREQ';
         return sendButtons(wa, `${naira(amount)} for ${s.data.billerName}. How often?`, [{ id: 'SCHF_weekly', title: 'Every week' }, { id: 'SCHF_monthly', title: 'Every month' }]);
       }
+      if (s.data.quick) return quickCard(wa, amount);
       s.data.utilityAmount = amount;
-      s.data.utilityFee = feeFor(amount);
+      s.data.utilityFee = feeFor(amount, wa);
       s.data.utilityTotal = Math.round((amount + s.data.utilityFee) * 100) / 100;
       s.state = 'UTILITY_CONFIRM';
-      const rcp = s.data.contactPhone || await ctPhone(wa);
-      const po = await payOptions(wa, 'UTILITY_PAY'); if (po.length < 3) po.push(CT_BTN);
-      return sendButtons(wa, `${T(wa, 'bill.review')}\n\n${card(T(wa, 'l.bill'), [[T(wa, 'l.provider'), s.data.billerName], [T(wa, 'l.account'), s.data.subscriberAccount], [T(wa, 'l.customer'), s.data.customerName], [T(wa, 'l.bill'), naira(amount)], [T(wa, 'l.fee'), naira(s.data.utilityFee)], ...(rcp ? [['Receipt to', ctMaskPhone(rcp)]] : [])], [T(wa, 'l.total'), naira(s.data.utilityTotal)])}\n${T(wa, 'bill.confirm')}`, po);
+      await dlCommissionNote(wa, s.data.elecHub || s.data.utilityKind === 'UTILITY_ELECTRICITY' ? 'electricity' : 'cable', amount);
+      return sendButtons(wa, `${T(wa, 'bill.review')}\n\n${card(T(wa, 'l.bill'), [[T(wa, 'l.provider'), s.data.billerName], [T(wa, 'l.account'), s.data.subscriberAccount], [T(wa, 'l.customer'), s.data.customerName], [T(wa, 'l.bill'), naira(amount)], [T(wa, 'l.fee'), naira(s.data.utilityFee)]], [T(wa, 'l.total'), naira(s.data.utilityTotal)])}\n${T(wa, 'bill.confirm')}`, await utilityPayOptions(wa));
     }
     case 'UTILITY_CONFIRM': {
+      if (msg.id === 'UQ_OTHER') return sendButtons(wa, '💳 Choose how to pay', await utilityPayOptions(wa));
       if (msg.id === 'PAY_SAVED' && s.data.cardLast4) return askSavedCardPin(wa);
       if (msg.id === 'UTILITY_PAY_SAVE') s.data.saveCard = true;
-      if (!['UTILITY_PAY', 'UTILITY_PAY_SAVE'].includes(msg.id) && !/^(confirm|yes|pay)$/i.test(raw)) return sendText(wa, T(wa, 'tap_pay'));
+      // Electricity can be paid through any gateway that is switched on (Monnify, OPay, Paystack), the same as airtime.
+      let uvia = msg.id === 'UTILITY_PAY_OPAY' || (OPAY_ON && /^opay$/i.test(raw)) ? 'opay' : msg.id === 'UTILITY_PAY_MONNIFY' || (MONNIFY_ON && /^(monnify|moniepoint)$/i.test(raw)) ? 'monnify' : msg.id === 'UTILITY_PAY_FLW' || (FLW_ON && /^flutterwave$/i.test(raw)) ? 'flutterwave' : '';
+      if (uvia === 'flutterwave' && !FLW_ON) uvia = '';
+      if (uvia === 'opay' && !OPAY_ON) uvia = '';
+      if (uvia === 'monnify' && !MONNIFY_ON) uvia = '';
+      s.data.payVia = uvia || (msg.id === 'UTILITY_PAY' || msg.id === 'UTILITY_PAY_SAVE' ? 'paystack' : undefined);
+      if (!uvia && !['UTILITY_PAY', 'UTILITY_PAY_SAVE'].includes(msg.id) && !/^(confirm|yes|pay|paystack|card)$/i.test(raw)) return sendText(wa, T(wa, 'tap_pay'));
       return payUtility(wa);
     }
     // ---------------- gift cards ----------------
@@ -3386,16 +4550,15 @@ async function handleMessage(wa, msg) {
 
     // ---------------- airtime ----------------
     case 'AIR_PHONE': {
-      if (msg.id === 'AIR_OTHER') return sendText(wa, '👥 Send the number to top up, like *08012345678*.');
       if (INTL_ENABLED && /^(abroad|international|foreign|overseas)$/i.test(raw)) return startIntent(wa, 'INTL');
-      let rawIn = raw;
-      if (msg.id === 'AIR_ME' || /^(me|my number|my phone|mine|myself|this)$/i.test(raw.trim())) {
-        const mine = await ctPhone(wa);
-        if (!mine) return sendText(wa, `I do not have your number yet. Send the number once (like *08012345678*) and reply *my contact* to save it, so *me* works from then on.`);
-        rawIn = mine;
+      if (msg.id === 'AIR_OTHER') return sendText(wa, 'Send the number to recharge, like *08012345678*. For a number abroad, include its country code, like *+447911123456*, and I will route it to the right international gateway.\n\n📇 Tip: you can also share a contact from your address book (attach → Contact) and I will use that number.');
+      if (msg.id === 'AIR_ME' || /^(me|my number|my own|mine|this)$/i.test(raw.trim())) {
+        const mine = await myPhone(wa);
+        if (!mine) return sendText(wa, 'I do not have a number on your Net365 account yet. Type the number, like *08012345678*, or add one in the Net365 app.');
+        raw = mine;
       }
-      if (await routeNumber(wa, rawIn, 'phone')) return;
-      const national = nigerianNational(rawIn, wa);
+      if (await routeNumber(wa, raw, 'phone')) return;
+      const national = nigerianNational(raw, wa);
       if (!national) return sendText(wa, T(wa, 'air.badnum'));
       await sendText(wa, T(wa, 'air.checking'));
       let r;
@@ -3405,12 +4568,13 @@ async function handleMessage(wa, msg) {
       if (r.status !== 200 || !r.data.success || !op || !(op.operatorId || op.id)) {
         return sendText(wa, `${T(wa, 'air.nodetect')}\n${NET365_PUBLIC_URL}`);
       }
-      const pre = { amount: s.data.preAmount, network: s.data.preNetwork };
+      const pre = { amount: s.data.preAmount, network: s.data.preNetwork, card: s.data.cardMsgId, cardV: s.data.cardV };
       s.data = {
         national, operatorId: String(op.operatorId || op.id), operatorName: op.name || 'Network', detSource: r.data.source || 'api',
         guessed: r.data.source === 'prefix_fallback' || r.data.source === 'sandbox_fallback',
       };
       if (pre.amount) s.data.amount = pre.amount;
+      if (pre.card) { s.data.cardMsgId = pre.card; s.data.cardV = pre.cardV; }
       const mr = await applyNetMemory(wa, s.data, pre.network, r.data.source);
       if (mr === 'ask') return askPort(wa); // last time MTN, now Airtel: was it ported?
       if (!s.data.netRemembered && pre.network && netShort(s.data.operatorName) !== pre.network) {
@@ -3428,6 +4592,7 @@ async function handleMessage(wa, msg) {
       return askAmount(wa);
     }
     case 'AIR_AMOUNT': {
+      if (msg.id === 'AMT_OTHER') return askAmount(wa);
       const quick = /^AMT_(\d+)$/.exec(msg.id || '');
       const amount = quick ? Number(quick[1]) : parseAmount(raw);
       if (!amount || amount < AIRTIME_MIN || amount > AIRTIME_MAX) return sendText(wa, T(wa, 'air.range', { min: naira(AIRTIME_MIN), max: naira(AIRTIME_MAX) }));
@@ -3435,46 +4600,12 @@ async function handleMessage(wa, msg) {
       return airConfirm(wa);
     }
     case 'INTL_COUNTRY': {
-      const pgm = /^ICTRY_PAGE_(\d+)$/.exec(msg.id || '');
-      if (pgm) return intlAskCountry(wa, Number(pgm[1]));
-      const cur = Number(s.data && s.data.ctryPage);
-      if (Number.isFinite(cur) && /^more$/i.test(raw)) return intlAskCountry(wa, cur + 1);
-      if (Number.isFinite(cur) && /^back$/i.test(raw)) return intlAskCountry(wa, cur - 1);
       const q = /^ICTRY_([A-Z]{2})$/.exec(msg.id || '');
-      const byNum = /^\d{1,2}$/.test(raw) && s.data && s.data.ctryList ? COUNTRIES.find((x) => x.cc === s.data.ctryList[Number(raw) - 1]) : null;
-      const c = q ? COUNTRIES.find((x) => x.cc === q[1]) : (byNum || findCountry(raw));
-      if (!c) return sendText(wa, `❌ I could not find that country. Type its name (like *Ghana*), tap *All countries*, or type the number with its country code, like *+233 24 123 4567*.`);
+      const c = q ? COUNTRIES.find((x) => x.cc === q[1]) : findCountry(raw);
+      if (!c) return sendText(wa, `❌ I do not have that country yet. Try one of: ${COUNTRIES.map((x) => x.name).join(', ')}.`);
       await intlSetCountry(wa, c);
       { const s2 = getSession(wa); if (s2.state === 'INTL_PHONE' && s2.data.rawNumber) return intlHandlePhone(wa, s2.data.rawNumber); }
       return;
-    }
-    case 'VI_PHONE': return viPhone(wa, raw);
-    case 'VI_TYPE': {
-      const v = s.data.vi; const n = Number(raw);
-      if (!Number.isInteger(n) || n < 1 || n > v.types.length) return sendText(wa, '❌ Reply with one of the numbers above, or *cancel*.');
-      v.type = v.types[n - 1]; v.vars = null; return viAskOperators(wa);
-    }
-    case 'VI_OP': {
-      const v = s.data.vi; const n = Number(raw);
-      if (!Number.isInteger(n) || n < 1 || n > v.ops.length) return sendText(wa, '❌ Reply with one of the numbers above, or *cancel*.');
-      v.op = v.ops[n - 1]; v.vars = null; return viAskVariations(wa, 0);
-    }
-    case 'VI_VAR': {
-      const v = s.data.vi;
-      if (msg.id === 'VI_MORE' || /^more$/i.test(raw)) return viAskVariations(wa, (v.page + 1) * 8 < v.vars.length ? v.page + 1 : 0);
-      const n = Number(raw);
-      if (!Number.isInteger(n) || n < 1 || n > v.vars.length) return sendText(wa, '❌ Reply with one of the numbers above, *more*, or *cancel*.');
-      return viPick(wa, v.vars[n - 1]);
-    }
-    case 'VI_AMOUNT': {
-      const v = s.data.vi; const amt = Number(String(raw).replace(/[,\s]|[A-Za-z]{3}/g, ''));
-      if (!Number.isFinite(amt) || amt <= 0) return sendText(wa, '❌ Send the amount as a number, like *10*, or reply *cancel*.');
-      v.local = amt; v.price = Math.round(v.pick.rate * amt * 100) / 100; return viConfirm(wa);
-    }
-    case 'VI_CONFIRM': {
-      if (msg.id === 'ICOUNTRY') return intlAskCountry(wa);
-      if (msg.id !== 'VI_PAY' && !/^(pay|yes|confirm|ok)$/i.test(raw)) return sendText(wa, 'Tap *Pay now* to continue, or reply *cancel*.');
-      return viPay(wa);
     }
     case 'INTL_PHONE': return intlHandlePhone(wa, raw);
     case 'INTL_AMOUNT': return intlHandleAmount(wa, msg, raw);
@@ -3600,7 +4731,7 @@ async function handleMessage(wa, msg) {
       const t = String(raw || '').toLowerCase().replace(/[^a-z0-9]/g, '');
       let hit = q ? list.find((o) => o.id === q[1]) : null;
       if (!hit && /^[1-9]$/.test(t)) hit = list[Number(t) - 1];
-      if (!hit) hit = list.find((o) => o.short.toLowerCase() === t) || (['etisalat', '9mobile', 't2mobile'].includes(t) ? list.find((o) => o.short === 'T2') : null);
+      if (!hit) hit = list.find((o) => o.short.toLowerCase() === t) || (/^(etisalat|t2|t2mobile|t2 mobile)$/.test(t) ? list.find((o) => o.short === '9mobile') : null);
       if (!hit) return sendText(wa, T(wa, 'net.pick_again', { names: list.map((o) => o.short).join(', ') }));
       return setNetwork(wa, hit);
     }
@@ -3621,8 +4752,11 @@ async function handleMessage(wa, msg) {
       return sendButtons(wa, T(wa, 'net.ask', { found, asked: typed.short }), [{ id: 'NC_typed', title: clip(typed.short, 20) }, { id: 'NC_det', title: clip(found, 20) }]);
     }
     case 'AIR_CONFIRM': {
-      let choice = msg.id || (WALLET_ENABLED && /wallet/.test(lower) ? 'PAY_WALLET' : /(card|link|transfer|paystack|pay|yes|ok)/.test(lower) ? 'PAY_LINK' : '');
+      let choice = msg.id || (OPAY_ON && /\bopay\b/.test(lower) ? 'PAY_OPAY' : MONNIFY_ON && /\bmonnify\b|\bmoniepoint\b/.test(lower) ? 'PAY_MONNIFY' : FLW_ON && /\bflutterwave\b/.test(lower) ? 'PAY_FLW' : WALLET_ENABLED && /wallet/.test(lower) ? 'PAY_WALLET' : /(card|link|transfer|paystack|pay|yes|ok)/.test(lower) ? 'PAY_LINK' : '');
       if (choice === 'PAY_SAVED' && s.data.cardLast4) return askSavedCardPin(wa);
+      if (choice === 'PAY_OPAY' && OPAY_ON) { s.data.payVia = 'opay'; choice = 'PAY_LINK'; }
+      if (choice === 'PAY_MONNIFY' && MONNIFY_ON) { s.data.payVia = 'monnify'; choice = 'PAY_LINK'; }
+      if (choice === 'PAY_FLW' && FLW_ON) { s.data.payVia = 'flutterwave'; choice = 'PAY_LINK'; }
       if (choice === 'PAY_LINK_SAVE') { s.data.saveCard = true; choice = 'PAY_LINK'; }
       if (choice === 'PAY_WALLET' && WALLET_ENABLED) { s.state = 'PIN'; s.data.next = 'AIR_WALLET'; s.data.tries = 0; return sendText(wa, `🔐 Enter your 4 to 6 digit PIN to pay ${naira(s.data.total)} from your wallet.`); }
       if (choice === 'PAY_LINK') {
@@ -3681,6 +4815,158 @@ async function handleMessage(wa, msg) {
     case 'MP_CONFIRM': {
       if (msg.id !== 'MP_PAY' && !/^(pay|yes|confirm|ok)$/i.test(raw)) return sendText(wa, T(wa, 'tap_pay'));
       return payMerchant(wa);
+    }
+
+    // ---------------- dealers ----------------
+    case 'DL_NAME': {
+      // No command matching here: a business called "Data Hub" or "Airtime Plus" must not be taken for a menu command.
+      const name = raw.replace(/[^\w &'.\-]/g, '').trim();
+      if (name.length < 2 || name.length > 60) return sendText(wa, '❌ Please send your business or trading name (2 to 60 characters).');
+      s.data.dlName = name; s.state = 'DL_STATE';
+      return sendText(wa, `✅ *${name}*\n\nWhich *state* is your business in? _Example: Lagos_`);
+    }
+    case 'DL_STATE': {
+      const st = raw.replace(/[^A-Za-z \-]/g, '').trim();
+      if (st.length < 2 || st.length > 30) return sendText(wa, '❌ Please send the state, like *Lagos* or *Abia*.');
+      s.data.dlState = st; s.state = 'DL_REF';
+      return sendButtons(wa, 'Were you referred by a dealer? Send their code (like *N365-D000123*), or tap *Skip*.', [{ id: 'DL_SKIP', title: 'Skip' }, { id: 'CANCEL', title: 'Cancel' }]);
+    }
+    case 'DL_REF': {
+      const code = msg.id === 'DL_SKIP' || /^skip$/i.test(raw) ? '' : raw.toUpperCase().replace(/\s+/g, '');
+      if (code && !/^N365-D\d{1,10}$/.test(code)) return sendText(wa, '❌ That code does not look right. It looks like *N365-D000123*. Send it again, or tap Skip.');
+      const phone = await myPhone(wa);
+      const r = await dlCall(wa, 'POST', '/api/dealer/apply', { business_name: s.data.dlName, state: s.data.dlState, phone: phone || '', referral_code: code, source: isTg(wa) ? 'telegram' : 'whatsapp' });
+      reset(wa);
+      if (r.status === 200 && r.data.success) return sendButtons(wa, `✅ *Application received*\n\n${s.data.dlName || 'Your business'}\n\nWe will review it and message you when it is approved.`, [{ id: 'DEALER', title: 'Dealer' }, { id: 'MENU', title: 'Menu' }]);
+      return sendText(wa, `⚠️ ${(r.data && r.data.error) || 'I could not send your application. Please try again shortly.'}`);
+    }
+    case 'DL_USE': {
+      const all = msg.id === 'DL_ALL' || /^all$/i.test(raw);
+      const amt = all ? s.data.dlAvail : parseAmount(raw);
+      if (!amt || amt < s.data.dlMin) return sendText(wa, `❌ Send an amount of at least ${naira(s.data.dlMin)}, or tap *All*.`);
+      if (amt > s.data.dlAvail + 0.001) return sendText(wa, `❌ You only have ${naira(s.data.dlAvail)} available.`);
+      s.state = 'PIN'; s.data = { next: 'DEALER_USE', dlAmt: amt, dlAll: all, tries: 0 };
+      return sendText(wa, `🔐 Enter your Net365 PIN to add *${naira(amt)}* of commission to your wallet.`);
+    }
+    case 'DL_CUSTPICK': {
+      if (msg.id === 'DL_DUE' || /^(due|reminders?)$/i.test(raw)) return dealerReminders(wa);
+      const list = s.data.custs || [];
+      const dc = /^DC_(\d+)$/.exec(msg.id || '');
+      let c = dc ? list[Number(dc[1])] : null;
+      if (!c && /^\d{1,2}$/.test(raw)) c = list[Number(raw) - 1];
+      if (!c && raw && raw.length >= 2) { const q = raw.toLowerCase(); const m = list.filter((x) => String(x.name || '').toLowerCase().includes(q)); if (m.length === 1) c = m[0]; else if (m.length > 1) return sendText(wa, `I found ${m.length} customers: ${m.slice(0, 6).map((x) => x.name).join(', ')}. Type a bit more of the name, or send the number.`); }
+      if (!c) return sendText(wa, '❌ I could not find that customer. Reply with a number from the list, or part of their name. Reply *menu* to leave.');
+      return dealerCustomerCard(wa, c);
+    }
+    case 'INV_CH': {
+      const iv = /^IV_(\d+)$/.exec(msg.id || '');
+      const L = s.data.invList || INV_CH;
+      const ch = iv ? L[Number(iv[1])] : (/^\d{1,2}$/.test(raw) ? L[Number(raw) - 1] : null);
+      if (!ch) return sendText(wa, '❌ Tap an option, or reply with its number. Reply *menu* to leave.');
+      if (ch.direct) return inviteDirect(wa, ch.k, s.data.invUrl, s.data.invPage);
+      s.state = 'INV_TO'; s.data = { ...s.data, invCh: ch.k };
+      return sendText(wa, `${ch.ask}\n\n_Reply *back* to choose another way._`);
+    }
+    case 'INV_TO': {
+      if (/^(back|cancel)$/i.test(raw)) return inviteChannels(wa, s.data.invUrl);
+      return inviteSend(wa, s.data.invCh, raw.trim(), s.data.invUrl);
+    }
+    case 'DL_SALE': {
+      const all = [...(s.data.svcs || []), ...(s.data.reps || [])];
+      const ds = /^DS_(\d+)$/.exec(msg.id || '');
+      const it = ds ? all[Number(ds[1])] : (/^\d{1,2}$/.test(raw) ? all[Number(raw) - 1] : null);
+      if (!it) return sendText(wa, '❌ Tap an option, or reply with its number. Reply *menu* to leave.');
+      if (it.intent) return startIntent(wa, it.intent);
+      return dlLaunch(wa, it);
+    }
+    case 'DL_REMPICK': {
+      const dr = /^DR_(\d+)$/.exec(msg.id || '');
+      const it = dr ? (s.data.rem || [])[Number(dr[1])] : (/^\d{1,2}$/.test(raw) ? (s.data.rem || [])[Number(raw) - 1] : null);
+      if (!it) return sendText(wa, '❌ Reply with a number from the list, or *customers*.');
+      const svc = { airtime: 'airtime', data: 'data', cable: 'tv', electricity: 'electricity' }[it.category] || (it.account.kind === 'phone' ? 'airtime' : it.account.kind);
+      return dlLaunch(wa, { svc, a: it.account, amt: it.amount });
+    }
+    case 'DL_MANAGE': {
+      const items = s.data.manItems || [];
+      const mi = /^DM_(\d+)$/.exec(msg.id || '');
+      const it = mi ? items[Number(mi[1])] : (/^\d{1,2}$/.test(raw) ? items[Number(raw) - 1] : null);
+      if (/^(back|cancel)$/i.test(raw) || msg.id === 'DM_BACK') return dlReopen(wa, s.data.cur.id);
+      if (!it) return sendText(wa, '❌ Reply with a number from the list, or *back*.');
+      s.data.man = it; s.state = 'DL_MANACT';
+      if (it.type === 'name') return sendButtons(wa, `✏️ *Rename ${s.data.cur.name}*\n\nChoose what to do.`, [{ id: 'DL_M_EDIT', title: '✏️ Rename' }, { id: 'DL_M_BACK', title: '‹ Back' }]);
+      if (it.type === 'cust') return sendButtons(wa, `🗑 *Delete ${s.data.cur.name}* and all their saved numbers?`, [{ id: 'DL_M_DEL', title: '🗑 Yes, delete' }, { id: 'DL_M_BACK', title: 'No, keep' }]);
+      return sendButtons(wa, `${it.label}\n\nWhat would you like to do?`, [{ id: 'DL_M_EDIT', title: '✏️ Change number' }, { id: 'DL_M_DEL', title: '🗑 Delete' }, { id: 'DL_M_BACK', title: '‹ Back' }]);
+    }
+    case 'DL_MANACT': {
+      const m = s.data.man;
+      if (msg.id === 'DL_M_BACK' || /^(back|no|cancel)$/i.test(raw)) return dlReopen(wa, s.data.cur.id);
+      if (msg.id === 'DL_M_EDIT' && m.type !== 'cust') { s.state = 'DL_EDITVAL'; return sendText(wa, m.type === 'name' ? '✏️ Send the new *name*, or reply *back*.' : `✏️ Send the correct number to replace *${m.a.target}*, or reply *back*.`); }
+      if (msg.id === 'DL_M_DEL' || /^(yes|y|delete)$/i.test(raw)) {
+        const cid = s.data.cur.id; let r;
+        if (m.type === 'cust') r = await dlCall(wa, 'DELETE', `/api/dealer/customers/${cid}`);
+        else if (m.a.legacy) r = await dlCall(wa, 'PATCH', `/api/dealer/customers/${cid}`, m.a.legacy === 'phone' ? { phone: '' } : { meter: '' });
+        else r = await dlCall(wa, 'DELETE', `/api/dealer/customers/${cid}/accounts/${m.a.id}`);
+        if (r.status !== 200 || !r.data.success) return sendText(wa, `⚠️ ${(r.data && r.data.error) || 'I could not delete that.'}`);
+        await sendText(wa, m.type === 'cust' ? '🗑 Customer deleted.' : '🗑 Removed.');
+        return m.type === 'cust' ? dealerCustomers(wa) : dlReopen(wa, cid);
+      }
+      return sendText(wa, 'Tap one of the buttons, or reply *back*.');
+    }
+    case 'DL_EDITVAL': {
+      const m = s.data.man; const cid = s.data.cur.id;
+      if (/^(back|cancel)$/i.test(raw)) return dlReopen(wa, cid);
+      let r;
+      if (m.type === 'name') { const nm = raw.replace(/[^A-Za-z .'&\-]/g, '').trim().slice(0, 60); if (nm.length < 2) return sendText(wa, '❌ Send a name of at least 2 letters, or *back*.'); r = await dlCall(wa, 'PATCH', `/api/dealer/customers/${cid}`, { name: nm }); }
+      else {
+        const v = raw.replace(/[\s-]/g, '');
+        if (!/^\+?\d{6,24}$/.test(v)) return sendText(wa, '❌ That does not look right. Send the digits only, or reply *back*.');
+        if (m.a.legacy) r = await dlCall(wa, 'PATCH', `/api/dealer/customers/${cid}`, m.a.legacy === 'phone' ? { phone: v } : { meter: v });
+        else r = await dlCall(wa, 'PATCH', `/api/dealer/customers/${cid}/accounts/${m.a.id}`, { target: v });
+      }
+      if (r.status !== 200 || !r.data.success) return sendText(wa, `⚠️ ${(r.data && r.data.error) || 'I could not save that.'}`);
+      await sendText(wa, '✅ Updated.');
+      return dlReopen(wa, cid);
+    }
+    case 'DL_CUSTACT': {
+      if (msg.id === 'DL_EDIT') {
+        const c = s.data.cur; const accs = c.accounts || [];
+        const items = accs.map((a) => ({ type: 'acct', a, label: `${a.kind === 'phone' ? '📱' : a.kind === 'electricity' ? '💡' : a.kind === 'tv' ? '📺' : '🎓'} ${a.target}` }));
+        items.push({ type: 'name', label: `👤 ${c.name} (rename)` }, { type: 'cust', label: `🗑 Delete ${c.name}` });
+        s.data.manItems = items; s.state = 'DL_MANAGE';
+        const text = `✏️ *Edit or delete*\n\n${items.map((x, i) => `${i + 1}. ${x.label}`).join('\n')}\n\nReply with a number, or *back*.`;
+        if (isTg(wa)) { const rows = items.map((x, i) => [{ text: x.label.slice(0, 40), callback_data: 'DM_' + i }]); rows.push([{ text: '‹ Back', callback_data: 'DM_BACK' }]); return tgSend(wa, text, rows); }
+        return sendText(wa, text);
+      }
+      if (msg.id === 'DL_RCPT' || /^receipt$/i.test(raw)) return dlReceipt(wa, ((s.data.acts || [])[0] || {}).ref);
+      if (msg.id === 'DL_ACCADD') { s.state = 'DL_ACC'; return sendText(wa, `➕ *New account for ${s.data.cur.name}*\n\nSend the type and number, for example:\n• *meter 45012345678* (add *postpaid* if it is postpaid)\n• *dstv 7012345678*\n• *gotv 7012345678*\n• *jamb 1234567890*\n• *phone 08031112222*`); }
+      if (/^(back|customers?)$/i.test(raw)) return dealerCustomers(wa);
+      const da = /^DA_(\d+)$/.exec(msg.id || '');
+      const act = da ? (s.data.acts || [])[Number(da[1])] : (/^\d{1,2}$/.test(raw) ? (s.data.acts || [])[Number(raw) - 1] : null);
+      if (!act) return sendText(wa, '❌ Tap one of the options, or reply with its number. Reply *back* for your customer list.');
+      return dlLaunch(wa, act);
+    }
+    case 'DL_ACC': {
+      const m = /^(meter|elec|electricity|light|dstv|gotv|startimes|tv|jamb|phone|number)\s+([\d\s-]{6,24})\s*(prepaid|postpaid)?$/i.exec(raw.trim());
+      if (!m) return sendText(wa, '❌ Send it like *meter 45012345678*, *dstv 7012345678*, *jamb 1234567890* or *phone 08031112222*. Or reply *back*.');
+      const t = m[1].toLowerCase(); const target = m[2].replace(/[\s-]/g, '');
+      const kind = /^(meter|elec|electricity|light)$/.test(t) ? 'electricity' : (/^(dstv|gotv|startimes|tv)$/.test(t) ? 'tv' : (t === 'jamb' ? 'jamb' : 'phone'));
+      const cid = s.data.cur.id;
+      const r = await dlCall(wa, 'POST', `/api/dealer/customers/${cid}/accounts`, { kind, target, product: kind === 'tv' && t !== 'tv' ? t : '', meter_type: (m[3] || 'prepaid').toLowerCase() });
+      if (r.status !== 200 || !r.data.success) return sendText(wa, `⚠️ ${(r.data && r.data.error) || 'I could not save that account.'}`);
+      await sendText(wa, '✅ Saved.');
+      const lr = await dlCall(wa, 'GET', '/api/dealer/customers');
+      const fresh = (lr.data && lr.data.customers || []).find((x) => x.id === cid);
+      return fresh ? dealerCustomerCard(wa, fresh) : dealerCustomers(wa);
+    }
+    case 'DL_CUST': {
+      const compact = raw.replace(/[\s-]/g, '');
+      const phoneM = /(\+?234\d{10}|0\d{10})/.exec(compact);
+      const phone = phoneM ? phoneM[1] : '';
+      const name = raw.replace(/[\d+\s-]{10,}$/, '').replace(/[^A-Za-z .'&]/g, '').trim().slice(0, 60);
+      if (!phone || name.length < 2) return sendText(wa, '❌ Send the name and phone number together, like *Mama Ngozi 08031112222*.');
+      const r = await dlCall(wa, 'POST', '/api/dealer/customers', { name, phone });
+      if (r.status === 200 && r.data.success) { reset(wa); return sendButtons(wa, `✅ Saved *${name}*.`, [{ id: 'DEALER_CUSTADD', title: '➕ Add another' }, { id: 'DEALER_CUST', title: '👥 Customers' }, { id: 'MENU', title: 'Menu' }]); }
+      return sendText(wa, `⚠️ ${(r.data && r.data.error) || 'I could not save that customer.'}`);
     }
 
     // ---------------- register a business ----------------
@@ -3750,6 +5036,8 @@ async function handleMessage(wa, msg) {
     case 'FUND_AMOUNT': return handleFundAmount(wa, raw);
 
     default:
+      // A free-text question nothing else understood: let the AI answer it
+      if (s.state === 'IDLE' && msg.kind === 'text' && typeof ask.looksLikeQuestion === 'function' && typeof ask.answerAI === 'function' && ask.looksLikeQuestion(raw) && await ask.answerAI(wa, raw)) return;
       if (/gift\s?cards?|electricity|utility|cable|dstv|gotv|data bundle|buy data|steam|playstation|xbox/i.test(raw)) {
         return sendText(wa, `🚧 That service is not enabled in this chat bot yet. You can check the current services on ${NET365_PUBLIC_URL}. I won't take payment for a service that is not active.`);
       }
@@ -3846,7 +5134,8 @@ function buildCompletion(n, tg, lang = 'en') {
     if (ad.id && ad.has_url && n.click_base) adUrl = `${n.click_base}${ad.id}?r=${encodeURIComponent(n.reference)}`;
   }
   if (n.tip && n.tip.title) lines.push('', `*Today's headline:* ${String(n.tip.title).slice(0, 140)}${n.tip.source ? ` (${n.tip.source})` : ''}`);
-  if (ad) lines.push('', '_Reply *stop ads* to turn promotions off._');
+  if (ad) lines.push('', '_Reply *mute ads* to pause promotions._');
+  if (n.via) lines.splice(Math.min(2, lines.length), 0, `🌐 _Bought on ${n.via}_`);   // receipts for purchases made outside this chat
   return { text: lines.join('\n'), adUrl, ctaText: (ad && ad.cta) || 'Learn more' };
 }
 
@@ -3917,6 +5206,7 @@ async function saveLocationNow(wa, loc) {
 }
 async function handleLocation(wa, msg) {
   const s = getSession(wa);
+  if (s.data && s.data.plAwait && Date.now() - s.data.plAwait < 15 * 60 * 1000 && !['PIN', 'LINK_PIN', 'LINK_GPIN', 'LINK_CODE', 'STEPUP_PIN'].includes(s.state)) return plGotLocation(wa, msg);   // Around me: used for this search only, never saved
   if (['PIN', 'LINK_PIN', 'LINK_GPIN', 'LINK_CODE', 'STEPUP_PIN'].includes(s.state)) return; // never act on a location while a PIN is being entered
   await geoAsGuestIfNeeded(wa);
   const p = await bot('/api/whatsapp/geo/profile', { wa });
@@ -3987,7 +5277,7 @@ async function voiceCall(wa, path, body) {
 async function voiceMenu(wa) {
   const s = getSession(wa); s.state = 'IDLE'; s.data = {};
   const body = '*Tell Net365*\n\nYour feedback decides what we fix and build next.\n\nReply *my tickets* to follow a report.';
-  if (isTg(wa)) return tgSend(wa, body, [[{ text: 'Report a problem', callback_data: 'VOICE_REPORT' }], [{ text: 'Ideas & votes', callback_data: 'VOICE_IDEAS' }, { text: 'Rate Net365', callback_data: 'VOICE_RATE' }], [{ text: 'My reports', callback_data: 'VOICE_TICKETS' }, { text: 'Talk to support', callback_data: 'SUPPORT' }]]);
+  if (isTg(wa)) return tgSend(wa, body, [[{ text: 'Report a problem', callback_data: 'VOICE_REPORT' }], [{ text: 'Ideas & votes', callback_data: 'VOICE_IDEAS' }, { text: 'Rate Net365', callback_data: 'VOICE_RATE' }], [{ text: 'My reports', callback_data: 'VOICE_TICKETS' }, { text: 'Talk to a person', callback_data: 'HELP' }]]);
   return sendButtons(wa, body, [{ id: 'VOICE_REPORT', title: 'Report a problem' }, { id: 'VOICE_IDEAS', title: 'Ideas & votes' }, { id: 'VOICE_RATE', title: 'Rate Net365' }]);
 }
 async function voiceTickets(wa) {
@@ -4109,6 +5399,266 @@ async function handleVoiceState(wa, raw, lower) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// NET365 MOMENTUM: the smart payment-success message (see net365_momentum.py).
+// The receipt always comes first and is never changed by promotions. Below it: personal insights, points and ONE spotlight
+// (partner offer / product news / invite). Telegram gently rotates the spotlight while the customer is idle and stops the moment
+// they tap anything. WhatsApp cannot edit sent messages, so it gets one message and a "More" list: no repeated promo messages.
+// ---------------------------------------------------------------------------
+const momentumLive = new Map();   // wa -> { timer }
+function momentumStop(wa) { const m = momentumLive.get(wa); if (m) { clearTimeout(m.timer); momentumLive.delete(wa); } }
+const mmTrack = (wa, n, block, action, item) => bot('/api/whatsapp/momentum/track', { wa, reference: n.reference, block, action, item_id: item == null ? undefined : String(item) }).catch(() => {});
+
+async function tgSendMsg(to, text, keyboard) {
+  const chat_id = tgId(to);
+  const body = beautify(text).slice(0, 4000);
+  const base = { chat_id, disable_web_page_preview: true };
+  if (keyboard) base.reply_markup = { inline_keyboard: keyboard };
+  try { return await tgCall('sendMessage', { ...base, text: tgHtml(body), parse_mode: 'HTML' }); }
+  catch (e) {
+    if (e.status === 400 && /parse|entit/i.test(e.message)) { try { return await tgCall('sendMessage', { ...base, text: body }); } catch (e2) { e = e2; } }
+    log('❌ telegram send failed', mask(chat_id), e.message);
+    return null;
+  }
+}
+
+function mmSpotText(n, sp) {
+  if (sp.type === 'offer' && n.ad) {
+    const ad = n.ad;
+    return [`🔥 *Special offer*${ad.sponsored ? ` · Sponsored${ad.advertiser ? ` · ${ad.advertiser}` : ''}` : ''}`, `*${ad.title || ''}*`, ad.body ? String(ad.body).slice(0, 200) : ''].filter(Boolean).join('\n');
+  }
+  if (sp.type === 'news') return [`🚀 *New on Net365*`, `*${sp.title}*`, sp.body ? String(sp.body).slice(0, 200) : ''].filter(Boolean).join('\n');
+  if (sp.type === 'invite') return ['🎁 *Invite friends, earn rewards*', 'Share your link. You both earn Net365 points when a friend joins and makes a first purchase.'].join('\n');
+  return '';
+}
+function mmSpotUrl(n, sp) {
+  if (sp.type === 'offer' && n.ad && n.ad.id && n.ad.has_url && n.click_base) { const u = `${n.click_base}${n.ad.id}?r=${encodeURIComponent(n.reference)}`; return publicHttps(u) ? { url: u, text: n.ad.cta || 'See the offer' } : null; }
+  if (sp.type === 'news' && sp.url && publicHttps(sp.url)) return { url: sp.url, text: sp.cta || 'Learn more' };
+  return null;
+}
+
+/** The message above the spotlight: header, receipt (unchanged), email line, then insights and points. */
+function mmHead(n, tg, lang, compact) {
+  const m = n.momentum;
+  const receipt = buildCompletion({ ...n, ad: null, tip: null, points: null }, tg, lang).text;
+  const parts = [`🎉 *PAYMENT SUCCESSFUL!*\n${receipt}`];
+  const mid = [];
+  (m.insights || []).slice(0, compact ? 1 : 3).forEach((x) => mid.push(x));
+  const p = n.points;
+  if (p) {
+    let l = `⭐ *+${p.earned} points* · ${p.emoji} ${p.level}${p.new_level ? '  🎊 LEVEL UP!' : ''}`;
+    if (p.next_at) { const pct = Math.max(0, Math.min(5, Math.round((p.total / p.next_at) * 5))); l += `\n${'▰'.repeat(pct)}${'▱'.repeat(5 - pct)}  ${p.total}/${p.next_at} to ${p.next_title}`; }
+    if (p.streak > 1 && !compact) l += `\n🔥 ${p.streak}-day streak`;
+    mid.push(l);
+    if (p.guest) mid.push('Tip: reply *link* to keep these points on a free Net365 account.');
+  }
+  if (mid.length) parts.push(mid.join('\n'));
+  return parts;
+}
+
+function mmKeyboardTg(n, sp) {
+  const m = n.momentum;
+  const rows = [];
+  const again = n.kind === 'merchant' ? { id: 'PAYBIZ', t: '🏪 Pay a business' } : n.kind === 'giftcard' ? { id: 'GIFTCARD', t: '🎁 Another gift card' } : n.kind === 'utility' ? { id: 'BILLS', t: '⚡ Pay another bill' } : { id: 'AIRTIME', t: '🔁 Top up again' };
+  const r1 = [];
+  if (m.again && m.again.saved_id) r1.push({ text: m.again.amount ? `🔁 Pay ₦${Number(m.again.amount).toLocaleString()} again` : '🔁 Pay again', callback_data: `MM_AGAIN_${m.again.saved_id}` });
+  else r1.push({ text: again.t, callback_data: `MM_AGAIN_${again.id}` });
+  if (m.save_ref || n.save_ref) r1.push({ text: '⭐ Save this', callback_data: `MM_SAVE_${m.save_ref || n.save_ref}` });
+  rows.push(r1);
+  if (!n.guest) rows.push([{ text: '🎁 Invite & earn', callback_data: 'MM_INVITE' }, { text: '🪙 AdCredit units', callback_data: 'MM_CREDITS' }]);
+  rows.push([{ text: '🤖 Ask Net365', callback_data: 'MM_ASK' }, { text: '🏠 Menu', callback_data: 'MM_MENU' }]);
+  const cta = sp ? mmSpotUrl(n, sp) : null;
+  if (cta) rows.push([{ text: `👉 ${cta.text}`.slice(0, 40), url: cta.url }]);
+  rows.push([{ text: '🔥 Offers', callback_data: 'MM_OFFERS' }, { text: '🚀 What’s new', callback_data: 'MM_NEWS' }]);
+  return rows;
+}
+
+async function sendMomentum(wa, n) {
+  const m = n.momentum, tg = isTg(wa), lang = getLang(wa);
+  const picAd = tg && adHasPhoto(wa, n);   // the picture is its own message, so the text offer is not repeated
+  const spots = (m.spotlights || []).filter((s) => mmSpotText(n, s) && !(picAd && s.type === 'offer'));
+  const footer = n.ad && n.ad.sponsored ? '_Reply *mute ads* to pause promotions._' : '';
+  const compose = (sp, compact) => {
+    const parts = mmHead(n, tg, lang, compact);
+    if (sp) parts.push(mmSpotText(n, sp));
+    if (sp && sp.type === 'offer' && footer) parts.push(footer);
+    return parts.join('\n\n');
+  };
+  if (tg) {
+    let idx = 0;
+    const sent = await tgSendMsg(wa, compose(spots[0], false), mmKeyboardTg(n, spots[0]));
+    if (!sent) return false;
+    if (spots[0]) mmTrack(wa, n, spots[0].type, 'impression', spots[0].id);
+    const mid = sent.message_id;
+    if (spots.length > 1 && m.rotate_ms > 0) {
+      const maxRot = Math.min(spots.length - 1, Math.max(0, m.rotations || 2));
+      let done = 0;
+      const tick = () => {
+        const live = momentumLive.get(wa);
+        if (!live || live.ref !== n.reference) return;
+        idx += 1; done += 1;
+        const sp = spots[idx];
+        tgCall('editMessageText', { chat_id: tgId(wa), message_id: mid, text: tgHtml(beautify(compose(sp, false)).slice(0, 4000)), parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: { inline_keyboard: mmKeyboardTg(n, sp) } })
+          .then(() => mmTrack(wa, n, sp.type, 'impression', sp.id)).catch((e) => log('momentum rotate failed', e.message));
+        if (done < maxRot) live.timer = setTimeout(tick, m.rotate_ms); else momentumLive.delete(wa);
+      };
+      momentumStop(wa);
+      momentumLive.set(wa, { ref: n.reference, timer: setTimeout(tick, m.rotate_ms) });
+    }
+    return true;
+  }
+  // WhatsApp: ONE message (body limit 1024) with three buttons; everything else sits behind "More"
+  let text = compose(spots[0], false);
+  if (text.length > 980) text = compose(spots[0], true);
+  if (text.length > 980) text = compose(null, true);
+  const btns = [];
+  if (m.again && m.again.saved_id) btns.push({ id: `MM_AGAIN_${m.again.saved_id}`, title: m.again.amount ? `Pay ₦${Number(m.again.amount).toLocaleString()} again` : 'Pay again' });
+  else btns.push({ id: `MM_AGAIN_${n.kind === 'utility' ? 'BILLS' : n.kind === 'giftcard' ? 'GIFTCARD' : n.kind === 'merchant' ? 'PAYBIZ' : 'AIRTIME'}`, title: 'Top up again' });
+  if (m.save_ref || n.save_ref) btns.push({ id: `MM_SAVE_${m.save_ref || n.save_ref}`, title: '⭐ Save this' });
+  else if (!n.guest) btns.push({ id: 'MM_INVITE', title: '🎁 Invite & earn' });
+  btns.push({ id: 'MM_MORE', title: 'More ▾' });
+  const cta = spots[0] ? mmSpotUrl(n, spots[0]) : null;
+  if (spots[0]) mmTrack(wa, n, spots[0].type, 'impression', spots[0].id);
+  await sendButtons(wa, cta ? `${text}\n\n👉 ${cta.url}` : text, btns.slice(0, 3));
+  return true;
+}
+
+async function sendMomentumMore(wa) {
+  const rows = [
+    { id: 'MM_INVITE', title: '🎁 Invite & earn', description: 'Share your link, earn points' },
+    { id: 'MM_CREDITS', title: '🪙 AdCredit units', description: 'Your advertising credits' },
+    { id: 'MM_ASK', title: '🤖 Ask Net365', description: 'Questions and support' },
+    { id: 'MM_OFFERS', title: '🔥 Special offers', description: 'Deals from our partners' },
+    { id: 'MM_NEWS', title: '🚀 What’s new', description: 'New Net365 products' },
+    { id: 'MM_MENU', title: '🏠 Main menu' },
+  ];
+  if (isTg(wa)) return tgSend(wa, '*What next?*', tgRows(rows.map((r) => ({ id: r.id, title: r.title })), 2));
+  try {
+    await graph({ to: wa, type: 'interactive', interactive: { type: 'list', body: { text: 'What would you like to do next?' }, action: { button: 'Choose', sections: [{ title: 'Net365', rows: rows.map(waRow) }] } } });
+  } catch (e) { await sendText(wa, 'Reply *invite*, *ask*, *offers* or *menu*.'); }
+}
+
+/** Taps on the success message. Returns true when handled. */
+async function handleMomentumTap(wa, id) {
+  momentumStop(wa);                                   // the customer is engaged: stop rotating
+  const t = (block) => bot('/api/whatsapp/momentum/track', { wa, reference: 'tap', block, action: 'tap' }).catch(() => {});
+  let m;
+  if ((m = /^MM_AGAIN_(\d+)$/.exec(id))) { t('again'); return useSaved(wa, Number(m[1])); }
+  if ((m = /^MM_AGAIN_([A-Z_]+)$/.exec(id))) { t('again'); return handleMessage(wa, { kind: 'reply', id: m[1] }); }
+  if ((m = /^MM_SAVE_(.+)$/.exec(id))) { t('save'); return handleMessage(wa, { kind: 'reply', id: `SAVE_${m[1]}` }); }
+  if (id === 'MM_INVITE') { t('invite'); return startIntent(wa, 'INVITE'); }
+  if (id === 'MM_ASK') { t('ask'); return handleMessage(wa, { kind: 'reply', id: 'ASK_PROMPT' }); }
+  if (id === 'MM_MENU') { t('menu'); return handleMessage(wa, { kind: 'reply', id: 'MENU' }); }
+  if (id === 'MM_OFFERS') { t('offer'); return startIntent(wa, 'OFFERS'); }
+  if (id === 'MM_MORE') { t('more'); return sendMomentumMore(wa); }
+  if (id === 'MM_CREDITS') {
+    t('credits');
+    const r = await bot('/api/whatsapp/momentum/credits', { wa });
+    if (r.status !== 200) return sendText(wa, '⚠️ I could not load your AdCredit units right now.');
+    if (r.data.guest) return sendButtons(wa, '🪙 *AdCredit units*\nLink a free Net365 account to earn and see your AdCredit units.', [{ id: 'LINK', title: 'Link account' }, { id: 'MENU', title: 'Menu' }]);
+    const b = r.data.balance;
+    return sendButtons(wa, `🪙 *Your AdCredit units*\n\n${b == null ? 'Open Net365 on the web to see and manage your units.' : `Balance: *${Number(b).toLocaleString()} units*`}\n\nAdCredit units are promotional credits for advertising on Net365. They are not cash and cannot be withdrawn.`, [{ id: 'MM_INVITE', title: 'Earn more' }, { id: 'MENU', title: 'Menu' }]);
+  }
+  if (id === 'MM_NEWS') {
+    t('news');
+    const r = await bot('/api/whatsapp/momentum/news', { wa });
+    const items = (r.status === 200 && r.data.items) || [];
+    if (!items.length) return sendButtons(wa, '🚀 Nothing new right now. Check back soon.', [{ id: 'MENU', title: 'Menu' }]);
+    const text = `🚀 *What's new on Net365*\n\n${items.map((x) => `*${x.title}*\n${x.body}`).join('\n\n')}`;
+    if (isTg(wa)) {
+      const rows = items.filter((x) => x.url && publicHttps(x.url)).map((x) => [{ text: `👉 ${x.cta || 'Learn more'}`.slice(0, 40), url: x.url }]);
+      rows.push([{ text: '🏠 Menu', callback_data: 'MM_MENU' }]);
+      return tgSend(wa, text, rows);
+    }
+    return sendButtons(wa, text.slice(0, 1000), [{ id: 'MM_MENU', title: 'Menu' }]);
+  }
+  return false;
+}
+
+/** Telegram only: the advert as a full-colour picture, sent as its own message AFTER the receipt (never inside it).
+ *  Returns true when the picture went out. On any failure the caller falls back to the plain text advert. */
+function adPhotoLink(n) {
+  const ad = n.ad || {};
+  const ref = encodeURIComponent(n.reference || '');
+  if (ad.click_url) return `${ad.click_url}${String(ad.click_url).includes('?') ? '&' : '?'}r=${ref}`;
+  if (ad.id && ad.has_url && n.click_base) return `${n.click_base}${ad.id}?r=${ref}`;
+  return null;
+}
+function adHasPhoto(wa, n) { return isTg(wa) && !!(n.ad && n.ad.image_url && publicHttps(String(n.ad.image_url))); }
+function adCaption(ad) {
+  const head = ad.sponsored ? `Sponsored${ad.advertiser ? ` · ${ad.advertiser}` : ''}` : 'From Net365';
+  return [head, ad.title ? String(ad.title).slice(0, 120) : '', ad.body ? String(ad.body).slice(0, 400) : '', '', 'Reply "mute ads" to pause adverts.'].filter((x, i) => x || i === 3).join('\n').slice(0, 1000);
+}
+async function tgUploadPhoto(chat_id, bytes, filename, caption, markup) {
+  const form = new FormData();
+  form.append('chat_id', String(chat_id));
+  form.append('caption', caption);
+  if (markup) form.append('reply_markup', JSON.stringify(markup));
+  form.append('photo', new Blob([bytes], { type: /\.png$/i.test(filename) ? 'image/png' : /\.webp$/i.test(filename) ? 'image/webp' : 'image/jpeg' }), filename);
+  const r = await fetch(`${TELEGRAM_API_BASE}/bot${tgToken(chat_id)}/sendPhoto`, { method: 'POST', body: form });
+  const j = await r.json().catch(() => null);
+  if (!j || !j.ok) throw new Error((j && j.description) || `HTTP ${r.status}`);
+  return j.result;
+}
+async function sendAdPhoto(wa, n) {
+  if (!adHasPhoto(wa, n)) return false;
+  const link = adPhotoLink(n);
+  const rows = [];
+  if (link && publicHttps(link)) rows.push([{ text: String(n.ad.cta || 'Learn more').slice(0, 40), url: link }]);
+  if (n.ad.ref) rows.push([{ text: '🙈 Not for me', callback_data: `ADN:${n.ad.ref}`.slice(0, 64) }]);
+  const markup = rows.length ? { inline_keyboard: rows } : null;
+  const caption = adCaption(n.ad);
+  const payload = { chat_id: tgId(wa), photo: String(n.ad.image_url), caption };
+  if (markup) payload.reply_markup = markup;
+  try { await tgCall('sendPhoto', payload); return true; }
+  catch (e1) {
+    // Telegram could not fetch the picture from our public address: send the file itself, read from our own server
+    const m = /\/ad-creatives\/([A-Za-z0-9._-]+)$/.exec(String(n.ad.image_url).split('?')[0]);
+    if (m) {
+      try {
+        const g = await net365.get(`/ad-creatives/${m[1]}`, { responseType: 'arraybuffer', timeout: 15000, validateStatus: () => true });
+        if (g.status === 200 && g.data && g.data.length) {
+          await tgUploadPhoto(tgId(wa), g.data, m[1], caption, markup);
+          log('ad picture sent as an upload (Telegram could not fetch the link)', mask(wa), e1.message);
+          return true;
+        }
+        log('⚠️ ad picture file not readable from the Net365 server', m[1], g.status);
+      } catch (e2) { log('⚠️ ad picture upload failed', mask(wa), e2.message); }
+    }
+    log('⚠️ ad picture not sent, using text advert', mask(wa), e1.message);
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// SEND THE RECEIPT ON. After a top-up or bill payment the buyer (a dealer paying for a customer, or anyone paying for
+// family) gets a small message with ready-made share buttons: the customer receives the Net365 receipt link by Telegram or
+// WhatsApp, even if they have never used this bot. It never includes the electricity token in the text. Off with RECEIPT_SHARE=false.
+// ---------------------------------------------------------------------------
+const RECEIPT_SHARE = !/^(0|false|no|off)$/i.test(env('RECEIPT_SHARE', 'true'));
+// WhatsApp only: WA_LEAN=true (default) drops the separate "send this receipt on" message and asks for a rating on 1 in
+// WA_RATING_EVERY purchases instead of every one. Each of those is a billed message. WA_LEAN=false restores the old behaviour.
+const WA_LEAN = !/^(0|false|no|off)$/i.test(env('WA_LEAN', 'true'));
+const WA_RATING_EVERY = Math.max(1, Number(env('WA_RATING_EVERY', 5)));
+const RECEIPT_BASE_URL = env('RECEIPT_BASE_URL', NET365_PUBLIC_URL).replace(/\/+$/, '');
+async function sendReceiptShare(wa, n) {
+  if (!RECEIPT_SHARE || n.via || !n.reference || !['topup', 'utility'].includes(n.kind || 'topup')) return;
+  if (n.currency && n.currency !== 'NGN') return;
+  const url = `${RECEIPT_BASE_URL}/receipt/${encodeURIComponent(n.reference)}`;
+  const what = n.kind === 'utility' ? `${n.biller_name || 'electricity'} payment` : `${n.operator ? n.operator + ' ' : ''}airtime`;
+  const share = `Your ${what} of ${naira(n.amount)} was successful. Ref: ${n.reference}. Receipt: ${url}`;
+  if (isTg(wa) && publicHttps(url)) {
+    const rows = [
+      [{ text: '📤 Send receipt on Telegram', url: `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(share.replace(url, '').trim())}` }],
+      [{ text: '💬 Send receipt on WhatsApp', url: `https://wa.me/?text=${encodeURIComponent(share)}` }],
+      [{ text: '🧾 Open receipt (PDF)', url }],
+    ];
+    await tgSend(wa, '📤 *Send this receipt to the customer?*\nTap a button, pick who gets it, and send. Their token stays private.', rows);
+  } else if (!isTg(wa)) {
+    await sendText(wa, `📤 *Receipt link* (forward it to the customer)\n${url}`);
+  }
+}
+
 async function sendCompletion(n) {
   const wa = String(n.wa || '');
   if (!/^\d{8,15}$/.test(wa)) return false;
@@ -4122,6 +5672,7 @@ async function sendCompletion(n) {
     return true;
   }
   if (n.kind === 'delay') {
+    queueVisit(wa, 'payment_completed', n.reference ? { event_id: `paid:${n.reference}` } : {});
     const what = n.for_kind === 'giftcard' ? 'gift card' : n.for_kind === 'utility' ? 'bill payment' : 'top-up';
     const t = `*Payment received, delivery delayed*\n\n${card('Delayed', [['Status', STATUS.wait], ['For', what], ['Ref', n.reference]], ['PAID', naira(n.amount)])}\nThe provider is slow. *You do not need to pay again.* We are retrying automatically and will message you here the moment it completes.\n\nQuestions? ${SUPPORT_EMAIL}`;
     await sendText(wa, t); return true;
@@ -4131,7 +5682,8 @@ async function sendCompletion(n) {
     await sendText(wa, t); return true;
   }
   if (n.kind === 'engage') {
-    const body = `${n.title || 'From Net365'}\n\n${String(n.body || '').slice(0, 300)}${n.sponsored ? `\n\n📣 Sponsored${n.advertiser ? ` · ${n.advertiser}` : ''}` : ''}\n\n_Reply *stop updates* to turn these off._`;
+    if (await connect.notify(n)) return true;
+    const body = `${n.tag ? `${n.tag}\n` : ''}${n.title || 'From Net365'}\n\n${String(n.body || '').slice(0, 300)}${n.sponsored ? `\n\n📣 Sponsored${n.advertiser ? ` · ${n.advertiser}` : ''}` : ''}${n.notice ? '' : '\n\n_Reply *stop updates* to turn these off._'}`;
     const btns = (n.buttons || []).slice(0, 3).map((b) => ({ id: String(b.id), title: String(b.title).slice(0, 20) }));
     if (isTg(wa)) {
       const rows = btns.map((b) => [{ text: b.title, callback_data: b.id }]);
@@ -4164,7 +5716,30 @@ async function sendCompletion(n) {
     else await sendText(wa, `${t}\n\n${n.url || ''}`);
     return true;
   }
-  const { text, adUrl, ctaText } = buildCompletion(n, isTg(wa), getLang(wa));
+  // n.via marks a receipt for a purchase made outside this chat (website, mobile app): not a bot payment.
+  if (!n.via && ['topup', 'utility', 'giftcard', 'merchant'].includes(n.kind || 'topup')) {
+    const ref = n.reference || n.rate_ref || n.save_ref;
+    queueVisit(wa, 'payment_completed', ref ? { event_id: `paid:${ref}` } : {});
+  }
+  let momentumSent = false;
+  if (n.momentum) {
+    try { momentumSent = await sendMomentum(wa, n); } catch (e) { log('momentum send failed, using classic message', e.message); }
+    // the picture advert goes as its own second message here too (the momentum receipt has no picture slot)
+    if (momentumSent && adHasPhoto(wa, n)) {
+      let okPic = false;
+      try { okPic = await sendAdPhoto(wa, n); } catch (e) { log('ad picture after momentum receipt failed', e.message); }
+      if (!okPic) {
+        const fbl = adPhotoLink(n);
+        const fbRows = [];
+        if (fbl && publicHttps(fbl)) fbRows.push([{ text: String(n.ad.cta || 'Learn more').slice(0, 40), url: fbl }]);
+        if (n.ad.ref) fbRows.push([{ text: '🙈 Not for me', callback_data: `ADN:${n.ad.ref}`.slice(0, 64) }]);
+        try { await tgSend(wa, adCaption(n.ad), fbRows.length ? fbRows : undefined); } catch (e) { /* the receipt is already delivered */ }
+      }
+    }
+  }
+  if (!momentumSent) {
+  const photoAd = adHasPhoto(wa, n);
+  const { text, adUrl, ctaText } = buildCompletion(photoAd ? { ...n, ad: null } : n, isTg(wa), getLang(wa));
   const play = { id: 'PLAY', title: 'Play a 20-sec quiz' };
   const again = n.kind === 'merchant' ? { id: 'PAYBIZ', title: 'Pay a business' } : n.kind === 'giftcard' ? { id: 'GIFTCARD', title: 'Another gift card' } : n.kind === 'utility' ? { id: 'BILLS', title: 'Pay another bill' } : { id: 'AIRTIME', title: 'Top up again' };
   if (isTg(wa)) {
@@ -4173,11 +5748,21 @@ async function sendCompletion(n) {
     if (adUrl && publicHttps(adUrl)) rows.push([{ text: `${ctaText}`, url: adUrl }]);
     rows.push([{ text: play.title, callback_data: play.id }], [{ text: again.title, callback_data: again.id }]);
     await tgSend(wa, text, rows);
+    if (photoAd && !(await sendAdPhoto(wa, n))) {
+      const fb = buildCompletion({ ...n, tip: null, points: null }, true, getLang(wa));
+      const adPart = fb.text.split('\n\n').filter((blk) => /^\*(Sponsored|From Net365)/.test(blk) || /(stop|mute) ads/.test(blk)).join('\n\n');
+      const fbLink = adPhotoLink(n);
+      if (adPart) await tgSend(wa, adPart, fbLink && publicHttps(fbLink) ? [[{ text: fb.ctaText, url: fbLink }]] : undefined);
+    }
   } else {
     const btns = n.save_ref ? [{ id: `SAVE_${n.save_ref}`, title: 'Save this' }, again, play] : [play, again];
     await sendButtons(wa, adUrl ? `${text}\n\n👉 ${adUrl}` : text, btns.slice(0, 3));
   }
-  if (n.rate_ref && ['topup', 'utility', 'giftcard'].includes(n.kind || 'topup')) {
+  }
+  if (!isTg(wa) && ['topup', 'utility', 'giftcard', 'merchant'].includes(n.kind || 'topup')) { try { waMeterTick(wa, 'completion'); } catch (e) { /* meter only */ } }
+  const waLean = WA_LEAN && !isTg(wa);
+  if (!waLean) { try { await sendReceiptShare(wa, n); } catch (e) { log('receipt share failed', e.message); } }
+  if (n.rate_ref && ['topup', 'utility', 'giftcard'].includes(n.kind || 'topup') && (!waLean || Math.random() < 1 / WA_RATING_EVERY)) {
     setTimeout(() => { askRating(wa, String(n.rate_ref).slice(0, 80)).catch((e) => log('rating prompt failed', e.message)); }, RATING_DELAY_MS);
   }
   return true;
@@ -4190,11 +5775,47 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
 
+/** Verification code to the WhatsApp number being verified. Receiving it proves the customer controls that number.
+ *  With WHATSAPP_OTP_TEMPLATE set (an approved Meta "authentication" template) it works for anyone; without it, plain text
+ *  only works if the person messaged this number in the last 24 hours (a WhatsApp rule). Never logs the code. */
+async function sendOtp(wa, code) {
+  if (!/^\d{8,15}$/.test(wa) || !/^\d{6}$/.test(code) || isTg(wa)) return false;
+  const tpl = env('WHATSAPP_OTP_TEMPLATE', '');
+  if (tpl) {
+    try {
+      await graph({ to: wa, type: 'template', template: { name: tpl, language: { code: env('WHATSAPP_OTP_TEMPLATE_LANG', 'en_US') }, components: [
+        { type: 'body', parameters: [{ type: 'text', text: code }] },
+        { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] }] } });
+      return true;
+    } catch (e) { log('⚠️ OTP template send failed', mask(wa), e.response?.data?.error?.message || e.message); }
+  }
+  try {
+    await graph({ to: wa, type: 'text', text: { body: `Your Net365 verification code is ${code}. It expires in 10 minutes. Never share it with anyone.` } });
+    return true;
+  } catch (e) { log('⚠️ OTP text send failed', mask(wa), e.response?.data?.error?.message || e.message); return false; }
+}
+
+app.get('/internal/wa-cost', (req, res) => {
+  const given = Buffer.from(String(req.headers['x-bot-secret'] || ''));
+  const want = Buffer.from(String(BOT_SECRET || ''));
+  if (!want.length || given.length !== want.length || !crypto.timingSafeEqual(given, want)) return res.status(403).json({ ok: false });
+  const per = waMeter.completions ? waMeter.msgs / waMeter.completions : null;
+  const top = [...waMeter.perChat.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => ({ chat: mask(k), msgs: v }));
+  res.json({ ok: true, day: waMeter.day, messages: waMeter.msgs, purchases: waMeter.completions,
+    msgs_per_purchase: per === null ? null : Number(per.toFixed(1)),
+    est_cost_ngn: Math.round(waMeter.msgs * WA_MSG_COST_NGN),
+    est_cost_per_purchase_ngn: per === null ? null : Math.round(per * WA_MSG_COST_NGN),
+    wa_fee_flat_ngn: WA_FEE_FLAT_NGN, wa_fee_waive_above_ngn: WA_FEE_WAIVE_ABOVE_NGN, busiest_chats: top });
+});
+
 app.post('/internal/notify', (req, res) => {
   const given = Buffer.from(String(req.headers['x-bot-secret'] || ''));
   const want = Buffer.from(String(BOT_SECRET || ''));
   if (!want.length || given.length !== want.length || !crypto.timingSafeEqual(given, want)) return res.status(403).json({ ok: false });
-  sendCompletion(req.body || {}).then((ok) => { try { const b = req.body || {}; const sv = navServiceFor(b); if (ok && b.wa && sv) navLog(String(b.wa), sv, 'complete'); } catch (_) { /* learning never blocks a receipt */ } res.json({ ok }); }).catch((e) => { log('❌ notify failed', e.message); res.status(500).json({ ok: false }); });
+  if (req.body && req.body.kind === 'otp') {   // phone-verification code, sent to the number being verified
+    return sendOtp(String(req.body.wa || ''), String(req.body.code || '')).then((ok) => res.json({ ok })).catch(() => res.json({ ok: false }));
+  }
+  sendCompletion(req.body || {}).then((ok) => res.json({ ok })).catch((e) => { log('❌ notify failed', e.message); res.status(500).json({ ok: false }); });
 });
 
 function verifySignature(req, res, next) {
@@ -4264,7 +5885,7 @@ app.post('/app/api/me', async (req, res) => {
     features: [['airtime', 'Airtime']]
       .concat(d.linked && INTL_VISIBLE ? [['abroad', 'Airtime abroad']] : [])
       .concat(d.linked && BOT_UTILITY_ENABLED ? [['bills', 'Bills']] : [])
-      .concat(d.linked ? [['giftcards', 'Gift cards'], ['schedules', 'Schedules'], ['spending', 'Spending']] : [])
+      .concat(d.linked ? [...(GIFTCARDS_ON ? [['giftcards', 'Gift cards']] : []), ['schedules', 'Schedules'], ['spending', 'Spending']] : [])
       .map((x) => ({ key: x[0], label: x[1] })),
     web: siteUrl() || '',
     recent: items.slice(0, 3).map((it) => ({ label: `0${String(it.national).slice(0, 3)}••••${String(it.national).slice(-3)}`, network: it.operator_name || 'Network', amount: Number(it.amount || 0) })),
@@ -4287,6 +5908,10 @@ function normalise(m) {
     if (r) return { kind: 'reply', id: r.id, text: r.title || '' };
   }
   if (m.type === 'button') return { kind: 'text', text: m.button?.text || '' };
+  if (m.type === 'contacts' && Array.isArray(m.contacts) && m.contacts[0]) {   // a contact card picked from the phone's address book
+    const ph = (m.contacts[0].phones || [])[0];
+    return { kind: 'contact', phone: String((ph && (ph.wa_id || ph.phone)) || ''), own: false, picked: true, text: '' };
+  }
   if (m.type === 'location' && m.location) return { kind: 'location', lat: m.location.latitude, lng: m.location.longitude, acc: m.location.accuracy, mid: m.id, text: '' };
   return { kind: 'other', text: '' };
 }
@@ -4313,6 +5938,14 @@ app.post('/webhook/whatsapp', verifySignature, (req, res) => {
           if (m.id) seen.set(m.id, Date.now());
           const wa = String(m.from || '').replace(/\D/g, '');
           if (!wa) continue;
+          {
+            const who = (change.value.contacts || []).find((c) => String(c.wa_id) === String(m.from));
+            const ad = m.referral;
+            queueVisit(wa, visitActivity(normalise(m)), {
+              first_name: who?.profile?.name,
+              referral: ad ? `${ad.source_type || 'ad'}:${ad.source_id || ad.headline || ''}` : undefined,
+            });
+          }
           log(`📩 ${mask(wa)} type=${m.type} state=${getSession(wa).state}`);
           if (tooFast(wa)) { enqueue(wa, () => sendText(wa, '⏳ You are sending messages very quickly. Please slow down.')); continue; }
           enqueue(wa, () => handleMessage(wa, normalise(m)));
@@ -4337,12 +5970,12 @@ function tgHandleUpdate(u) {
     const cq = u.callback_query;
     chat = cq.message && cq.message.chat;
     tgCall('answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
-    msg = { kind: 'reply', id: String(cq.data || ''), text: '' };
+    msg = { kind: 'reply', id: String(cq.data || ''), text: '', mid: cq.message ? cq.message.message_id : undefined };
   } else if (u.message) {
     chat = u.message.chat;
     messageId = u.message.message_id;
     msg = u.message.text ? { kind: 'text', text: tgNormaliseText(u.message.text) }
-      : u.message.contact ? { kind: 'contact', name: [u.message.contact.first_name, u.message.contact.last_name].filter(Boolean).join(' '), phone: String(u.message.contact.phone_number || '').replace(/^(\d)/, '+$1'), own: !!(u.message.contact.user_id && u.message.from && String(u.message.contact.user_id) === String(u.message.from.id)) }
+      : u.message.contact ? { kind: 'contact', picked: true, phone: u.message.contact.phone_number, own: !!(u.message.contact.user_id && u.message.from && String(u.message.contact.user_id) === String(u.message.from.id)), text: '' }
       : u.message.location ? { kind: 'location', lat: u.message.location.latitude, lng: u.message.location.longitude, acc: u.message.location.horizontal_accuracy, live: !!u.message.location.live_period, mid: String(messageId), text: '' }
       : { kind: 'other', text: '' };
   } else return;
@@ -4350,11 +5983,25 @@ function tgHandleUpdate(u) {
   if (!chat || chat.type !== 'private') return; // never answer in groups or channels
   const chatId = String(chat.id);
   if (!/^\d{1,12}$/.test(chatId)) return;
+  {
+    const from = (u.callback_query ? u.callback_query.from : u.message.from) || {};
+    const shown = msg.kind === 'text' && ALL_QUICK_KEYS[msg.text] ? { kind: 'text', text: ALL_QUICK_KEYS[msg.text] } : msg;
+    // t.me/<bot>?start=<code>: keep campaign codes, skip phone-verification codes and the Mini App's own tiles.
+    const start = msg.kind === 'text' ? /^start\s+([A-Za-z0-9_-]{1,64})$/i.exec(msg.text) : null;
+    const referral = start && !/^vf_|N365-/i.test(start[1]) && !DEEP_LINKS[start[1].toLowerCase()] ? start[1] : undefined;
+    queueVisit(waFromTg(chatId), visitActivity(shown), {
+      username: from.username, first_name: from.first_name, last_name: from.last_name, language: from.language_code,
+      phone: msg.kind === 'contact' && msg.own ? msg.phone : undefined,
+      referral,
+    });
+  }
   if (TELEGRAM_ALLOWED_IDS.size && !TELEGRAM_ALLOWED_IDS.has(chatId)) {
     log(`⛔ telegram ${mask(chatId)} not on the allow-list`);
     return;
   }
   const wa = waFromTg(chatId);
+  { const cx = tgCtx.getStore();
+    if (cx && cx.token) { chatBot.set(chatId, { token: cx.token, username: cx.username, agentCode: cx.agentCode }); if (cx.agentCode) noteChatAgent(wa, cx.agentCode, { botId: cx.botId }); if (chatBot.size > 50000) chatBot.delete(chatBot.keys().next().value); } }
   const fromUser = (u.callback_query ? u.callback_query.from : u.message.from) || {};
   if (!langs.has(wa)) { const guess = i18n.fromTelegram(fromUser.language_code); if (guess) setLang(wa, guess); }
   log(`📩 tg ${mask(chatId)} ${u.callback_query ? 'button' : 'text'} state=${getSession(wa).state}`);
@@ -4362,14 +6009,8 @@ function tgHandleUpdate(u) {
   enqueue(wa, async () => {
     tgCall('sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => {}); // "Net365 is typing…"
     if (msg.kind === 'text' && ALL_QUICK_KEYS[msg.text]) { reset(wa); msg = { kind: 'text', text: ALL_QUICK_KEYS[msg.text] }; }
-    // Invite deep link: t.me/<bot>?start=ref_CODE
-    { const rf = msg.kind === 'text' ? /^start ref_([A-Za-z0-9-]{4,24})$/i.exec(msg.text) : null; if (rf) { reset(wa); return refClaim(wa, rf[1]); } }
-    // Phone confirmation started on the website: t.me/<bot>?start=vf_N365-XXXXXX
-    { const vf = msg.kind === 'text' ? /^start vf_(N365-[A-Za-z0-9]{6})$/i.exec(msg.text) : null; if (vf) { reset(wa); return vfAskContact(wa, vf[1].toUpperCase()); } }
-    // Website attribution: t.me/<bot>?start=src_home counts the start once, then shows the normal welcome
-    { const sr = msg.kind === 'text' ? /^start src_([a-z0-9_]{1,20})$/i.exec(msg.text) : null; if (sr) { bot('/api/chat/attribution', { wa, src: sr[1].toLowerCase() }).catch(() => {}); msg = { kind: 'text', text: 'start' }; } }
     // Mini App tiles open the chat with t.me/<bot>?start=<service>
-    const dl = msg.kind === 'text' ? /^start (airtime|bills|giftcards|abroad|saved|schedules|history|spending|reports|more|status|again|offers|business|invite|link)$/i.exec(msg.text) : null;
+    const dl = msg.kind === 'text' ? /^start (airtime|bills|abroad|saved|schedules|history|spending|reports|more|status|again|offers|business|invite|link)$/i.exec(msg.text) : null;
     if (dl) { reset(wa); msg = { kind: 'text', text: DEEP_LINKS[dl[1].toLowerCase()] }; }
     // Remove PIN messages from the chat history as soon as we have them.
     const st = getSession(wa).state;
@@ -4385,12 +6026,12 @@ function tgHandleUpdate(u) {
 }
 
 /** Persistent bottom keyboard: one tap to the main actions. Labels are mapped to the normal text commands. */
-const QUICK_KEYS = { '📱 Airtime': 'airtime', '⚡ Bills': 'bills', '🎁 Gift cards': 'gift cards', '📦 Status': 'status', '⭐ Saved': 'saved', '⏰ Schedules': 'schedules', '📊 Spending': 'spending', '⋯ More': 'more', ...(INTL_VISIBLE ? { '🌍 Abroad': 'abroad' } : {}) };
-const DEEP_LINKS = { airtime: 'airtime', bills: 'bills', data: 'data', exams: 'exams', giftcards: 'gift cards', abroad: INTL_ENABLED ? 'abroad' : 'airtime', saved: 'saved', schedules: 'schedules', history: 'history', spending: 'spending', reports: 'reports', more: 'more', status: 'status', again: 'again', offers: 'offers', business: 'business', invite: 'invite', link: 'link' };
+const QUICK_KEYS = { '📱 Airtime': 'airtime', '⚡ Bills': 'bills', ...(GIFTCARDS_ON ? { '🎁 Gift cards': 'gift cards' } : {}), '📦 Status': 'status', '⭐ Saved': 'saved', '⏰ Schedules': 'schedules', '📊 Spending': 'spending', '⋯ More': 'more', ...(INTL_VISIBLE ? { '🌍 Abroad': 'abroad' } : {}) };
+const DEEP_LINKS = { airtime: 'airtime', bills: 'bills', data: 'data', exams: 'exams', ...(GIFTCARDS_ON ? { giftcards: 'gift cards' } : {}), abroad: INTL_ENABLED ? 'abroad' : 'airtime', saved: 'saved', schedules: 'schedules', history: 'history', spending: 'spending', reports: 'reports', more: 'more', status: 'status', again: 'again', offers: 'offers', business: 'business', invite: 'invite', link: 'link' };
 const ALL_QUICK_KEYS = { ...QUICK_KEYS, ...i18n.allQuickKeys() }; // every language's keyboard labels
 const quickKeysShown = new Set();
 const tgMainKeyboard = (lang = 'en') => ({
-  keyboard: [[{ text: i18n.tr(lang, 'qk.airtime') }, { text: i18n.tr(lang, 'qk.bills') }], [{ text: i18n.tr(lang, 'qk.gift') }, { text: i18n.tr(lang, 'qk.spend') }], [{ text: i18n.tr(lang, 'qk.sched') }, { text: i18n.tr(lang, 'qk.more') }]],
+  keyboard: [[{ text: i18n.tr(lang, 'qk.airtime') }, { text: i18n.tr(lang, 'qk.bills') }], [{ text: i18n.tr(lang, 'qk.spend') }, { text: i18n.tr(lang, 'qk.sched') }], [{ text: i18n.tr(lang, 'qk.more') }]],
   resize_keyboard: true, is_persistent: true,
 });
 let tgRunning = false;
@@ -4430,8 +6071,8 @@ async function startTelegram() {
     log(`✈️  Telegram bot @${me.username} connected (long polling${TELEGRAM_ALLOWED_IDS.size ? `, allow-list of ${TELEGRAM_ALLOWED_IDS.size}` : ', open to everyone'})`);
     await tgCall('deleteWebhook', { drop_pending_updates: false }).catch(() => {});
     if (MINI_APP_URL) await tgCall('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Open app', web_app: { url: MINI_APP_URL } } }).catch((e) => log('⚠️ could not set the Mini App menu button:', e.message));
-    await tgCall('setMyDescription', { description: 'Net365: airtime at home and abroad, electricity and TV bills, gift cards and everyday payments. Fast, secure card payment. No wallet needed. Tap Start.' }).catch(() => {});
-    await tgCall('setMyShortDescription', { short_description: 'Airtime, bills and gift cards. At home and abroad.' }).catch(() => {});
+    await tgCall('setMyDescription', { description: 'Net365: airtime at home and abroad, electricity and TV bills and everyday payments. Fast, secure card payment. No wallet needed. Tap Start.' }).catch(() => {});
+    await tgCall('setMyShortDescription', { short_description: 'Airtime, data and bills. At home and abroad.' }).catch(() => {});
     await tgCall('setMyCommands', { commands: [
       { command: 'menu', description: 'Show the menu' },
       { command: 'airtime', description: 'Buy airtime' },
@@ -4439,7 +6080,7 @@ async function startTelegram() {
       { command: 'bills', description: 'Electricity, TV and other bills' },
       { command: 'data', description: 'Data bundles' },
       { command: 'exams', description: 'WAEC, NECO and JAMB' },
-      { command: 'giftcards', description: 'Buy gift cards' },
+      ...(GIFTCARDS_ON ? [{ command: 'giftcards', description: 'Buy gift cards' }] : []),
       { command: 'offers', description: 'Offers and deals' },
       { command: 'saved', description: 'Your saved numbers' },
       { command: 'schedules', description: 'Recurring top-ups with a pay link' },
@@ -4474,17 +6115,73 @@ async function startTelegram() {
     }
   }
 }
-const stopTelegram = () => { tgRunning = false; };
+const stopTelegram = () => { tgRunning = false; stopAgentBots(); };
+
+// ---------------------------------------------------------------------------
+// AGENT BOTS: every active agent bot from the registry is polled by this same process.
+// ---------------------------------------------------------------------------
+const agentBots = new Map();   // bot id -> { token, username, agentCode, stop }
+let agentRegistryTimer = null, agentRegistryWarned = false;
+async function runAgentBot(b) {
+  const ctx = { token: b.token, username: b.username, agentCode: b.agentCode, botId: `b${b.id}` };
+  await tgCtx.run(ctx, async () => {
+    try {
+      const me = await tgCall('getMe');
+      ctx.username = me.username || b.username;
+      await tgCall('deleteWebhook', { drop_pending_updates: false }).catch(() => {});
+      log(`🤝 Agent bot @${ctx.username} connected for agent ${b.agentCode}`);
+    } catch (e) { log(`❌ Agent bot ${b.id} could not start: ${e.message}`); agentBots.delete(b.id); return; }
+    let offset = 0, failures = 0;
+    while (!b.stop && !stopAll) {
+      try {
+        const updates = await tgCall('getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'callback_query'] }, 40000);
+        failures = 0;
+        for (const u of updates) { offset = u.update_id + 1; try { tgHandleUpdate(u); } catch (e) { log('❌ agent bot update error', e.message); } }
+      } catch (e) {
+        failures++;
+        if (e.status === 401) { log(`❌ Agent bot @${ctx.username} token rejected (401). Stopping it.`); b.stop = true; break; }
+        if (e.status === 409) log(`⚠️ Agent bot @${ctx.username}: another copy is polling or a webhook is set.`);
+        await new Promise((r) => setTimeout(r, Math.min(30000, 1000 * failures)));
+      }
+    }
+    if (agentBots.get(b.id) === b) agentBots.delete(b.id);
+  });
+}
+let stopAll = false;
+async function refreshAgentBots() {
+  if (!AGENT_ON || !BOT_SECRET || /^(0|false|no|off)$/i.test(env('AGENT_BOTS', 'true'))) return;
+  try {
+    const r = await net365.get('/api/agents/bot/registry', { headers: { 'X-Bot-Secret': BOT_SECRET }, timeout: 15000, validateStatus: () => true });
+    if (r.status !== 200 || !r.data || !r.data.success) { if (!agentRegistryWarned && r.status !== 503) { agentRegistryWarned = true; log(`   Agent bots: registry not available (HTTP ${r.status}). Fine if the agent network is not installed yet.`); } return; }
+    agentRegistryWarned = false;
+    const want = new Map((r.data.bots || []).filter((x) => x && x.token && x.agent_code).map((x) => [String(x.id), x]));
+    for (const [id, cur] of agentBots) { const w = want.get(id); if (!w || w.token !== cur.token) { cur.stop = true; agentBots.delete(id); log(`   Agent bot ${id} stopped (removed or changed)`); } }
+    for (const [id, w] of want) {
+      if (agentBots.has(id)) continue;
+      if (w.token === TELEGRAM_BOT_TOKEN) continue;
+      const b = { id, token: w.token, username: w.username, agentCode: String(w.agent_code).toUpperCase(), stop: false };
+      agentBots.set(id, b);
+      runAgentBot(b).catch((e) => { log('❌ agent bot crashed', e.message); agentBots.delete(id); });
+    }
+  } catch (e) { /* API asleep or restarting: try again next minute */ }
+}
+function startAgentBots() {
+  if (agentRegistryTimer) return;
+  stopAll = false;
+  setTimeout(refreshAgentBots, 8000).unref();
+  agentRegistryTimer = setInterval(refreshAgentBots, 60000); agentRegistryTimer.unref();
+}
+function stopAgentBots() { stopAll = true; for (const b of agentBots.values()) b.stop = true; if (agentRegistryTimer) { clearInterval(agentRegistryTimer); agentRegistryTimer = null; } }
 
 if (require.main === module) {
   // One bad message must never take the whole bot down.
   process.on('unhandledRejection', (e) => log('❌ unhandled rejection', e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e));
   process.on('uncaughtException', (e) => log('❌ uncaught exception', e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e));
   app.listen(PORT, () => {
-    loadCountries().catch(() => {}); setInterval(() => loadCountries().catch(() => {}), 6 * 3600 * 1000).unref();
     log(`   Languages ${i18n.enabled().join(',')}  saved in ${LANG_STORE}  (node ${process.version}, pid ${process.pid})`);
     log(`🚀 Net365 chat bot on :${PORT}  (Net365 API ${NET365_API_URL})  WhatsApp=${WHATSAPP_ENABLED ? 'on' : 'off'} Telegram=${TELEGRAM_ENABLED ? 'on' : 'off'}`);
     if (WHATSAPP_ENABLED) log(`   WhatsApp webhook  http://localhost:${PORT}/webhook/whatsapp  (Graph ${GRAPH_VERSION})`);
+    log(`   Telegram order card ${TG_ORDER_CARD ? 'ON' : 'OFF (set TG_ORDER_CARD=true in .env and restart to turn it on)'}  (raw env: TG_ORDER_CARD=${process.env.TG_ORDER_CARD || '-'})`);
     log(`   Health   http://localhost:${PORT}/health`);
     log(`   Services  TV=${svcState('TV')} DATA=${svcState('DATA')} EXAMS=${svcState('EDU')} INSURANCE=${svcState('INSURANCE')}  (raw env: SVC_TV=${process.env.SVC_TV || '-'} SVC_DATA=${process.env.SVC_DATA || '-'} SVC_EDU=${process.env.SVC_EDU || '-'})`);
     const rawMini = String(env('MINI_APP_URL', ''));
@@ -4492,8 +6189,9 @@ if (require.main === module) {
     else if (rawMini) log(`   ⚠️ Mini App OFF: MINI_APP_URL="${rawMini}" must start with https:// (Telegram refuses http and localhost). Use your public address, e.g. https://net365co.com/app`);
     else log('   Mini App off (set MINI_APP_URL=https://<your-domain>/app to turn it on)');
     startTelegram();
+    startAgentBots();
     startKeepAlive();
   });
 }
 
-module.exports = { app, keepAliveTargets, handleMessage, welcomeText, nlAirtime, classifyNumber, parseAirtimeCommand, getLang, setLang, langs, T, nigerianNational, parseAmount, sessions, WALLET_ENABLED, tgHtml, isTg, startTelegram, stopTelegram, tgSend, buildCompletion, sendCompletion, handleQuiz };
+module.exports = { app, keepAliveTargets, handleMessage, welcomeText, nlAirtime, classifyNumber, parseAirtimeCommand, getLang, setLang, langs, T, nigerianNational, parseAmount, sessions, WALLET_ENABLED, tgHtml, isTg, startTelegram, stopTelegram, startAgentBots, stopAgentBots, refreshAgentBots, agentBots, chatAgent, tgCtx, tgSend, buildCompletion, sendCompletion, handleQuiz };
