@@ -8419,6 +8419,16 @@ class ReloadlyWebApp:
         self.app.config["SESSION_COOKIE_PATH"] = "/"
 
         db.init_db()
+        try:
+            from net365_status import status_bp
+            self.app.register_blueprint(status_bp)
+        except ImportError as e:
+            logger.warning(f"Service status not loaded: {e}")
+        try:
+            from net365_welcome import init_welcome
+            init_welcome(self.app, get_authenticated_user)
+        except Exception as e:
+            logger.warning(f"Welcome message not loaded: {e}")
         # Activity logs (admin "Logs" tab): every sign-up, login, code sent/entered, admin action. Never breaks a request.
         try:
             from net365_audit import init_audit
