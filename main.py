@@ -14823,6 +14823,41 @@ class ReloadlyWebApp:
                 logger.exception("Customer receipt lookup failed for user %s", user_id)
                 return jsonify({"success": False, "error": "Could not load this receipt yet"}), 500
 
+        # ============ REPEAT A PAST PURCHASE ============
+        @self.app.route("/api/user/transaction/<reference>/repeat", methods=["GET"])
+        @login_required
+        def repeat_user_transaction(reference):
+            """Details for pre-filling a new purchase. Read only: nothing is charged here."""
+            tx = db.get_transaction(reference)
+            if not tx or str(tx.get("user_id")) != str(g.current_user_id):
+                return jsonify({"success": False, "error": "Transaction not found in your account"}), 404
+            p = tx.get("payload") or {}
+            if isinstance(p, str):
+                try:
+                    p = json.loads(p)
+                except ValueError:
+                    p = {}
+            p = decrypt_payload(dict(p))
+            tx_type = str(tx.get("tx_type") or "").lower()
+            phone = str(p.get("phone") or "")
+            account = str(p.get("subscriber_account") or "")
+            x = {"phone": phone, "account": account, "currency": tx.get("currency") or "NGN",
+                 "amount": p.get("service_amount") or p.get("amount") or tx.get("amount")}
+            if tx_type in ("topup", "airtime") and phone and p.get("operator_id"):
+                x.update(kind="topup", operator_id=p.get("operator_id"),
+                         operator_name=p.get("operator_name") or "",
+                         country_code=p.get("country_code") or "NG")
+            elif tx_type == "electricity" and account:
+                x.update(kind="electricity", disco=p.get("disco"), meter_type=p.get("meter_type"))
+            elif tx_type in ("data", "tv", "education") and p.get("product"):
+                x.update(kind=tx_type, product=p.get("product"), variation_code=p.get("variation_code"))
+            elif tx_type == "utility" and account and p.get("biller_id"):
+                x.update(kind="utility", biller_id=p.get("biller_id"))
+            else:
+                return jsonify({"success": False,
+                                "error": "Not enough detail was saved to repeat this one. Please buy it again from the home page."}), 422
+            return jsonify({"success": True, "repeat": x})
+
         # ============ USER EVENTS / LOGS ============
         @self.app.route("/api/events", methods=["GET"])
         @login_required
