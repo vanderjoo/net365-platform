@@ -12802,6 +12802,21 @@ body #quickActions .action-item:hover{transform:none!important;background:none!i
 })();
 
 </script>
-<script src="/static/net365-status.js?v=1" defer></script>
+<!-- Net365 Connect button: appears only when the server has Connect switched on -->
+<script id="net365-connect-button">
+(function(){
+  fetch('/api/connect/options').then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+    if (!d || !d.success) return;
+    var qa = document.getElementById('quickActions'); if (!qa) return;
+    var a = document.createElement('div'); a.className = 'action-item'; a.setAttribute('role', 'button'); a.tabIndex = 0;
+    a.innerHTML = '<div class="action-icon"><i class="fas fa-handshake"></i></div><span>Connect</span>';
+    a.style.setProperty('--c1', '#ff7a2f'); a.style.setProperty('--c2', '#dc2626');
+    a.onclick = function(){ location.href = '/connect'; };
+    a.onkeydown = function(e){ if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); location.href = '/connect'; } };
+    qa.appendChild(a);
+  }).catch(function(){});
+})();
+</script>
+<script src="/reach.js" defer></script>
 </body>
 </html>

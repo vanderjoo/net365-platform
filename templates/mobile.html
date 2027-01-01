@@ -6788,6 +6788,19 @@ async function net365PickPhoneContact(fallback) {
 })();
 
 </script>
-<script src="/static/net365-status.js?v=1" defer></script>
+<!-- Net365 Connect button: appears only when the server has Connect switched on -->
+<script id="net365-connect-button">
+(function(){
+  fetch('/api/connect/options').then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+    if (!d || !d.success) return;
+    var grid = document.querySelector('.svc-grid'); if (!grid) return;
+    var b = document.createElement('button'); b.className = 'svc'; b.type = 'button';
+    b.innerHTML = '<span class="ico c-pink"><i class="fas fa-handshake"></i></span><span class="t"><b>Net365 Connect</b><small>Find buyers &amp; suppliers</small></span>';
+    b.onclick = function(){ location.href = '/connect'; };
+    grid.appendChild(b);
+  }).catch(function(){});
+})();
+</script>
+<script src="/reach.js" defer></script>
 </body>
 </html>
