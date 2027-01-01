@@ -144,7 +144,6 @@ from ip_intel import IPIntel, detect_bot
 from webhook_security import verify_paystack_signature, verify_flutterwave_signature
 from net365_ua import DeviceDetector, parse_device_model
 from geo_resolver import GeoResolver, is_public_ip
-from net365_status import status_bp
 
 GeoResolver.configure(db.get_db_connection)
 
@@ -5707,6 +5706,13 @@ def send_email_notification(
     from_name = os.getenv("FROM_NAME", "Net365 Support")
     reply_to = os.getenv("REPLY_TO") or from_email
 
+    if include_promo:
+        try:   # receipts only: a "buy in chat next time" link (net365_reach.py)
+            from net365_reach import receipt_line
+            message = f"{message}{receipt_line(promo_context)}"
+        except Exception:
+            logger.debug("no chat link added to receipt", exc_info=True)
+
     _https_ok = _https_email_configured()
     if not _https_ok and (not smtp_user or not smtp_password):
         logger.warning("No email provider configured (set RESEND_API_KEY, or MAILGUN_API_KEY + MAILGUN_DOMAIN, or SMTP_*), skipping email notification")
@@ -8411,7 +8417,6 @@ class ReloadlyWebApp:
         self.app.config["SESSION_COOKIE_SAMESITE"] = SESSION_COOKIE_SAMESITE
         self.app.config["SESSION_COOKIE_DOMAIN"] = SESSION_COOKIE_DOMAIN
         self.app.config["SESSION_COOKIE_PATH"] = "/"
-        self.app.register_blueprint(status_bp)
 
         db.init_db()
         # Activity logs (admin "Logs" tab): every sign-up, login, code sent/entered, admin action. Never breaks a request.
@@ -8534,6 +8539,24 @@ class ReloadlyWebApp:
                         send_sms=send_sms_via_provider, bot_required=_sig_bot_required)
         except Exception as _sig_err:
             print(f"SafeSignal not loaded (everything else is unaffected): {_sig_err}")
+        # Net365 Connect: buyer and supplier introductions (net365_connect.py). Off unless NET365_CONNECT_ENABLED=true.
+        try:
+            from net365_connect import init_connect
+            init_connect(self.app, db, admin_required, get_user=get_authenticated_user, send_email=send_email_notification,
+                         site_url=FRONTEND_URL)
+        except Exception as _nc_err:
+            print(f"Net365 Connect not loaded (everything else is unaffected): {_nc_err}")
+        try:
+            from net365_keywatch import init_keywatch
+            init_keywatch(self, db, send_email_notification, admin_required)
+        except Exception as _kw_err:
+            print(f"Reloadly key watch not loaded: {_kw_err}")            
+        # Tracked "buy in chat" links (net365_reach.py). Off unless NET365_REACH_ENABLED=true.
+        try:
+            from net365_reach import init_reach
+            init_reach(self.app, db, admin_required)
+        except Exception as _reach_err:
+            print(f"Chat channel links not loaded (everything else is unaffected): {_reach_err}")
         # Fee rules (off / show-only / live per service), real gateway cost recording and profit alerts (net365_fees.py).
         try:
             from net365_fees import init_fees
@@ -21193,7 +21216,6 @@ _SITEMAP_PATHS = [
     "/about",
     "/privacy",
     "/contact",
-    "/status",
 ]
 
 
@@ -21272,7 +21294,6 @@ def robots():
         "Disallow: /api/\n"
         "Disallow: /admin\n"
         "Disallow: /analytics\n"
-        "Disallow: /bots\n"
         "Disallow: /scheduler\n"
         "Disallow: /offline.html\n"
         "\n"
